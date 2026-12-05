@@ -6,8 +6,7 @@ import {
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type Playlist, type SearchKind } from '../../shared/music'
 import {
-  AccountDialog, BrandMark, Cover, LyricsView, PlaybackPanel, PlayerBar, PlaylistGrid, StatusView,
-  TrackList, type SidePanel,
+  AccountDialog, BrandMark, Cover, LyricsView, PlayerBar, PlaylistGrid, StatusView, TrackList,
 } from './components'
 import { usePlayer, type Player } from './player'
 import { errorText } from './view-helpers'
@@ -199,7 +198,7 @@ function App() {
   const [navigation, setNavigation] = useState<{ routes: Route[]; index: number }>({ routes: [{ kind: 'home' }], index: 0 })
   const route = navigation.routes[navigation.index]
   const [keyword, setKeyword] = useState('')
-  const [panel, setPanel] = useState<SidePanel | null>(null)
+  const [lyricsOpen, setLyricsOpen] = useState(false)
   const [account, setAccount] = useState<Account | null>(null)
   const [accountOpen, setAccountOpen] = useState(false)
   const [sessionError, setSessionError] = useState('')
@@ -212,7 +211,7 @@ function App() {
   const main = useRef<HTMLElement>(null)
   const closeAccount = useCallback(() => setAccountOpen(false), [])
   const closeLyrics = useCallback(() => {
-    setPanel(null)
+    setLyricsOpen(false)
     document.getElementById('lyrics-toggle')?.focus()
   }, [])
   const updateAccount = useCallback((next: Account | null) => { setAccount(next); setSessionError('') }, [])
@@ -247,22 +246,21 @@ function App() {
       if (accountOpen) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        if (panel === 'lyrics') {
-          setPanel(null)
+        if (lyricsOpen) {
+          setLyricsOpen(false)
           requestAnimationFrame(() => searchInput.current?.focus())
         } else searchInput.current?.focus()
       } else if (event.code === 'Space' && event.target instanceof HTMLElement
         && !event.target.closest('input, textarea, button, a, select, [contenteditable]')) {
         event.preventDefault()
         player.toggle()
-      } else if (event.key === 'Escape') {
-        if (panel === 'lyrics') closeLyrics()
-        else setPanel(null)
+      } else if (event.key === 'Escape' && lyricsOpen && !document.querySelector('#playback-queue:popover-open')) {
+        closeLyrics()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [accountOpen, closeLyrics, panel, player.toggle])
+  }, [accountOpen, closeLyrics, lyricsOpen, player.toggle])
 
   function go(next: Route) {
     setNavigation(previous => {
@@ -302,10 +300,9 @@ function App() {
 
   const open = (playlist: Playlist) => go({ kind: 'playlist', id: playlist.id, summary: playlist })
   const openLogin = () => setAccountOpen(true)
-  const togglePanel = (value: SidePanel) => setPanel(previous => previous === value ? null : value)
 
   return <div className="application">
-    <aside className="sidebar" aria-label="主导航" inert={panel === 'lyrics'}>
+    <aside className="sidebar" aria-label="主导航" inert={lyricsOpen}>
       <button className="brand" onClick={() => go({ kind: 'home' })} aria-label="油条音乐首页">
         <BrandMark /><span>油条音乐</span>
       </button>
@@ -329,7 +326,7 @@ function App() {
       </div>
     </aside>
 
-    <div className="workspace" inert={panel === 'lyrics'}>
+    <div className="workspace" inert={lyricsOpen}>
       <header className="topbar">
         <div className="history-controls">
           <button className="icon-button" title="后退" aria-label="后退" disabled={navigation.index === 0}
@@ -355,11 +352,10 @@ function App() {
           {route.kind === 'search' && <SearchPage key={route.query} query={route.query} player={player} open={open} />}
           {route.kind === 'playlist' && <PlaylistPage key={route.id} route={route} player={player} back={() => moveHistory(-1)} />}
         </main>
-        {panel === 'queue' && <PlaybackPanel player={player} close={() => setPanel(null)} />}
       </div>
     </div>
-    {panel === 'lyrics' && <LyricsView player={player} close={closeLyrics} />}
-    <PlayerBar player={player} panel={panel} setPanel={togglePanel} />
+    {lyricsOpen && <LyricsView player={player} close={closeLyrics} />}
+    <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => setLyricsOpen(open => !open)} />
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
   </div>
 }

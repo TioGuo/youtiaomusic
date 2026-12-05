@@ -8,8 +8,6 @@ import { activeLyric, parseLyrics } from './player-logic'
 import type { Player } from './player'
 import { clockTime, errorText } from './view-helpers'
 
-export type SidePanel = 'queue' | 'lyrics'
-
 export function BrandMark() {
   return <span className="brand-mark" aria-hidden="true"><AudioLines size={23} strokeWidth={2.5} /></span>
 }
@@ -113,11 +111,12 @@ function FilledRange({ label, value, max, disabled, step, onChange }: {
     style={{ background: 'linear-gradient(to right, var(--accent) ' + percentage + '%, var(--range) ' + percentage + '%)' }} />
 }
 
-export function PlayerBar({ player, panel, setPanel }: {
+export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
   player: Player
-  panel: SidePanel | null
-  setPanel: (panel: SidePanel) => void
+  lyricsOpen: boolean
+  toggleLyrics: () => void
 }) {
+  const [queueOpen, setQueueOpen] = useState(false)
   const playing = player.status === 'playing' || player.status === 'loading'
   return (
     <footer className="player" aria-label="播放器">
@@ -155,14 +154,15 @@ export function PlayerBar({ player, panel, setPanel }: {
         </div>
       </div>
       <div className="player-tools">
-        <button id="lyrics-toggle" className={'icon-button' + (panel === 'lyrics' ? ' is-active' : '')}
-          title="全屏歌词" aria-label="全屏歌词" aria-expanded={panel === 'lyrics'}
-          aria-controls={panel === 'lyrics' ? 'lyrics-view' : undefined} onClick={() => setPanel('lyrics')}><AudioLines size={19} /></button>
-        <button className={'icon-button queue-toggle' + (panel === 'queue' ? ' is-active' : '')}
-          title="播放队列" aria-label="播放队列" aria-pressed={panel === 'queue'} onClick={() => setPanel('queue')}>
+        <button id="lyrics-toggle" className={'icon-button' + (lyricsOpen ? ' is-active' : '')}
+          title="全屏歌词" aria-label="全屏歌词" aria-expanded={lyricsOpen}
+          aria-controls={lyricsOpen ? 'lyrics-view' : undefined} onClick={toggleLyrics}><AudioLines size={19} /></button>
+        <button className={'icon-button queue-toggle' + (queueOpen ? ' is-active' : '')}
+          title="播放队列" aria-label="播放队列" aria-expanded={queueOpen} aria-controls="playback-queue" popoverTarget="playback-queue">
           <ListMusic size={20} />
           {player.queue.entries.length > player.queue.index + 1 && <span className="queue-dot" />}
         </button>
+        <QueuePopover player={player} open={queueOpen} onOpenChange={setQueueOpen} />
         <span className="player-divider" />
         <button className="icon-button volume-button" aria-label={player.muted ? '取消静音' : '静音'}
           title={player.muted ? '取消静音' : '静音'} onClick={player.toggleMute}>
@@ -262,15 +262,21 @@ export function LyricsView({ player, close }: { player: Player; close: () => voi
   </section>
 }
 
-export function PlaybackPanel({ player, close }: { player: Player; close: () => void }) {
+function QueuePopover({ player, open, onOpenChange }: {
+  player: Player
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
   const { entries, index } = player.queue
   return (
-    <aside className="playback-panel" aria-label="播放队列">
-      <header className="panel-header">
-        <h2>播放队列</h2>
-        <button className="icon-button" onClick={close} title="关闭面板" aria-label="关闭面板"><X size={19} /></button>
+    <section id="playback-queue" className="queue-popover" popover="auto" role="dialog" aria-labelledby="queue-title"
+      onToggle={event => onOpenChange(event.currentTarget.matches(':popover-open'))}>
+      <header className="queue-header">
+        <h2 id="queue-title">播放队列</h2>
+        <button className="icon-button" title="关闭播放队列" aria-label="关闭播放队列"
+          popoverTarget="playback-queue" popoverTargetAction="hide"><X size={19} /></button>
       </header>
-      <div className="panel-body">
+      {open && <div className="queue-body">
         {entries.length ? <>
           {index >= 0 && <><h3>正在播放</h3>
             <div className="queued-track current"><Cover url={entries[index].track.cover} />
@@ -290,8 +296,8 @@ export function PlaybackPanel({ player, close }: { player: Player; close: () => 
           )}
           {index === entries.length - 1 && <p className="queue-empty">队列中没有其他曲目</p>}
         </> : <StatusView text="从搜索结果或歌单添加歌曲" icon={<ListMusic size={24} />} />}
-      </div>
-    </aside>
+      </div>}
+    </section>
   )
 }
 
