@@ -178,13 +178,27 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
   )
 }
 
+const lyricFollowDelay = 4_000
+
 function Lyrics({ player }: { player: Player }) {
   const id = player.selected?.id
   const [attempt, retry] = useState(0)
   const [result, setResult] = useState<{ id: string; attempt: number; text?: string; error?: string }>()
   const activeRef = useRef<HTMLButtonElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [following, setFollowing] = useState(true)
+  const [lastManualScroll, setLastManualScroll] = useState<number | null>(null)
+  const following = lastManualScroll === null
+  const playing = player.status === 'playing'
+
+  function markManualScroll() {
+    setLastManualScroll(Date.now())
+  }
+
+  useEffect(() => {
+    if (lastManualScroll === null || !playing) return
+    const timer = setTimeout(() => setLastManualScroll(null), lyricFollowDelay)
+    return () => clearTimeout(timer)
+  }, [lastManualScroll, playing])
 
   useEffect(() => {
     if (!id) return
@@ -217,27 +231,24 @@ function Lyrics({ player }: { player: Player }) {
   if (!lines.length && currentResult.text?.trim()) return <p className="plain-lyrics">{currentResult.text}</p>
   if (!lines.length) return <StatusView text="这首歌暂无歌词" icon={<Music2 size={24} />} />
 
-  return <>
-    <div className="lyric-scroll" ref={scrollRef} tabIndex={0} aria-label="同步歌词"
-      onWheel={() => setFollowing(false)} onTouchMove={() => setFollowing(false)}
-      onKeyDown={event => {
-        if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) setFollowing(false)
-      }}>
-      <div className="lyric-lines">
-        {lines.map((line, index) =>
-          <button key={index} ref={index === active ? activeRef : undefined}
-            className={index === active ? 'active' : ''} aria-current={index === active ? 'true' : undefined}
-            onClick={() => {
-              player.seek(line.timeMs / 1000 - offset)
-              setFollowing(true)
-            }}>{line.text}</button>,
-        )}
-      </div>
+  return <div className="lyric-scroll" ref={scrollRef} tabIndex={0} aria-label="同步歌词"
+    onWheel={markManualScroll} onTouchMove={markManualScroll}
+    onPointerDown={event => { if (event.target === event.currentTarget) markManualScroll() }}
+    onScroll={() => { if (!following) markManualScroll() }}
+    onKeyDown={event => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) markManualScroll()
+    }}>
+    <div className="lyric-lines">
+      {lines.map((line, index) =>
+        <button key={index} ref={index === active ? activeRef : undefined}
+          className={index === active ? 'active' : ''} aria-current={index === active ? 'true' : undefined}
+          onClick={() => {
+            player.seek(line.timeMs / 1000 - offset)
+            setLastManualScroll(null)
+          }}>{line.text}</button>,
+      )}
     </div>
-    {!following && <button className="button secondary small resume-lyrics" onClick={() => setFollowing(true)}>
-      <AudioLines size={15} /> 回到当前歌词
-    </button>}
-  </>
+  </div>
 }
 
 export function LyricsView({ player }: { player: Player }) {

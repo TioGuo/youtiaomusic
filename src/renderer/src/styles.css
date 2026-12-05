@@ -878,7 +878,6 @@
     line-height: 1.65;
     font-size: clamp(15px, 1.65vw, 22px);
   }
-  .resume-lyrics { position: absolute; right: 12px; bottom: 12px; box-shadow: 0 4px 18px #110d0aae; }
 
   .account-dialog {
     width: min(375px, calc(100vw - 30px));
