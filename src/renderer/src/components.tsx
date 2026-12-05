@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  AudioLines, ChevronDown, ChevronRight, CircleAlert, Disc3, Headphones, ListMusic, LoaderCircle, LogOut, Music2,
+  AudioLines, ChevronRight, CircleAlert, Disc3, Headphones, ListMusic, LoaderCircle, LogOut, Music2,
   Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Volume2, VolumeX, X,
 } from 'lucide-react'
 import type { Account, Playlist, Track } from '../../shared/music'
@@ -121,7 +121,6 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
   return (
     <footer className="player" aria-label="播放器">
       <div className="now-playing">
-        <Cover url={player.selected?.cover} />
         <div className="now-playing-info">
           <div className="now-title">
             <strong title={player.selected?.title}>{player.selected?.title || '暂无播放'}</strong>
@@ -154,9 +153,6 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
         </div>
       </div>
       <div className="player-tools">
-        <button id="lyrics-toggle" className={'icon-button' + (lyricsOpen ? ' is-active' : '')}
-          title="全屏歌词" aria-label="全屏歌词" aria-expanded={lyricsOpen}
-          aria-controls={lyricsOpen ? 'lyrics-view' : undefined} onClick={toggleLyrics}><AudioLines size={19} /></button>
         <button className={'icon-button queue-toggle' + (queueOpen ? ' is-active' : '')}
           title="播放队列" aria-label="播放队列" aria-expanded={queueOpen} aria-controls="playback-queue" popoverTarget="playback-queue">
           <ListMusic size={20} />
@@ -172,6 +168,11 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
           player.setVolume(value)
           if (player.muted) player.toggleMute()
         }} />
+        <button id="lyrics-toggle" className="lyrics-toggle" title={lyricsOpen ? '收起歌词' : '展开歌词'}
+          aria-label={lyricsOpen ? '收起歌词' : '展开歌词'} aria-expanded={lyricsOpen}
+          aria-controls={lyricsOpen ? 'lyrics-view' : undefined} onClick={toggleLyrics}>
+          <Cover url={player.selected?.cover} eager />
+        </button>
       </div>
     </footer>
   )
@@ -239,18 +240,11 @@ function Lyrics({ player }: { player: Player }) {
   </>
 }
 
-export function LyricsView({ player, close }: { player: Player; close: () => void }) {
-  const closeRef = useRef<HTMLButtonElement>(null)
+export function LyricsView({ player }: { player: Player }) {
   const track = player.selected
-  useEffect(() => { closeRef.current?.focus() }, [])
 
   return <section id="lyrics-view" className="lyrics-view" aria-labelledby="lyrics-title">
     <div className="lyrics-backdrop"><Cover url={track?.cover} eager /></div>
-    <header className="lyrics-toolbar">
-      <button ref={closeRef} className="button lyrics-close" onClick={close}>
-        <ChevronDown size={20} /> 收起歌词
-      </button>
-    </header>
     <div className="lyrics-stage">
       <div className="lyrics-album">
         <Cover url={track?.cover} eager />
