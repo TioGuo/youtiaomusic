@@ -645,7 +645,7 @@
     border-top: 1px solid #42382f;
     background: #221e1b;
   }
-  .now-playing { min-width: 0; }
+  .now-playing { display: flex; align-items: center; gap: 11px; min-width: 0; }
   .now-playing-info { display: grid; min-width: 0; gap: 4px; }
   .now-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .now-title strong, .now-playing-info > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -702,14 +702,13 @@
     align-items: center;
     gap: 3px;
     width: 100%;
-    max-width: 247px;
+    max-width: 210px;
     justify-self: end;
   }
   .lyrics-toggle {
     width: 44px;
     height: 44px;
     flex: 0 0 auto;
-    margin-left: 9px;
     padding: 0;
     border-radius: 8px;
   }
@@ -975,7 +974,7 @@
     .main-content { padding-top: 16px; }
     .lyrics-stage { gap: 20px; padding-inline: 24px; }
     .lyrics-album { width: min(100%, 28vw, 35vh); }
-    .lyrics-toggle { width: 39px; height: 39px; margin-left: 6px; }
+    .lyrics-toggle { width: 39px; height: 39px; }
     .lyric-lines button { padding-inline: 6px; }
   }
   @media (prefers-reduced-motion: reduce) {

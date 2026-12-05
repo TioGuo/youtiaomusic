@@ -121,6 +121,11 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
   return (
     <footer className="player" aria-label="播放器">
       <div className="now-playing">
+        <button id="lyrics-toggle" className="lyrics-toggle" title={lyricsOpen ? '收起歌词' : '展开歌词'}
+          aria-label={lyricsOpen ? '收起歌词' : '展开歌词'} aria-expanded={lyricsOpen}
+          aria-controls={lyricsOpen ? 'lyrics-view' : undefined} onClick={toggleLyrics}>
+          <Cover url={player.selected?.cover} eager />
+        </button>
         <div className="now-playing-info">
           <div className="now-title">
             <strong title={player.selected?.title}>{player.selected?.title || '暂无播放'}</strong>
@@ -168,11 +173,6 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
           player.setVolume(value)
           if (player.muted) player.toggleMute()
         }} />
-        <button id="lyrics-toggle" className="lyrics-toggle" title={lyricsOpen ? '收起歌词' : '展开歌词'}
-          aria-label={lyricsOpen ? '收起歌词' : '展开歌词'} aria-expanded={lyricsOpen}
-          aria-controls={lyricsOpen ? 'lyrics-view' : undefined} onClick={toggleLyrics}>
-          <Cover url={player.selected?.cover} eager />
-        </button>
       </div>
     </footer>
   )
