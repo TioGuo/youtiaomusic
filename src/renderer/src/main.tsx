@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDown, ArrowLeft, ChevronLeft, ChevronRight, Disc3, Headphones, Heart, House,
@@ -199,6 +200,7 @@ function App() {
   const route = navigation.routes[navigation.index]
   const [keyword, setKeyword] = useState('')
   const [lyricsOpen, setLyricsOpen] = useState(false)
+  const requestedLyrics = useRef(false)
   const [account, setAccount] = useState<Account | null>(null)
   const [accountOpen, setAccountOpen] = useState(false)
   const [sessionError, setSessionError] = useState('')
@@ -210,10 +212,22 @@ function App() {
   const searchInput = useRef<HTMLInputElement>(null)
   const main = useRef<HTMLElement>(null)
   const closeAccount = useCallback(() => setAccountOpen(false), [])
-  const closeLyrics = useCallback(() => {
-    setLyricsOpen(false)
-    document.getElementById('lyrics-toggle')?.focus()
+  const changeLyrics = useCallback((open: boolean, onChange?: () => void) => {
+    requestedLyrics.current = open
+    const update = () => {
+      if (requestedLyrics.current !== open) return
+      flushSync(() => setLyricsOpen(open))
+      onChange?.()
+    }
+    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      update()
+      return
+    }
+    void document.startViewTransition({ update, types: [open ? 'lyrics-expand' : 'lyrics-collapse'] }).finished.catch(() => {})
   }, [])
+  const closeLyrics = useCallback(() => {
+    changeLyrics(false, () => document.getElementById('lyrics-toggle')?.focus())
+  }, [changeLyrics])
   const updateAccount = useCallback((next: Account | null) => { setAccount(next); setSessionError('') }, [])
 
   useEffect(() => {
@@ -246,10 +260,8 @@ function App() {
       if (accountOpen) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        if (lyricsOpen) {
-          setLyricsOpen(false)
-          requestAnimationFrame(() => searchInput.current?.focus())
-        } else searchInput.current?.focus()
+        if (requestedLyrics.current) changeLyrics(false, () => searchInput.current?.focus())
+        else searchInput.current?.focus()
       } else if (event.code === 'Space' && event.target instanceof HTMLElement
         && !event.target.closest('input, textarea, button, a, select, [contenteditable]')) {
         event.preventDefault()
@@ -260,7 +272,7 @@ function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [accountOpen, closeLyrics, lyricsOpen, player.toggle])
+  }, [accountOpen, changeLyrics, closeLyrics, lyricsOpen, player.toggle])
 
   function go(next: Route) {
     setNavigation(previous => {
@@ -348,14 +360,16 @@ function App() {
 
       <div className="workspace-body">
         <main ref={main} className="main-content">
-          {route.kind === 'home' && <Home {...discovery} open={open} retry={() => setDiscoverAttempt(attempt => attempt + 1)} />}
-          {route.kind === 'search' && <SearchPage key={route.query} query={route.query} player={player} open={open} />}
-          {route.kind === 'playlist' && <PlaylistPage key={route.id} route={route} player={player} back={() => moveHistory(-1)} />}
+          <div className="page-view" key={navigation.index}>
+            {route.kind === 'home' && <Home {...discovery} open={open} retry={() => setDiscoverAttempt(attempt => attempt + 1)} />}
+            {route.kind === 'search' && <SearchPage query={route.query} player={player} open={open} />}
+            {route.kind === 'playlist' && <PlaylistPage route={route} player={player} back={() => moveHistory(-1)} />}
+          </div>
         </main>
       </div>
     </div>
     {lyricsOpen && <LyricsView player={player} />}
-    <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => setLyricsOpen(open => !open)} />
+    <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} />
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
   </div>
 }

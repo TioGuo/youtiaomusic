@@ -329,6 +329,11 @@
 }
 
 @layer pages {
+  .page-view { animation: page-arrive 190ms ease-out both; }
+  @keyframes page-arrive {
+    from { opacity: .45; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
   .hero {
     position: relative;
     isolation: isolate;
@@ -628,6 +633,7 @@
 
 @layer playback {
   .player {
+    view-transition-name: player-controls;
     z-index: 3;
     display: grid;
     align-items: center;
@@ -763,6 +769,33 @@
   .queued-track strong { font-size: 12px; }
   .queued-track small { margin-top: 3px; font-size: 11px; color: var(--muted); }
   .queue-empty { padding: 5px 4px; color: var(--muted); font-size: 12px; }
+
+  ::view-transition { pointer-events: none; }
+  ::view-transition-group(player-controls) { animation: none; }
+  ::view-transition-old(player-controls) { display: none; }
+  ::view-transition-new(player-controls) { animation: none; mix-blend-mode: normal; }
+  :root:active-view-transition-type(lyrics-expand)::view-transition-old(root),
+  :root:active-view-transition-type(lyrics-collapse)::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  :root:active-view-transition-type(lyrics-expand)::view-transition-new(root) {
+    animation: lyrics-arrive 260ms cubic-bezier(.2, .75, .3, 1) both;
+    mix-blend-mode: normal;
+  }
+  :root:active-view-transition-type(lyrics-collapse)::view-transition-old(root) {
+    z-index: 1;
+    animation: lyrics-exit 215ms ease-in both;
+    mix-blend-mode: normal;
+  }
+  @keyframes lyrics-arrive {
+    from { opacity: 0; transform: translateY(11px) scale(.993); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes lyrics-exit {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: translateY(8px) scale(.994); }
+  }
 
   .lyrics-view {
     --lyric-room: calc(100dvh - var(--bar-height));
@@ -946,7 +979,7 @@
     .lyric-lines button { padding-inline: 6px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .spin { animation: none; }
+    .spin, .page-view { animation: none; }
     *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition: none !important; }
   }
 }
