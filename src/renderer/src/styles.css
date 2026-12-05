@@ -892,17 +892,25 @@
   .lyric-lines button {
     padding: 6px 9px;
     border-radius: 9px;
-    color: #d3beb0bb;
+    color: #c8b8ad;
     text-align: left;
     overflow-wrap: anywhere;
     font-size: clamp(18px, 2.45vw, 34px);
     font-weight: 760;
     letter-spacing: -.04em;
     line-height: 1.25;
-    transition: color 240ms ease, background 240ms ease;
+    transition: color 220ms ease, background-color 180ms ease, text-shadow 230ms ease;
+  }
+  .lyric-lines button > span {
+    display: block;
+    opacity: .82;
+    transform: translateX(0);
+    transition: opacity 220ms ease, transform 230ms cubic-bezier(.2, .75, .3, 1);
   }
   .lyric-lines button:hover, .lyric-lines button:focus-visible { color: var(--text); background: #b48e7128; }
+  .lyric-lines button:is(:hover, :focus-visible, .active) > span { opacity: 1; }
   .lyric-lines button.active { color: #ffedd6; text-shadow: 0 4px 24px #f4b97448; }
+  .lyric-lines button.active > span { transform: translateX(5px); }
   .plain-lyrics {
     padding: clamp(25px, 5vh, 54px) 12px 40px;
     color: var(--text);
@@ -979,6 +987,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .spin, .page-view { animation: none; }
+    .lyric-lines button.active > span { transform: none; }
     *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition: none !important; }
   }
 }

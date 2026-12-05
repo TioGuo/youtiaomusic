@@ -245,7 +245,7 @@ function Lyrics({ player }: { player: Player }) {
           onClick={() => {
             player.seek(line.timeMs / 1000 - offset)
             setLastManualScroll(null)
-          }}>{line.text}</button>,
+          }}><span>{line.text}</span></button>,
       )}
     </div>
   </div>
