@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  AudioLines, ChevronRight, CircleAlert, Disc3, Headphones, ListMusic, LoaderCircle, LogOut, Music2,
+  AudioLines, ChevronDown, ChevronRight, CircleAlert, Disc3, Headphones, ListMusic, LoaderCircle, LogOut, Music2,
   Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Volume2, VolumeX, X,
 } from 'lucide-react'
 import type { Account, Playlist, Track } from '../../shared/music'
@@ -14,12 +14,12 @@ export function BrandMark() {
   return <span className="brand-mark" aria-hidden="true"><AudioLines size={23} strokeWidth={2.5} /></span>
 }
 
-export function Cover({ url, className = '' }: { url?: string | null; className?: string }) {
+export function Cover({ url, className = '', eager = false }: { url?: string | null; className?: string; eager?: boolean }) {
   const [failedUrl, setFailedUrl] = useState<string>()
   return (
     <span className={'cover ' + className} aria-hidden="true">
       {url && failedUrl !== url
-        ? <img src={url} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(url)} />
+        ? <img src={url} alt="" loading={eager ? 'eager' : 'lazy'} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(url)} />
         : <Disc3 size={24} strokeWidth={1.4} />}
     </span>
   )
@@ -155,8 +155,9 @@ export function PlayerBar({ player, panel, setPanel }: {
         </div>
       </div>
       <div className="player-tools">
-        <button className={'icon-button' + (panel === 'lyrics' ? ' is-active' : '')}
-          title="歌词" aria-label="歌词" aria-pressed={panel === 'lyrics'} onClick={() => setPanel('lyrics')}><AudioLines size={19} /></button>
+        <button id="lyrics-toggle" className={'icon-button' + (panel === 'lyrics' ? ' is-active' : '')}
+          title="全屏歌词" aria-label="全屏歌词" aria-expanded={panel === 'lyrics'}
+          aria-controls={panel === 'lyrics' ? 'lyrics-view' : undefined} onClick={() => setPanel('lyrics')}><AudioLines size={19} /></button>
         <button className={'icon-button queue-toggle' + (panel === 'queue' ? ' is-active' : '')}
           title="播放队列" aria-label="播放队列" aria-pressed={panel === 'queue'} onClick={() => setPanel('queue')}>
           <ListMusic size={20} />
@@ -181,6 +182,8 @@ function Lyrics({ player }: { player: Player }) {
   const [attempt, retry] = useState(0)
   const [result, setResult] = useState<{ id: string; attempt: number; text?: string; error?: string }>()
   const activeRef = useRef<HTMLButtonElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [following, setFollowing] = useState(true)
 
   useEffect(() => {
     if (!id) return
@@ -197,8 +200,15 @@ function Lyrics({ player }: { player: Player }) {
   const offset = player.trial?.startSeconds ?? 0
   const active = activeLyric(lines, (player.position + offset) * 1000)
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  }, [id, active])
+    const scroll = scrollRef.current
+    if (!following || !scroll) return
+    const line = activeRef.current
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    scroll.scrollTo({
+      top: line ? line.offsetTop + line.offsetHeight / 2 - scroll.clientHeight * 0.42 : 0,
+      behavior: reduceMotion ? 'instant' : 'smooth',
+    })
+  }, [active, following, lines])
 
   if (!id) return <StatusView text="播放一首歌后在这里查看歌词" icon={<Music2 size={24} />} />
   if (!currentResult) return <StatusView text="正在加载歌词" loading />
@@ -206,35 +216,62 @@ function Lyrics({ player }: { player: Player }) {
   if (!lines.length && currentResult.text?.trim()) return <p className="plain-lyrics">{currentResult.text}</p>
   if (!lines.length) return <StatusView text="这首歌暂无歌词" icon={<Music2 size={24} />} />
 
-  return <div className="lyric-lines">
-    {lines.map((line, index) =>
-      <button key={index} ref={index === active ? activeRef : undefined}
-        className={index === active ? 'active' : ''} aria-current={index === active ? 'true' : undefined}
-        onClick={() => player.seek(line.timeMs / 1000 - offset)}>{line.text}</button>,
-    )}
-  </div>
+  return <>
+    <div className="lyric-scroll" ref={scrollRef} tabIndex={0} aria-label="同步歌词"
+      onWheel={() => setFollowing(false)} onTouchMove={() => setFollowing(false)}
+      onKeyDown={event => {
+        if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) setFollowing(false)
+      }}>
+      <div className="lyric-lines">
+        {lines.map((line, index) =>
+          <button key={index} ref={index === active ? activeRef : undefined}
+            className={index === active ? 'active' : ''} aria-current={index === active ? 'true' : undefined}
+            onClick={() => {
+              player.seek(line.timeMs / 1000 - offset)
+              setFollowing(true)
+            }}>{line.text}</button>,
+        )}
+      </div>
+    </div>
+    {!following && <button className="button secondary small resume-lyrics" onClick={() => setFollowing(true)}>
+      <AudioLines size={15} /> 回到当前歌词
+    </button>}
+  </>
 }
 
-export function PlaybackPanel({ panel, player, close, change }: {
-  panel: SidePanel
-  player: Player
-  close: () => void
-  change: (panel: SidePanel) => void
-}) {
+export function LyricsView({ player, close }: { player: Player; close: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const track = player.selected
+  useEffect(() => { closeRef.current?.focus() }, [])
+
+  return <section id="lyrics-view" className="lyrics-view" aria-labelledby="lyrics-title">
+    <div className="lyrics-backdrop"><Cover url={track?.cover} eager /></div>
+    <header className="lyrics-toolbar">
+      <button ref={closeRef} className="button lyrics-close" onClick={close}>
+        <ChevronDown size={20} /> 收起歌词
+      </button>
+    </header>
+    <div className="lyrics-stage">
+      <div className="lyrics-album">
+        <Cover url={track?.cover} eager />
+        <h1 id="lyrics-title">{track?.title || '歌词'}</h1>
+        {track && <p>{track.artists.join('、') || '未知艺人'}</p>}
+      </div>
+      <div className="lyrics-content"><Lyrics key={track?.id} player={player} /></div>
+    </div>
+  </section>
+}
+
+export function PlaybackPanel({ player, close }: { player: Player; close: () => void }) {
   const { entries, index } = player.queue
   return (
-    <aside className="playback-panel" aria-label={panel === 'queue' ? '播放队列' : '歌词'}>
+    <aside className="playback-panel" aria-label="播放队列">
       <header className="panel-header">
-        <div className="tabs">
-          <button className={panel === 'queue' ? 'active' : ''} aria-pressed={panel === 'queue'}
-            onClick={() => change('queue')}>播放队列</button>
-          <button className={panel === 'lyrics' ? 'active' : ''} aria-pressed={panel === 'lyrics'}
-            onClick={() => change('lyrics')}>歌词</button>
-        </div>
+        <h2>播放队列</h2>
         <button className="icon-button" onClick={close} title="关闭面板" aria-label="关闭面板"><X size={19} /></button>
       </header>
       <div className="panel-body">
-        {panel === 'lyrics' ? <Lyrics player={player} /> : entries.length ? <>
+        {entries.length ? <>
           {index >= 0 && <><h3>正在播放</h3>
             <div className="queued-track current"><Cover url={entries[index].track.cover} />
               <div><strong>{entries[index].track.title}</strong><small>{entries[index].track.artists.join('、')}</small></div>
