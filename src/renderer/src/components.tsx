@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, ChevronRight, CircleAlert, Disc3, Headphones, ListMusic, LoaderCircle, LogOut, Music2,
   Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Volume2, VolumeX, X,
@@ -186,12 +186,41 @@ function Lyrics({ player }: { player: Player }) {
   const [result, setResult] = useState<{ id: string; attempt: number; text?: string; error?: string }>()
   const activeRef = useRef<HTMLButtonElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const scrollMotion = useRef<{ frame: number; target: number; mode: 'follow' | 'wheel' } | null>(null)
   const [lastManualScroll, setLastManualScroll] = useState<number | null>(null)
   const following = lastManualScroll === null
   const playing = player.status === 'playing'
 
-  function markManualScroll() {
-    setLastManualScroll(Date.now())
+  const markManualScroll = useCallback(() => setLastManualScroll(Date.now()), [])
+  const stopScroll = useCallback(() => {
+    if (scrollMotion.current) cancelAnimationFrame(scrollMotion.current.frame)
+    scrollMotion.current = null
+  }, [])
+
+  const slideTo = useCallback((scroll: HTMLDivElement, top: number, mode: 'follow' | 'wheel') => {
+    const target = Math.max(0, Math.min(top, scroll.scrollHeight - scroll.clientHeight))
+    const start = scroll.scrollTop
+    const distance = target - start
+    stopScroll()
+    if (Math.abs(distance) < 1) return
+
+    const duration = mode === 'wheel' ? 165 : Math.min(590, 280 + Math.sqrt(Math.abs(distance)) * 8)
+    const startedAt = performance.now()
+    const motion = { frame: 0, target, mode }
+    const update = (now: number) => {
+      const progress = Math.max(0, Math.min(1, (now - startedAt) / duration))
+      const eased = mode === 'wheel' ? 1 - (1 - progress) ** 3 : progress * progress * (3 - 2 * progress)
+      scroll.scrollTop = start + distance * eased
+      if (progress < 1) motion.frame = requestAnimationFrame(update)
+      else scrollMotion.current = null
+    }
+    motion.frame = requestAnimationFrame(update)
+    scrollMotion.current = motion
+  }, [stopScroll])
+
+  function takeOverScroll() {
+    stopScroll()
+    markManualScroll()
   }
 
   useEffect(() => {
@@ -216,14 +245,33 @@ function Lyrics({ player }: { player: Player }) {
   const active = activeLyric(lines, (player.position + offset) * 1000)
   useEffect(() => {
     const scroll = scrollRef.current
+    if (!scroll) return
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY || event.ctrlKey || event.metaKey) return
+      event.preventDefault()
+      const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 32 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.clientHeight : 1
+      const motion = scrollMotion.current
+      const start = motion?.mode === 'wheel' ? motion.target : scroll.scrollTop
+      markManualScroll()
+      slideTo(scroll, start + event.deltaY * scale, 'wheel')
+    }
+    scroll.addEventListener('wheel', wheel, { passive: false })
+    return () => {
+      scroll.removeEventListener('wheel', wheel)
+      stopScroll()
+    }
+  }, [lines.length, markManualScroll, slideTo, stopScroll])
+
+  useEffect(() => {
+    const scroll = scrollRef.current
     if (!following || !scroll) return
     const line = activeRef.current
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    scroll.scrollTo({
-      top: line ? line.offsetTop + line.offsetHeight / 2 - scroll.clientHeight * 0.42 : 0,
-      behavior: reduceMotion ? 'instant' : 'smooth',
-    })
-  }, [active, following, lines])
+    slideTo(scroll, line ? line.offsetTop + line.offsetHeight / 2 - scroll.clientHeight * 0.42 : 0, 'follow')
+    return () => {
+      if (scrollMotion.current?.mode === 'follow') stopScroll()
+    }
+  }, [active, following, lines, slideTo, stopScroll])
 
   if (!id) return <StatusView text="播放一首歌后在这里查看歌词" icon={<Music2 size={24} />} />
   if (!currentResult) return <StatusView text="正在加载歌词" loading />
@@ -232,11 +280,11 @@ function Lyrics({ player }: { player: Player }) {
   if (!lines.length) return <StatusView text="这首歌暂无歌词" icon={<Music2 size={24} />} />
 
   return <div className="lyric-scroll" ref={scrollRef} tabIndex={0} aria-label="同步歌词"
-    onWheel={markManualScroll} onTouchMove={markManualScroll}
-    onPointerDown={event => { if (event.target === event.currentTarget) markManualScroll() }}
+    onTouchMove={takeOverScroll}
+    onPointerDown={event => { if (event.target === event.currentTarget) takeOverScroll() }}
     onScroll={() => { if (!following) markManualScroll() }}
     onKeyDown={event => {
-      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) markManualScroll()
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) takeOverScroll()
     }}>
     <div className="lyric-lines">
       {lines.map((line, index) =>
