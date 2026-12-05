@@ -178,7 +178,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
   )
 }
 
-const lyricFollowDelay = 4_000
+const lyricFollowDelay = 2_000
 
 function Lyrics({ player }: { player: Player }) {
   const id = player.selected?.id
