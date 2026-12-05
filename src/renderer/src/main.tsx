@@ -121,18 +121,16 @@ function SearchResults({ query, kind, player, open }: {
 function SearchPage({ query, player, open }: { query: string; player: Player; open: (playlist: Playlist) => void }) {
   const [kind, setKind] = useState<SearchKind>('tracks')
   return <section className="inner-page" aria-labelledby="search-heading">
-    <header className="page-heading"><h1 id="search-heading">{query ? '搜索结果' : '搜索'}</h1>
-      {query && <p title={query}>与你搜索的「{query}」相关</p>}
+    <header className="page-heading"><h1 id="search-heading">搜索结果</h1>
+      <p title={query}>与你搜索的「{query}」相关</p>
     </header>
-    {query ? <>
-      <div className="tabs content-tabs" aria-label="搜索类型">
-        <button className={kind === 'tracks' ? 'active' : ''} aria-pressed={kind === 'tracks'}
-          onClick={() => setKind('tracks')}>歌曲</button>
-        <button className={kind === 'playlists' ? 'active' : ''} aria-pressed={kind === 'playlists'}
-          onClick={() => setKind('playlists')}>歌单</button>
-      </div>
-      <SearchResults key={kind} query={query} kind={kind} player={player} open={open} />
-    </> : <StatusView text="在上方输入歌曲、艺人或歌单名称" icon={<Search size={24} />} />}
+    <div className="tabs content-tabs" aria-label="搜索类型">
+      <button className={kind === 'tracks' ? 'active' : ''} aria-pressed={kind === 'tracks'}
+        onClick={() => setKind('tracks')}>歌曲</button>
+      <button className={kind === 'playlists' ? 'active' : ''} aria-pressed={kind === 'playlists'}
+        onClick={() => setKind('playlists')}>歌单</button>
+    </div>
+    <SearchResults key={kind} query={query} kind={kind} player={player} open={open} />
   </section>
 }
 
@@ -284,9 +282,21 @@ function App() {
     })
   }
 
+  function clearSearch() {
+    setKeyword('')
+    searchInput.current?.focus()
+    setNavigation(previous => {
+      if (previous.routes[previous.index].kind !== 'search') return previous
+      const index = previous.routes.findLastIndex((entry, position) => position < previous.index && entry.kind !== 'search')
+      return { ...previous, index: Math.max(0, index) }
+    })
+  }
+
   function submitSearch(event: FormEvent) {
     event.preventDefault()
-    go({ kind: 'search', query: keyword.trim() })
+    const query = keyword.trim()
+    if (query) go({ kind: 'search', query })
+    else clearSearch()
   }
 
   const open = (playlist: Playlist) => go({ kind: 'playlist', id: playlist.id, summary: playlist })
@@ -301,9 +311,6 @@ function App() {
       <nav>
         <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
           onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
-        <button aria-label="搜索" className={route.kind === 'search' ? 'active' : ''} aria-current={route.kind === 'search' ? 'page' : undefined}
-          onClick={() => { go({ kind: 'search', query: keyword.trim() }); searchInput.current?.focus() }}>
-          <Search size={20} /><span>搜索</span></button>
         <button aria-label="我的音乐库" className={route.kind === 'library' ? 'active' : ''} aria-current={route.kind === 'library' ? 'page' : undefined}
           onClick={() => go({ kind: 'library' })}><LibraryBig size={20} /><span>我的音乐库</span></button>
       </nav>
@@ -327,10 +334,7 @@ function App() {
           <button type="submit" className="icon-button" aria-label="提交搜索"><Search size={19} /></button>
           <input ref={searchInput} aria-label="搜索歌曲、艺人或歌单" placeholder="搜索歌曲、艺人或歌单"
             maxLength={100} value={keyword} onChange={event => setKeyword(event.currentTarget.value)} />
-          {keyword ? <button className="icon-button clear-search" type="button" aria-label="清空搜索" onClick={() => {
-            setKeyword('')
-            searchInput.current?.focus()
-          }}><X size={16} /></button> : <kbd>Ctrl K</kbd>}
+          {keyword ? <button className="icon-button clear-search" type="button" aria-label="清空搜索" onClick={clearSearch}><X size={16} /></button> : <kbd>Ctrl K</kbd>}
         </form>
         <button className={'account-button' + (account ? ' signed-in' : '')} onClick={openLogin}>
           {account ? <Cover url={account.avatar} /> : <UserRound size={15} />}

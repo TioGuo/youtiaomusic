@@ -25,4 +25,4 @@ Place regression checks in `tests/*.test.ts` and run them with `npm test`. For U
 
 ## Commits and Pull Requests
 
-Use short imperative commit subjects, such as `Fix queue advance after a failed stream`. Summarize the change and what you verified in the pull request. Link relevant issues and attach screenshots for visible UI changes.
+After validating each completed feature, make a separate Git commit before starting the next feature. Use short imperative commit subjects, such as `Fix queue advance after a failed stream`. Summarize the change and what you verified in the pull request. Link relevant issues and attach screenshots for visible UI changes.
