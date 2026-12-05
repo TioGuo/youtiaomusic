@@ -368,7 +368,7 @@ function App() {
         </main>
       </div>
     </div>
-    {lyricsOpen && <LyricsView player={player} />}
+    {lyricsOpen && <LyricsView player={player} close={closeLyrics} />}
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} />
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
   </div>

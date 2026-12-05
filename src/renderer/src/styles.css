@@ -830,6 +830,16 @@
     content: "";
     background: linear-gradient(110deg, #2018113d 0%, #171210a8 70%, #171210d4);
   }
+  .lyrics-collapse {
+    position: absolute;
+    z-index: 1;
+    top: 14px;
+    left: clamp(13px, 2.6vw, 38px);
+    width: 37px;
+    height: 37px;
+    color: var(--text);
+    background: #2118158c;
+  }
   .lyrics-stage {
     display: grid;
     grid-template-columns: minmax(130px, .72fr) minmax(0, 1.28fr);

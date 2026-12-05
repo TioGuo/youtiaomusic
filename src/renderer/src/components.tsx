@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  AudioLines, ChevronRight, CircleAlert, Disc3, Headphones, ListMusic, LoaderCircle, LogOut, Music2,
+  AudioLines, ChevronDown, ChevronRight, CircleAlert, Disc3, Headphones, ListMusic, LoaderCircle, LogOut, Music2,
   Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Volume2, VolumeX, X,
 } from 'lucide-react'
 import type { Account, Playlist, Track } from '../../shared/music'
@@ -299,11 +299,14 @@ function Lyrics({ player }: { player: Player }) {
   </div>
 }
 
-export function LyricsView({ player }: { player: Player }) {
+export function LyricsView({ player, close }: { player: Player; close: () => void }) {
   const track = player.selected
 
   return <section id="lyrics-view" className="lyrics-view" aria-labelledby="lyrics-title">
     <div className="lyrics-backdrop"><Cover url={track?.cover} eager /></div>
+    <button className="icon-button lyrics-collapse" aria-label="收起歌词" onClick={close}>
+      <ChevronDown size={21} aria-hidden="true" />
+    </button>
     <div className="lyrics-stage">
       <div className="lyrics-album">
         <Cover url={track?.cover} eager />
