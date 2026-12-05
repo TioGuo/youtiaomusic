@@ -1,0 +1,59 @@
+import { strict as assert } from 'node:assert'
+import { test } from 'node:test'
+import type { Track } from '../src/shared/music.ts'
+import {
+  activeLyric, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, parseLyrics, removeUpcoming, replaceQueue,
+} from '../src/renderer/src/player-logic.ts'
+
+function song(id: string): Track {
+  return { id, title: 'Song ' + id, artists: [], album: '', cover: null, durationMs: 1000 }
+}
+
+test('the queue starts at the chosen row, preserves order and removes only pending entries', () => {
+  const queue = replaceQueue(emptyQueue, [song('1'), song('2'), song('3')], 1)
+  const selected = queue.entries[queue.index]
+  const added = appendQueue(queue, song('2'))
+  assert.deepEqual(added.entries.map(entry => entry.track.id), ['1', '2', '3', '2'])
+  assert.notEqual(added.entries[3].key, selected.key)
+  assert.equal(removeUpcoming(added, selected.key).entries.length, 4)
+  const removed = removeUpcoming(added, added.entries[2].key)
+  assert.equal(moveQueue(removed, removed.index + 1).entries[2].track.id, '2')
+  assert.equal(moveQueue(removed, 99), removed)
+})
+
+test('late playlist pages keep manual additions at the end and preserve the selected entry', () => {
+  let queue = replaceQueue(emptyQueue, [song('1'), song('2')], 0)
+  queue = appendQueue(queue, song('manual'))
+  queue = removeUpcoming(queue, queue.entries[1].key)
+  const selected = moveQueue(queue, 1)
+  const extended = extendQueue(selected, [song('3'), song('4')])
+  assert.deepEqual(extended.entries.map(entry => entry.track.id), ['1', '3', '4', 'manual'])
+  assert.equal(extended.entries[extended.index].key, selected.entries[selected.index].key)
+})
+
+test('lyric offsets, repeated timestamps and reverse seeking select the right line', () => {
+  const lines = parseLyrics('[ar:Artist]\n[00:01.10][00:04.000]Verse\n[00:02.2]Chorus\n[offset:-100]')
+  assert.deepEqual(lines, [
+    { timeMs: 1000, text: 'Verse' }, { timeMs: 2100, text: 'Chorus' }, { timeMs: 3900, text: 'Verse' },
+  ])
+  assert.equal(activeLyric(lines, 999), -1)
+  assert.equal(activeLyric(lines, 3900), 2)
+  assert.equal(activeLyric(lines, 2100), 1)
+  assert.equal(activeLyric(lines, 1800), 0)
+})
+
+test('a late result from a previously selected track is ignored', async () => {
+  const requests = createLatestRequest()
+  const accepted: string[] = []
+  let resolveOld!: (value: string) => void
+  const old = new Promise<string>(resolve => { resolveOld = resolve })
+  const first = requests.start()
+  const previous = old.then(track => { if (first()) accepted.push(track) })
+  const second = requests.start()
+  if (second()) accepted.push(await Promise.resolve('next'))
+  resolveOld('old')
+  await previous
+  assert.deepEqual(accepted, ['next'])
+  requests.invalidate()
+  assert.equal(second(), false)
+})

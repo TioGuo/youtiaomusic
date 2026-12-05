@@ -1,0 +1,369 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  AudioLines, ChevronRight, CircleAlert, Disc3, Headphones, ListMusic, LoaderCircle, LogOut, Music2,
+  Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Volume2, VolumeX, X,
+} from 'lucide-react'
+import type { Account, Playlist, Track } from '../../shared/music'
+import { activeLyric, parseLyrics } from './player-logic'
+import type { Player } from './player'
+import { clockTime, errorText } from './view-helpers'
+
+export type SidePanel = 'queue' | 'lyrics'
+
+export function BrandMark() {
+  return <span className="brand-mark" aria-hidden="true"><AudioLines size={23} strokeWidth={2.5} /></span>
+}
+
+export function Cover({ url, className = '' }: { url?: string | null; className?: string }) {
+  const [failedUrl, setFailedUrl] = useState<string>()
+  return (
+    <span className={'cover ' + className} aria-hidden="true">
+      {url && failedUrl !== url
+        ? <img src={url} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(url)} />
+        : <Disc3 size={24} strokeWidth={1.4} />}
+    </span>
+  )
+}
+
+export function StatusView({ text, retry, loading = false, icon }: {
+  text: string
+  retry?: () => void
+  loading?: boolean
+  icon?: ReactNode
+}) {
+  return (
+    <div className="status-view" role={loading ? 'status' : retry ? 'alert' : undefined}>
+      <div className="status-icon">{loading ? <LoaderCircle className="spin" size={24} /> : icon ?? <CircleAlert size={24} />}</div>
+      <p>{text}</p>
+      {retry && <button className="button secondary small" onClick={retry}><RefreshCw size={14} /> 重试</button>}
+    </div>
+  )
+}
+
+export function PlaylistGrid({ playlists, open }: { playlists: Playlist[]; open: (playlist: Playlist) => void }) {
+  return <div className="playlist-grid">
+    {playlists.map((playlist, index) =>
+      <button className="playlist-card" key={playlist.id} onClick={() => open(playlist)}
+        aria-label={'打开歌单 ' + playlist.title}>
+        <span className={'card-art art-' + index % 5}>
+          <Cover url={playlist.cover} />
+          <span className="card-play"><ChevronRight size={20} /></span>
+        </span>
+        <span className="card-title" title={playlist.title}>{playlist.title}</span>
+        <span className="card-meta">
+          {playlist.trackCount === null ? (playlist.description || '网易云歌单') : playlist.trackCount + ' 首歌曲'}
+        </span>
+      </button>,
+    )}
+  </div>
+}
+
+export function TrackList({ tracks, player, onPlay }: { tracks: Track[]; player: Player; onPlay?: (index: number) => void }) {
+  const playRow = onPlay ?? ((index: number) => player.playList(tracks, index))
+  return (
+    <div className="track-table" role="table" aria-label="歌曲列表">
+      <div className="track-heading" role="row">
+        <span role="columnheader" aria-label="序号">#</span><span role="columnheader">歌曲</span>
+        <span role="columnheader" className="album-column">专辑</span>
+        <span role="columnheader" aria-label="操作"></span><span role="columnheader">时长</span>
+      </div>
+      {tracks.map((track, index) => {
+        const selected = player.selected?.id === track.id
+        const recent = selected && player.status === 'playing'
+        const play = () => selected && player.status !== 'error' ? player.toggle() : playRow(index)
+        return (
+          <div role="row" className={'track-row' + (selected ? ' selected' : '')} key={track.id + ':' + index}>
+            <span role="cell" className="track-position">
+              <button className="icon-button track-play" onClick={play} aria-label={(recent ? '暂停 ' : '播放 ') + track.title}>
+                {!selected && <span className="track-number">{index + 1}</span>}
+                {recent ? <AudioLines size={15} /> : <Play size={14} fill="currentColor" className="track-play-icon" />}
+                {recent && <Pause size={14} fill="currentColor" className="track-hover-pause" />}
+              </button>
+            </span>
+            <span role="cell" className="track-main-cell">
+              <button className="track-main" onClick={play} aria-label={(recent ? '暂停歌曲 ' : '播放歌曲 ') + track.title}>
+                <Cover url={track.cover} />
+                <span className="track-info"><strong>{track.title}</strong><small>{track.artists.join('、') || '未知艺人'}</small></span>
+              </button>
+            </span>
+            <span role="cell" className="album-column" title={track.album}>{track.album || '—'}</span>
+            <span role="cell">
+              <button className="icon-button queue-add" title="添加到队列" aria-label={'添加到队列 ' + track.title}
+                onClick={() => player.enqueue(track)}><Plus size={17} /></button>
+            </span>
+            <span role="cell" className="track-duration">{clockTime(track.durationMs / 1000)}</span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function FilledRange({ label, value, max, disabled, step, onChange }: {
+  label: string
+  value: number
+  max: number
+  disabled?: boolean
+  step: number
+  onChange: (value: number) => void
+}) {
+  const percentage = max ? Math.max(0, Math.min(100, value / max * 100)) : 0
+  return <input type="range" className="range" aria-label={label} min={0} max={max || 1} step={step}
+    value={Math.max(0, Math.min(max, value))} disabled={disabled} onChange={event => onChange(Number(event.currentTarget.value))}
+    style={{ background: 'linear-gradient(to right, var(--accent) ' + percentage + '%, var(--range) ' + percentage + '%)' }} />
+}
+
+export function PlayerBar({ player, panel, setPanel }: {
+  player: Player
+  panel: SidePanel | null
+  setPanel: (panel: SidePanel) => void
+}) {
+  const playing = player.status === 'playing' || player.status === 'loading'
+  return (
+    <footer className="player" aria-label="播放器">
+      <div className="now-playing">
+        <Cover url={player.selected?.cover} />
+        <div className="now-playing-info">
+          <div className="now-title">
+            <strong title={player.selected?.title}>{player.selected?.title || '暂无播放'}</strong>
+            {player.trial && <span className="trial">试听</span>}
+          </div>
+          {player.error
+            ? <span className="play-error" role="alert" title={player.error}>{player.error}</span>
+            : <span>{player.selected ? player.selected.artists.join('、') || '未知艺人' : '选择一首歌开始播放'}</span>}
+        </div>
+      </div>
+      <div className="transport">
+        <div className="transport-buttons">
+          <button className="icon-button" aria-label="上一首" title="上一首" disabled={player.queue.index <= 0}
+            onClick={player.previous}><SkipBack size={18} fill="currentColor" /></button>
+          <button className="main-play" aria-label={playing ? '暂停' : '播放'} title={playing ? '暂停' : '播放'}
+            disabled={!player.queue.entries.length} onClick={player.toggle}>
+            {player.status === 'loading' ? <LoaderCircle size={19} className="spin" />
+              : playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
+          </button>
+          <button className="icon-button" aria-label="下一首" title="下一首"
+            disabled={player.queue.index + 1 >= player.queue.entries.length} onClick={player.next}>
+            <SkipForward size={18} fill="currentColor" />
+          </button>
+        </div>
+        <div className="progress">
+          <span>{clockTime(player.position)}</span>
+          <FilledRange label="播放进度" value={player.position} max={player.duration} step={0.1}
+            disabled={!player.selected || player.status === 'error' || !player.duration} onChange={player.seek} />
+          <span>{clockTime(player.duration)}</span>
+        </div>
+      </div>
+      <div className="player-tools">
+        <button className={'icon-button' + (panel === 'lyrics' ? ' is-active' : '')}
+          title="歌词" aria-label="歌词" aria-pressed={panel === 'lyrics'} onClick={() => setPanel('lyrics')}><AudioLines size={19} /></button>
+        <button className={'icon-button queue-toggle' + (panel === 'queue' ? ' is-active' : '')}
+          title="播放队列" aria-label="播放队列" aria-pressed={panel === 'queue'} onClick={() => setPanel('queue')}>
+          <ListMusic size={20} />
+          {player.queue.entries.length > player.queue.index + 1 && <span className="queue-dot" />}
+        </button>
+        <span className="player-divider" />
+        <button className="icon-button volume-button" aria-label={player.muted ? '取消静音' : '静音'}
+          title={player.muted ? '取消静音' : '静音'} onClick={player.toggleMute}>
+          {player.muted || player.volume === 0 ? <VolumeX size={19} /> : <Volume2 size={19} />}
+        </button>
+        <FilledRange label="音量" value={player.muted ? 0 : player.volume} max={1} step={0.01} onChange={value => {
+          player.setVolume(value)
+          if (player.muted) player.toggleMute()
+        }} />
+      </div>
+    </footer>
+  )
+}
+
+function Lyrics({ player }: { player: Player }) {
+  const id = player.selected?.id
+  const [attempt, retry] = useState(0)
+  const [result, setResult] = useState<{ id: string; attempt: number; text?: string; error?: string }>()
+  const activeRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!id) return
+    let current = true
+    void window.music.lyrics(id).then(
+      text => { if (current) setResult({ id, attempt, text }) },
+      error => { if (current) setResult({ id, attempt, error: errorText(error) }) },
+    )
+    return () => { current = false }
+  }, [id, attempt])
+
+  const currentResult = result?.id === id && result?.attempt === attempt ? result : undefined
+  const lines = useMemo(() => parseLyrics(currentResult?.text ?? ''), [currentResult?.text])
+  const offset = player.trial?.startSeconds ?? 0
+  const active = activeLyric(lines, (player.position + offset) * 1000)
+  useEffect(() => {
+    activeRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [id, active])
+
+  if (!id) return <StatusView text="播放一首歌后在这里查看歌词" icon={<Music2 size={24} />} />
+  if (!currentResult) return <StatusView text="正在加载歌词" loading />
+  if (currentResult.error) return <StatusView text={currentResult.error} retry={() => retry(attempt + 1)} />
+  if (!lines.length && currentResult.text?.trim()) return <p className="plain-lyrics">{currentResult.text}</p>
+  if (!lines.length) return <StatusView text="这首歌暂无歌词" icon={<Music2 size={24} />} />
+
+  return <div className="lyric-lines">
+    {lines.map((line, index) =>
+      <button key={index} ref={index === active ? activeRef : undefined}
+        className={index === active ? 'active' : ''} aria-current={index === active ? 'true' : undefined}
+        onClick={() => player.seek(line.timeMs / 1000 - offset)}>{line.text}</button>,
+    )}
+  </div>
+}
+
+export function PlaybackPanel({ panel, player, close, change }: {
+  panel: SidePanel
+  player: Player
+  close: () => void
+  change: (panel: SidePanel) => void
+}) {
+  const { entries, index } = player.queue
+  return (
+    <aside className="playback-panel" aria-label={panel === 'queue' ? '播放队列' : '歌词'}>
+      <header className="panel-header">
+        <div className="tabs">
+          <button className={panel === 'queue' ? 'active' : ''} aria-pressed={panel === 'queue'}
+            onClick={() => change('queue')}>播放队列</button>
+          <button className={panel === 'lyrics' ? 'active' : ''} aria-pressed={panel === 'lyrics'}
+            onClick={() => change('lyrics')}>歌词</button>
+        </div>
+        <button className="icon-button" onClick={close} title="关闭面板" aria-label="关闭面板"><X size={19} /></button>
+      </header>
+      <div className="panel-body">
+        {panel === 'lyrics' ? <Lyrics player={player} /> : entries.length ? <>
+          {index >= 0 && <><h3>正在播放</h3>
+            <div className="queued-track current"><Cover url={entries[index].track.cover} />
+              <div><strong>{entries[index].track.title}</strong><small>{entries[index].track.artists.join('、')}</small></div>
+            </div></>}
+          <h3>接下来播放</h3>
+          {player.queueError && <StatusView text={player.queueError} retry={player.retryQueue} />}
+          {entries.slice(index + 1).map(({ key, track }, position) =>
+            <div className="queued-track" key={key}>
+              <button className="queued-main" onClick={() => player.select(index + position + 1)} aria-label={'播放 ' + track.title}>
+                <Cover url={track.cover} />
+                <span><strong>{track.title}</strong><small>{track.artists.join('、')}</small></span>
+              </button>
+              <button className="icon-button" title="从队列移除" aria-label={'从队列移除 ' + track.title}
+                onClick={() => player.remove(key)}><X size={15} /></button>
+            </div>,
+          )}
+          {index === entries.length - 1 && <p className="queue-empty">队列中没有其他曲目</p>}
+        </> : <StatusView text="从搜索结果或歌单添加歌曲" icon={<ListMusic size={24} />} />}
+      </div>
+    </aside>
+  )
+}
+
+export function AccountDialog({ account, close, onAccount }: {
+  account: Account | null
+  close: () => void
+  onAccount: (account: Account | null) => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [version, setVersion] = useState(0)
+  const [image, setImage] = useState('')
+  const [message, setMessage] = useState('')
+  const [phase, setPhase] = useState<'loading' | 'waiting' | 'scanned' | 'expired' | 'error'>('loading')
+  const [busy, setBusy] = useState(false)
+  const signedIn = account !== null
+
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+
+  useEffect(() => {
+    if (signedIn) return
+    let current = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let qrId: string | undefined
+    setPhase('loading')
+    setImage('')
+    setMessage('')
+    const failure = (error: unknown) => {
+      if (!current) return
+      setPhase('error')
+      setMessage(errorText(error))
+    }
+    const poll = async (id: string) => {
+      try {
+        const result = await window.music.checkLogin(id)
+        if (!current) return
+        if (result.status === 'authorized') {
+          onAccount(result.account)
+          close()
+        } else {
+          setPhase(result.status)
+          if (result.status !== 'expired') timer = setTimeout(() => { void poll(id) }, 1800)
+        }
+      } catch (error) { failure(error) }
+    }
+    void window.music.beginLogin().then(qr => {
+      if (!current) {
+        void window.music.cancelLogin(qr.id).catch(() => {})
+        return
+      }
+      qrId = qr.id
+      setImage(qr.image)
+      setPhase('waiting')
+      timer = setTimeout(() => { void poll(qr.id) }, 1200)
+    }, failure)
+    return () => {
+      current = false
+      clearTimeout(timer)
+      if (qrId) void window.music.cancelLogin(qrId).catch(() => {})
+    }
+  }, [signedIn, version, close, onAccount])
+
+  async function signOut() {
+    setBusy(true)
+    setMessage('')
+    try {
+      await window.music.logout()
+      onAccount(null)
+      close()
+    } catch (error) {
+      setMessage(errorText(error))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <dialog className="account-dialog" ref={dialog} aria-labelledby="account-heading"
+      onCancel={event => { event.preventDefault(); close() }}
+      onClick={event => { if (event.target === event.currentTarget) close() }}>
+      <div className="dialog-content">
+        <button className="icon-button modal-close" onClick={close} aria-label="关闭窗口" title="关闭窗口"><X size={20} /></button>
+        {account ? <>
+          <Cover url={account.avatar} className="account-avatar" />
+          <h2 id="account-heading">{account.name}</h2>
+          <button className="button secondary" disabled={busy} onClick={() => { void signOut() }}>
+            <LogOut size={17} /> {busy ? '正在退出' : '退出登录'}
+          </button>
+          {message && <p role="alert">{message}</p>}
+        </> : <>
+          <Headphones size={27} className="dialog-icon" />
+          <h2 id="account-heading">登录网易云音乐</h2>
+          <p>使用网易云音乐 App 扫描二维码</p>
+          <div className="qr-box" aria-live="polite">
+            {phase === 'loading' ? <LoaderCircle size={26} className="spin" />
+              : phase === 'expired' || phase === 'error' ? <CircleAlert size={27} />
+              : <img src={image} alt="网易云音乐登录二维码" />}
+          </div>
+          <p className="qr-message" role="status">
+            {phase === 'scanned' ? '已扫码，请在手机上确认' : phase === 'expired' ? '二维码已过期'
+              : phase === 'error' ? message : phase === 'loading' ? '正在生成二维码' : '等待扫码'}
+          </p>
+          {phase !== 'loading' && <button className="button secondary small" onClick={() => setVersion(version + 1)}>
+            <RefreshCw size={15} /> 刷新二维码
+          </button>}
+        </>}
+      </div>
+    </dialog>
+  )
+}

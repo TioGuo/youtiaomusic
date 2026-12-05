@@ -1,0 +1,162 @@
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { app, BrowserWindow, ipcMain, session as electronSession } from 'electron'
+import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
+import {
+  bodyOf, callNetease, list, number, playlistOf, playlistsOf, record, streamOf, string, tracksOf, upstreamId,
+} from './netease'
+import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, logout, session } from './session'
+
+const rendererFile = join(__dirname, '../renderer/index.html')
+const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
+
+function offsetOf(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error('请求的页码无效。')
+  }
+  return value
+}
+
+function idOf(value: unknown): string {
+  const id = upstreamId(value)
+  if (!id) throw new Error('未找到该内容。')
+  return id
+}
+
+async function tracksById(ids: string[]) {
+  if (!ids.length) return []
+  const data = bodyOf(await callNetease('song_detail', { ids: ids.join(',') }, currentCookie()))
+  const tracks = new Map(tracksOf(data.songs).map(track => [track.id, track]))
+  return ids.flatMap(id => {
+    const track = tracks.get(id)
+    return track ? [track] : []
+  })
+}
+
+const endpoints: MusicApi = {
+  async discover() {
+    const response = await callNetease('personalized', { limit: 10 }, currentCookie())
+    return playlistsOf(bodyOf(response).result)
+  },
+  async search(query, kind: SearchKind, offset) {
+    if (typeof query !== 'string' || !query.trim() || query.length > 100) throw new Error('请输入有效的搜索词。')
+    if (kind !== 'tracks' && kind !== 'playlists') throw new Error('无效的搜索类型。')
+    const response = await callNetease('cloudsearch', {
+      keywords: query.trim(), type: kind === 'tracks' ? 1 : 1000, limit: PAGE_SIZE, offset: offsetOf(offset),
+    }, currentCookie())
+    const result = record(bodyOf(response).result)
+    const source = list(kind === 'tracks' ? result.songs : result.playlists)
+    const total = number(kind === 'tracks' ? result.songCount : result.playlistCount)
+    return {
+      tracks: kind === 'tracks' ? tracksOf(source) : [],
+      playlists: kind === 'playlists' ? playlistsOf(source) : [],
+      hasMore: source.length > 0 && offset + source.length < total,
+    }
+  },
+  async playlist(id, offset) {
+    const start = offsetOf(offset)
+    const info = await callNetease('playlist_detail', { id: idOf(id) }, currentCookie())
+    const rawPlaylist = record(bodyOf(info).playlist)
+    const playlist = playlistOf(rawPlaylist, currentAccount()?.id)
+    if (!playlist) throw new Error('该歌单暂不可用。')
+    const trackIds = list(rawPlaylist.trackIds).map(entry => upstreamId(record(entry).id)).filter(Boolean)
+    const end = start + PAGE_SIZE
+    const items = trackIds.length
+      ? await tracksById(trackIds.slice(start, end))
+      : tracksOf(list(rawPlaylist.tracks).slice(start, end))
+    const total = trackIds.length || list(rawPlaylist.tracks).length
+    return { playlist, items, hasMore: end < total, trackIds: start === 0 ? trackIds : [] }
+  },
+  async playlistTracks(ids) {
+    if (!Array.isArray(ids) || ids.length > 100) throw new Error('无效的歌曲列表。')
+    return tracksById(ids.map(idOf))
+  },
+  async library(offset) {
+    const account = currentAccount()
+    if (!account) throw new Error('登录后即可查看音乐库。')
+    const response = await callNetease('user_playlist', {
+      uid: account.id, limit: PAGE_SIZE, offset: offsetOf(offset),
+    }, currentCookie())
+    const body = bodyOf(response, '暂时无法加载音乐库，请重试或重新登录。')
+    return { items: playlistsOf(body.playlist, account.id), hasMore: body.more === true }
+  },
+  session,
+  beginLogin,
+  checkLogin(id) {
+    if (typeof id !== 'string' || !/^[a-f\d-]{36}$/.test(id)) return Promise.resolve({ status: 'expired' })
+    return checkLogin(id)
+  },
+  cancelLogin,
+  logout,
+  async stream(id) {
+    const response = await callNetease('song_url', { id: idOf(id), br: 128000 }, currentCookie())
+    return streamOf(list(bodyOf(response).data)[0])
+  },
+  async lyrics(id) {
+    const response = await callNetease('lyric', { id: idOf(id) }, currentCookie())
+    return string(record(bodyOf(response).lrc).lyric)
+  },
+}
+
+function isTrustedFrame(address: string): boolean {
+  try {
+    const url = new URL(address)
+    if (developmentUrl && url.origin === new URL(developmentUrl).origin) return true
+    return url.protocol === 'file:' && fileURLToPath(url).toLowerCase() === rendererFile.toLowerCase()
+  } catch {
+    return false
+  }
+}
+
+function register<Name extends keyof MusicApi>(name: Name): void {
+  const method = endpoints[name] as (...args: unknown[]) => Promise<unknown>
+  ipcMain.handle(channels[name], async (event, ...args: unknown[]) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !isTrustedFrame(event.senderFrame.url)) {
+      throw new Error('无效的调用来源。')
+    }
+    return method(...args)
+  })
+}
+
+function openWindow() {
+  const window = new BrowserWindow({
+    title: '油条音乐',
+    width: 1440,
+    height: 920,
+    minWidth: 700,
+    minHeight: 560,
+    backgroundColor: '#151413',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  })
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', event => event.preventDefault())
+  if (developmentUrl) void window.loadURL(developmentUrl)
+  else void window.loadFile(rendererFile)
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const window = BrowserWindow.getAllWindows()[0]
+    if (window?.isMinimized()) window.restore()
+    window?.focus()
+  })
+  void app.whenReady().then(() => {
+    const browserSession = electronSession.defaultSession
+    browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    browserSession.setPermissionCheckHandler(() => false)
+    for (const name of Object.keys(channels) as (keyof MusicApi)[]) register(name)
+    openWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) openWindow()
+    })
+  })
+  app.on('window-all-closed', () => app.quit())
+}

@@ -1,0 +1,82 @@
+export const PAGE_SIZE = 30
+
+export interface Track {
+  id: string
+  title: string
+  artists: string[]
+  album: string
+  cover: string | null
+  durationMs: number
+}
+
+export interface Playlist {
+  id: string
+  title: string
+  description: string
+  cover: string | null
+  trackCount: number | null
+  group: 'liked' | 'created' | 'saved' | null
+}
+
+export interface Account {
+  id: string
+  name: string
+  avatar: string | null
+}
+
+export interface Page<Item> {
+  items: Item[]
+  hasMore: boolean
+}
+
+export type SearchKind = 'tracks' | 'playlists'
+
+export interface SearchPage {
+  tracks: Track[]
+  playlists: Playlist[]
+  hasMore: boolean
+}
+
+export interface PlaylistPage extends Page<Track> {
+  playlist: Playlist
+  trackIds: string[]
+}
+
+export interface Stream {
+  url: string
+  trial: { startSeconds: number; endSeconds: number } | null
+}
+
+export type LoginCheck =
+  | { status: 'waiting' | 'scanned' | 'expired' }
+  | { status: 'authorized'; account: Account }
+
+export interface MusicApi {
+  discover(): Promise<Playlist[]>
+  search(query: string, kind: SearchKind, offset: number): Promise<SearchPage>
+  playlist(id: string, offset: number): Promise<PlaylistPage>
+  playlistTracks(ids: string[]): Promise<Track[]>
+  library(offset: number): Promise<Page<Playlist>>
+  session(): Promise<Account | null>
+  beginLogin(): Promise<{ id: string; image: string }>
+  checkLogin(id: string): Promise<LoginCheck>
+  cancelLogin(id: string): Promise<void>
+  logout(): Promise<void>
+  stream(id: string): Promise<Stream | null>
+  lyrics(id: string): Promise<string>
+}
+
+export const channels = {
+  discover: 'music:discover',
+  search: 'music:search',
+  playlist: 'music:playlist',
+  playlistTracks: 'music:playlist-tracks',
+  library: 'music:library',
+  session: 'music:session',
+  beginLogin: 'music:login-begin',
+  checkLogin: 'music:login-check',
+  cancelLogin: 'music:login-cancel',
+  logout: 'music:logout',
+  stream: 'music:stream',
+  lyrics: 'music:lyrics',
+} satisfies Record<keyof MusicApi, string>

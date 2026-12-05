@@ -1,0 +1,357 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ArrowDown, ArrowLeft, ChevronLeft, ChevronRight, Disc3, Headphones, House, LibraryBig,
+  ListMusic, LoaderCircle, Play, Search, UserRound, X,
+} from 'lucide-react'
+import { PAGE_SIZE, type Account, type Playlist, type SearchKind } from '../../shared/music'
+import {
+  AccountDialog, BrandMark, Cover, PlaybackPanel, PlayerBar, PlaylistGrid, StatusView,
+  TrackList, type SidePanel,
+} from './components'
+import { usePlayer, type Player } from './player'
+import { errorText } from './view-helpers'
+import './styles.css'
+
+type Route =
+  | { kind: 'home' | 'library' }
+  | { kind: 'search'; query: string }
+  | { kind: 'playlist'; id: string; summary?: Playlist }
+
+function usePages<Page extends { hasMore: boolean }>(fetchPage: (offset: number) => Promise<Page>) {
+  const [pages, setPages] = useState<Page[]>([])
+  const [request, setRequest] = useState({ offset: 0 })
+  const [settled, setSettled] = useState<typeof request>()
+  const [error, setError] = useState('')
+  const loading = settled !== request
+
+  useEffect(() => {
+    let current = true
+    setError('')
+    void fetchPage(request.offset).then(
+      page => {
+        if (!current) return
+        setPages(previous => request.offset ? [...previous, page] : [page])
+        setSettled(request)
+      },
+      reason => {
+        if (!current) return
+        setError(errorText(reason))
+        setSettled(request)
+      },
+    )
+    return () => { current = false }
+  }, [fetchPage, request])
+
+  return {
+    pages,
+    loading,
+    error: loading ? '' : error,
+    hasMore: pages.at(-1)?.hasMore === true,
+    retry: () => setRequest({ offset: request.offset }),
+    more: () => setRequest({ offset: pages.length * PAGE_SIZE }),
+  }
+}
+
+function PageFooter({ loading, error, hasMore, retry, more }: ReturnType<typeof usePages>) {
+  if (error) return <StatusView text={error} retry={retry} />
+  if (loading) return <div className="load-footer" role="status"><LoaderCircle size={18} className="spin" /> 正在加载</div>
+  if (!hasMore) return null
+  return <div className="load-footer"><button className="button secondary small" onClick={more}><ArrowDown size={15} /> 加载更多</button></div>
+}
+
+function Home({ open, playlists, loading, error, retry }: {
+  open: (playlist: Playlist) => void
+  playlists: Playlist[]
+  loading: boolean
+  error: string
+  retry: () => void
+}) {
+  const recommended = useRef<HTMLElement>(null)
+  return <>
+    <section className="hero" aria-labelledby="hero-title">
+      <div className="hero-art" aria-hidden="true">
+        <div className="sleeve sleeve-back"><i /><i /><i /></div>
+        <div className="sleeve sleeve-front"><span /><AudioSleeve /></div>
+        <div className="record"><div className="record-label"><span /><span /></div></div>
+      </div>
+      <div className="hero-content">
+        <span className="hero-kicker"><Headphones size={15} /> 音乐发现</span>
+        <h1 id="hero-title">听点新的<span>。</span></h1>
+        <p>从网易云推荐歌单里，找一首今天想听的歌。</p>
+        <button className="button primary" onClick={() => recommended.current?.scrollIntoView({ behavior: 'smooth' })}>
+          浏览推荐歌单 <ChevronRight size={17} />
+        </button>
+      </div>
+    </section>
+    <section className="recommendations" ref={recommended} aria-labelledby="recommendations-title">
+      <div className="section-title"><h2 id="recommendations-title">推荐歌单</h2></div>
+      {loading ? <div className="playlist-grid skeleton-grid" role="status" aria-label="正在加载推荐歌单">
+        {Array.from({ length: 5 }, (_, index) => <div className="card-skeleton" key={index}><span /><span /><span /></div>)}
+      </div> : error ? <StatusView text={error} retry={retry} />
+        : playlists.length ? <PlaylistGrid playlists={playlists} open={open} />
+          : <StatusView text="暂时没有推荐歌单" icon={<Disc3 size={24} />} />}
+    </section>
+  </>
+}
+
+function AudioSleeve() {
+  return <div className="sleeve-waves">{Array.from({ length: 10 }, (_, index) => <i key={index} />)}</div>
+}
+
+function SearchResults({ query, kind, player, open }: {
+  query: string
+  kind: SearchKind
+  player: Player
+  open: (playlist: Playlist) => void
+}) {
+  const fetch = useCallback((offset: number) => window.music.search(query, kind, offset), [query, kind])
+  const state = usePages(fetch)
+  const results = state.pages.flatMap(page => page.tracks)
+  const playlists = state.pages.flatMap(page => page.playlists)
+  if (state.loading && !state.pages.length) return <StatusView text="正在搜索" loading />
+  if (state.error && !state.pages.length) return <StatusView text={state.error} retry={state.retry} />
+  if (!results.length && !playlists.length) return <StatusView text="没有找到相关结果，试试其他搜索词" icon={<Search size={24} />} />
+  return <>
+    {kind === 'tracks' ? <TrackList tracks={results} player={player} /> : <PlaylistGrid playlists={playlists} open={open} />}
+    <PageFooter {...state} />
+  </>
+}
+
+function SearchPage({ query, player, open }: { query: string; player: Player; open: (playlist: Playlist) => void }) {
+  const [kind, setKind] = useState<SearchKind>('tracks')
+  return <section className="inner-page" aria-labelledby="search-heading">
+    <header className="page-heading"><h1 id="search-heading">{query ? '搜索结果' : '搜索'}</h1>
+      {query && <p title={query}>与你搜索的「{query}」相关</p>}
+    </header>
+    {query ? <>
+      <div className="tabs content-tabs" aria-label="搜索类型">
+        <button className={kind === 'tracks' ? 'active' : ''} aria-pressed={kind === 'tracks'}
+          onClick={() => setKind('tracks')}>歌曲</button>
+        <button className={kind === 'playlists' ? 'active' : ''} aria-pressed={kind === 'playlists'}
+          onClick={() => setKind('playlists')}>歌单</button>
+      </div>
+      <SearchResults key={kind} query={query} kind={kind} player={player} open={open} />
+    </> : <StatusView text="在上方输入歌曲、艺人或歌单名称" icon={<Search size={24} />} />}
+  </section>
+}
+
+function PlaylistPage({ route, player, back }: {
+  route: Extract<Route, { kind: 'playlist' }>
+  player: Player
+  back: () => void
+}) {
+  const fetch = useCallback((offset: number) => window.music.playlist(route.id, offset), [route.id])
+  const state = usePages(fetch)
+  const playlist = state.pages[0]?.playlist ?? route.summary
+  const tracks = state.pages.flatMap(page => page.items)
+  const play = (index: number) => player.playList(tracks, index, state.pages[0]?.trackIds.slice(state.pages.length * PAGE_SIZE))
+  return <section className="inner-page playlist-page" aria-labelledby="playlist-heading">
+    <button className="back-link" onClick={back}><ArrowLeft size={16} /> 返回</button>
+    <header className="playlist-heading">
+      <Cover url={playlist?.cover} />
+      <div>
+        <span className="context-label"><ListMusic size={16} /> 歌单</span>
+        <h1 id="playlist-heading">{playlist?.title || '歌单详情'}</h1>
+        {playlist?.description && <p title={playlist.description}>{playlist.description}</p>}
+        {playlist?.trackCount != null && <small>{playlist.trackCount} 首歌曲</small>}
+      </div>
+    </header>
+    {tracks.length > 0 ? <>
+      <button className="button primary playlist-play" onClick={() => play(0)}><Play size={17} fill="currentColor" /> 播放歌单</button>
+      <TrackList tracks={tracks} player={player} onPlay={play} />
+      <PageFooter {...state} />
+    </> : state.loading ? <StatusView text="正在加载曲目" loading />
+      : state.error ? <StatusView text={state.error} retry={state.retry} />
+        : <StatusView text="这个歌单里还没有歌曲" icon={<ListMusic size={24} />} />}
+  </section>
+}
+
+function LibraryPage({ account, openLogin, open, sessionError, retrySession }: {
+  account: Account | null
+  openLogin: () => void
+  open: (playlist: Playlist) => void
+  sessionError: string
+  retrySession: () => void
+}) {
+  return <section className="inner-page" aria-labelledby="library-heading">
+    <header className="page-heading"><h1 id="library-heading">我的音乐库</h1>
+      {account && <p>{account.name} 的个人歌单</p>}
+    </header>
+    {account ? <LibraryContents key={account.id} open={open} /> : <div className="library-empty">
+      {sessionError && <StatusView text={sessionError} retry={retrySession} />}
+      {!sessionError && <><LibraryBig size={38} strokeWidth={1.5} /><h2>你的歌单，在这里</h2>
+        <p>登录后查看喜欢、自建和收藏的歌单。</p>
+        <button className="button primary" onClick={openLogin}><UserRound size={16} /> 扫码登录</button></>}
+    </div>}
+  </section>
+}
+
+function LibraryContents({ open }: { open: (playlist: Playlist) => void }) {
+  const state = usePages(window.music.library)
+  const playlists = state.pages.flatMap(page => page.items)
+  if (state.loading && !state.pages.length) return <StatusView text="正在加载音乐库" loading />
+  if (state.error && !state.pages.length) return <StatusView text={state.error} retry={state.retry} />
+  if (!playlists.length) return <StatusView text="音乐库中暂时没有歌单" icon={<ListMusic size={24} />} />
+  const groups = [{ id: 'liked', title: '我喜欢' }, { id: 'created', title: '自建歌单' }, { id: 'saved', title: '收藏歌单' }]
+  return <>
+    {groups.map(group => {
+      const items = playlists.filter(playlist => playlist.group === group.id)
+      return items.length ? <section className="library-group" key={group.id}>
+        <div className="section-title"><h2>{group.title}</h2></div><PlaylistGrid playlists={items} open={open} />
+      </section> : null
+    })}
+    <PageFooter {...state} />
+  </>
+}
+
+function App() {
+  const player = usePlayer()
+  const [navigation, setNavigation] = useState<{ routes: Route[]; index: number }>({ routes: [{ kind: 'home' }], index: 0 })
+  const route = navigation.routes[navigation.index]
+  const [keyword, setKeyword] = useState('')
+  const [panel, setPanel] = useState<SidePanel | null>(null)
+  const [account, setAccount] = useState<Account | null>(null)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const [sessionError, setSessionError] = useState('')
+  const [discovery, setDiscovery] = useState<{ playlists: Playlist[]; error: string; loading: boolean }>({
+    playlists: [], error: '', loading: true,
+  })
+  const [discoverAttempt, setDiscoverAttempt] = useState(0)
+  const [sessionAttempt, setSessionAttempt] = useState(0)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const main = useRef<HTMLElement>(null)
+  const closeAccount = useCallback(() => setAccountOpen(false), [])
+  const updateAccount = useCallback((next: Account | null) => { setAccount(next); setSessionError('') }, [])
+
+  useEffect(() => {
+    let current = true
+    setDiscovery({ playlists: [], error: '', loading: true })
+    void window.music.discover().then(
+      playlists => { if (current) setDiscovery({ playlists, error: '', loading: false }) },
+      reason => { if (current) setDiscovery({ playlists: [], error: errorText(reason), loading: false }) },
+    )
+    return () => { current = false }
+  }, [discoverAttempt])
+
+  useEffect(() => {
+    let current = true
+    setSessionError('')
+    void window.music.session().then(
+      next => { if (current && next) setAccount(next) },
+      reason => { if (current) setSessionError(errorText(reason)) },
+    )
+    return () => { current = false }
+  }, [sessionAttempt])
+
+  useEffect(() => {
+    main.current?.scrollTo({ top: 0 })
+    if (route.kind === 'search') setKeyword(route.query)
+  }, [route])
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (accountOpen) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        searchInput.current?.focus()
+      } else if (event.code === 'Space' && event.target instanceof HTMLElement
+        && !event.target.closest('input, textarea, button, a, select, [contenteditable]')) {
+        event.preventDefault()
+        player.toggle()
+      } else if (event.key === 'Escape') setPanel(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [accountOpen, player.toggle])
+
+  function go(next: Route) {
+    setNavigation(previous => {
+      const active = previous.routes[previous.index]
+      if (active.kind === next.kind && (
+        (active.kind !== 'search' && active.kind !== 'playlist')
+        || (active.kind === 'search' && next.kind === 'search' && active.query === next.query)
+        || (active.kind === 'playlist' && next.kind === 'playlist' && active.id === next.id)
+      )) return previous
+      return { routes: [...previous.routes.slice(0, previous.index + 1), next], index: previous.index + 1 }
+    })
+  }
+
+  function moveHistory(offset: number) {
+    setNavigation(previous => {
+      const index = previous.index + offset
+      return previous.routes[index] ? { ...previous, index } : previous
+    })
+  }
+
+  function submitSearch(event: FormEvent) {
+    event.preventDefault()
+    go({ kind: 'search', query: keyword.trim() })
+  }
+
+  const open = (playlist: Playlist) => go({ kind: 'playlist', id: playlist.id, summary: playlist })
+  const openLogin = () => setAccountOpen(true)
+  const togglePanel = (value: SidePanel) => setPanel(previous => previous === value ? null : value)
+
+  return <div className="application">
+    <aside className="sidebar" aria-label="主导航">
+      <button className="brand" onClick={() => go({ kind: 'home' })} aria-label="油条音乐首页">
+        <BrandMark /><span>油条音乐</span>
+      </button>
+      <nav>
+        <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
+          onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
+        <button aria-label="搜索" className={route.kind === 'search' ? 'active' : ''} aria-current={route.kind === 'search' ? 'page' : undefined}
+          onClick={() => { go({ kind: 'search', query: keyword.trim() }); searchInput.current?.focus() }}>
+          <Search size={20} /><span>搜索</span></button>
+        <button aria-label="我的音乐库" className={route.kind === 'library' ? 'active' : ''} aria-current={route.kind === 'library' ? 'page' : undefined}
+          onClick={() => go({ kind: 'library' })}><LibraryBig size={20} /><span>我的音乐库</span></button>
+      </nav>
+      <div className="sidebar-footer">
+        <button className="source-account" onClick={openLogin} aria-label={account ? '网易云账号 ' + account.name : '登录网易云音乐'}>
+          {account ? <Cover url={account.avatar} /> : <span className="source-icon"><Headphones size={17} /></span>}
+          <span><strong>{account?.name || '网易云音乐'}</strong><small>{account ? '账号设置' : '游客模式'}</small></span>
+        </button>
+      </div>
+    </aside>
+
+    <div className="workspace">
+      <header className="topbar">
+        <div className="history-controls">
+          <button className="icon-button" title="后退" aria-label="后退" disabled={navigation.index === 0}
+            onClick={() => moveHistory(-1)}><ChevronLeft size={22} /></button>
+          <button className="icon-button" title="前进" aria-label="前进" disabled={navigation.index === navigation.routes.length - 1}
+            onClick={() => moveHistory(1)}><ChevronRight size={22} /></button>
+        </div>
+        <form className="search-bar" role="search" onSubmit={submitSearch}>
+          <button type="submit" className="icon-button" aria-label="提交搜索"><Search size={19} /></button>
+          <input ref={searchInput} aria-label="搜索歌曲、艺人或歌单" placeholder="搜索歌曲、艺人或歌单"
+            maxLength={100} value={keyword} onChange={event => setKeyword(event.currentTarget.value)} />
+          {keyword ? <button className="icon-button clear-search" type="button" aria-label="清空搜索" onClick={() => {
+            setKeyword('')
+            searchInput.current?.focus()
+          }}><X size={16} /></button> : <kbd>Ctrl K</kbd>}
+        </form>
+        <button className={'account-button' + (account ? ' signed-in' : '')} onClick={openLogin}>
+          {account ? <Cover url={account.avatar} /> : <UserRound size={15} />}
+          <span>{account ? account.name : '扫码登录'}</span>
+        </button>
+      </header>
+
+      <div className={'workspace-body' + (panel ? ' panel-open' : '')}>
+        <main ref={main} className="main-content">
+          {route.kind === 'home' && <Home {...discovery} open={open} retry={() => setDiscoverAttempt(attempt => attempt + 1)} />}
+          {route.kind === 'search' && <SearchPage key={route.query} query={route.query} player={player} open={open} />}
+          {route.kind === 'playlist' && <PlaylistPage key={route.id} route={route} player={player} back={() => moveHistory(-1)} />}
+          {route.kind === 'library' && <LibraryPage account={account} openLogin={openLogin} open={open}
+            sessionError={sessionError} retrySession={() => setSessionAttempt(attempt => attempt + 1)} />}
+        </main>
+        {panel && <PlaybackPanel panel={panel} player={player} close={() => setPanel(null)} change={setPanel} />}
+      </div>
+    </div>
+    <PlayerBar player={player} panel={panel} setPanel={togglePanel} />
+    {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
+  </div>
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
