@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDown, ArrowLeft, ChevronLeft, ChevronRight, Disc3, Headphones, House, LibraryBig,
+  ArrowDown, ArrowLeft, ChevronLeft, ChevronRight, Disc3, Headphones, Heart, House,
   ListMusic, LoaderCircle, Play, Search, UserRound, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type Playlist, type SearchKind } from '../../shared/music'
@@ -14,7 +14,7 @@ import { errorText } from './view-helpers'
 import './styles.css'
 
 type Route =
-  | { kind: 'home' | 'library' }
+  | { kind: 'home' }
   | { kind: 'search'; query: string }
   | { kind: 'playlist'; id: string; summary?: Playlist }
 
@@ -165,42 +165,33 @@ function PlaylistPage({ route, player, back }: {
   </section>
 }
 
-function LibraryPage({ account, openLogin, open, sessionError, retrySession }: {
-  account: Account | null
-  openLogin: () => void
+function SidebarPlaylists({ activeId, open }: {
+  activeId: string | undefined
   open: (playlist: Playlist) => void
-  sessionError: string
-  retrySession: () => void
 }) {
-  return <section className="inner-page" aria-labelledby="library-heading">
-    <header className="page-heading"><h1 id="library-heading">我的音乐库</h1>
-      {account && <p>{account.name} 的个人歌单</p>}
-    </header>
-    {account ? <LibraryContents key={account.id} open={open} /> : <div className="library-empty">
-      {sessionError && <StatusView text={sessionError} retry={retrySession} />}
-      {!sessionError && <><LibraryBig size={38} strokeWidth={1.5} /><h2>你的歌单，在这里</h2>
-        <p>登录后查看喜欢、自建和收藏的歌单。</p>
-        <button className="button primary" onClick={openLogin}><UserRound size={16} /> 扫码登录</button></>}
-    </div>}
-  </section>
-}
+  const { pages, loading, error, hasMore, retry, more } = usePages(window.music.library)
+  const playlists = pages.flatMap(page => page.items)
 
-function LibraryContents({ open }: { open: (playlist: Playlist) => void }) {
-  const state = usePages(window.music.library)
-  const playlists = state.pages.flatMap(page => page.items)
-  if (state.loading && !state.pages.length) return <StatusView text="正在加载音乐库" loading />
-  if (state.error && !state.pages.length) return <StatusView text={state.error} retry={state.retry} />
-  if (!playlists.length) return <StatusView text="音乐库中暂时没有歌单" icon={<ListMusic size={24} />} />
-  const groups = [{ id: 'liked', title: '我喜欢' }, { id: 'created', title: '自建歌单' }, { id: 'saved', title: '收藏歌单' }]
-  return <>
-    {groups.map(group => {
-      const items = playlists.filter(playlist => playlist.group === group.id)
-      return items.length ? <section className="library-group" key={group.id}>
-        <div className="section-title"><h2>{group.title}</h2></div><PlaylistGrid playlists={items} open={open} />
-      </section> : null
-    })}
-    <PageFooter {...state} />
-  </>
+  return <div className="sidebar-playlists">
+    <ul className="playlist-links">
+      {playlists.map(playlist => <li key={playlist.id}>
+        <button className="playlist-link" title={playlist.title}
+          aria-current={playlist.id === activeId ? 'page' : undefined} onClick={() => open(playlist)}>
+          {playlist.group === 'liked'
+            ? <span className="cover liked-cover" aria-hidden="true"><Heart size={15} fill="currentColor" /></span>
+            : <Cover url={playlist.cover} />}
+          <span>{playlist.title}</span>
+        </button>
+      </li>)}
+    </ul>
+    {loading && <p className="sidebar-note" role="status">正在加载歌单</p>}
+    {error && <div className="sidebar-note" role="alert">
+      <p>{error}</p><button className="sidebar-action" onClick={retry}>重试</button>
+    </div>}
+    {!loading && !error && (hasMore
+      ? <button className="sidebar-action" onClick={more}>加载更多</button>
+      : !playlists.length && <p className="sidebar-note">暂无个人歌单</p>)}
+  </div>
 }
 
 function App() {
@@ -311,9 +302,15 @@ function App() {
       <nav>
         <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
           onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
-        <button aria-label="我的音乐库" className={route.kind === 'library' ? 'active' : ''} aria-current={route.kind === 'library' ? 'page' : undefined}
-          onClick={() => go({ kind: 'library' })}><LibraryBig size={20} /><span>我的音乐库</span></button>
       </nav>
+      <section className="sidebar-library" aria-labelledby="sidebar-library-title">
+        <h2 id="sidebar-library-title">个人歌单</h2>
+        {account ? <SidebarPlaylists key={account.id} activeId={route.kind === 'playlist' ? route.id : undefined} open={open} />
+          : sessionError ? <div className="sidebar-note" role="alert">
+            <p>{sessionError}</p>
+            <button className="sidebar-action" onClick={() => setSessionAttempt(attempt => attempt + 1)}>重试</button>
+          </div> : <button className="sidebar-action" onClick={openLogin}>登录查看歌单</button>}
+      </section>
       <div className="sidebar-footer">
         <button className="source-account" onClick={openLogin} aria-label={account ? '网易云账号 ' + account.name : '登录网易云音乐'}>
           {account ? <Cover url={account.avatar} /> : <span className="source-icon"><Headphones size={17} /></span>}
@@ -347,8 +344,6 @@ function App() {
           {route.kind === 'home' && <Home {...discovery} open={open} retry={() => setDiscoverAttempt(attempt => attempt + 1)} />}
           {route.kind === 'search' && <SearchPage key={route.query} query={route.query} player={player} open={open} />}
           {route.kind === 'playlist' && <PlaylistPage key={route.id} route={route} player={player} back={() => moveHistory(-1)} />}
-          {route.kind === 'library' && <LibraryPage account={account} openLogin={openLogin} open={open}
-            sessionError={sessionError} retrySession={() => setSessionAttempt(attempt => attempt + 1)} />}
         </main>
         {panel && <PlaybackPanel panel={panel} player={player} close={() => setPanel(null)} change={setPanel} />}
       </div>
