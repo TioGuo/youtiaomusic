@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { channels, type MusicApi } from '../shared/music'
+import { windowChannels, type WindowControls } from '../shared/window'
 
 const music: MusicApi = {
   discover: () => ipcRenderer.invoke(channels.discover),
@@ -17,3 +18,14 @@ const music: MusicApi = {
   coverTheme: cover => ipcRenderer.invoke(channels.coverTheme, cover),
 }
 contextBridge.exposeInMainWorld('music', music)
+
+const desktopWindow: WindowControls = {
+  perform: action => ipcRenderer.invoke(windowChannels.action, action),
+  isMaximized: () => ipcRenderer.invoke(windowChannels.status),
+  onMaximizedChange(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) => callback(maximized)
+    ipcRenderer.on(windowChannels.changed, listener)
+    return () => ipcRenderer.removeListener(windowChannels.changed, listener)
+  },
+}
+contextBridge.exposeInMainWorld('desktopWindow', desktopWindow)

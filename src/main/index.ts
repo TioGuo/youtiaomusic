@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, ipcMain, session as electronSession } from 'electron'
+import { app, BrowserWindow, ipcMain, session as electronSession, type IpcMainInvokeEvent } from 'electron'
 import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
+import { windowChannels } from '../shared/window'
 import { coverTheme } from './cover-theme'
 import {
   bodyOf, callNetease, list, number, playlistOf, playlistsOf, record, streamOf, string, tracksOf, upstreamId,
@@ -110,19 +111,47 @@ function isTrustedFrame(address: string): boolean {
   }
 }
 
+function assertTrustedRequest(event: IpcMainInvokeEvent): void {
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !isTrustedFrame(event.senderFrame.url)) {
+    throw new Error('无效的调用来源。')
+  }
+}
+
 function register<Name extends keyof MusicApi>(name: Name): void {
   const method = endpoints[name] as (...args: unknown[]) => Promise<unknown>
   ipcMain.handle(channels[name], async (event, ...args: unknown[]) => {
-    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !isTrustedFrame(event.senderFrame.url)) {
-      throw new Error('无效的调用来源。')
-    }
+    assertTrustedRequest(event)
     return method(...args)
+  })
+}
+
+function windowFor(event: IpcMainInvokeEvent): BrowserWindow {
+  assertTrustedRequest(event)
+  const window = BrowserWindow.fromWebContents(event.sender)
+  if (!window) throw new Error('找不到当前窗口。')
+  return window
+}
+
+function registerWindowControls(): void {
+  ipcMain.handle(windowChannels.status, event => windowFor(event).isMaximized())
+  ipcMain.handle(windowChannels.action, (event, action: unknown) => {
+    const window = windowFor(event)
+    switch (action) {
+      case 'minimize': window.minimize(); return
+      case 'toggle-maximized':
+        if (window.isMaximized()) window.unmaximize()
+        else window.maximize()
+        return
+      case 'close': window.close(); return
+      default: throw new Error('无效的窗口操作。')
+    }
   })
 }
 
 function openWindow() {
   const window = new BrowserWindow({
     title: '油条音乐',
+    frame: false,
     width: 1440,
     height: 920,
     minWidth: 700,
@@ -136,6 +165,8 @@ function openWindow() {
       nodeIntegration: false,
     },
   })
+  window.on('maximize', () => window.webContents.send(windowChannels.changed, true))
+  window.on('unmaximize', () => window.webContents.send(windowChannels.changed, false))
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   if (developmentUrl) void window.loadURL(developmentUrl)
@@ -155,6 +186,7 @@ if (!app.requestSingleInstanceLock()) {
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     browserSession.setPermissionCheckHandler(() => false)
     for (const name of Object.keys(channels) as (keyof MusicApi)[]) register(name)
+    registerWindowControls()
     openWindow()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) openWindow()

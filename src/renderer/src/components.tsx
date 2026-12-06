@@ -1,12 +1,45 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  AudioLines, ChevronDown, ChevronRight, CircleAlert, Disc3, Headphones, ListMusic, LoaderCircle, LogOut, Music2,
-  Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Volume2, VolumeX, X,
+  AudioLines, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Headphones, ListMusic, LoaderCircle, LogOut,
+  Minus, Music2, Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
 import type { Account, Playlist, Track } from '../../shared/music'
+import type { WindowAction } from '../../shared/window'
 import { activeLyric, parseLyrics } from './player-logic'
 import type { Player } from './player'
 import { clockTime, errorText } from './view-helpers'
+
+export function WindowTitleBar({ account, openAccount }: { account: Account | null; openAccount: () => void }) {
+  const [maximized, setMaximized] = useState(false)
+  useEffect(() => {
+    let current = true
+    let changed = false
+    const unsubscribe = window.desktopWindow.onMaximizedChange(value => {
+      changed = true
+      setMaximized(value)
+    })
+    void window.desktopWindow.isMaximized().then(value => {
+      if (current && !changed) setMaximized(value)
+    }).catch(() => {})
+    return () => { current = false; unsubscribe() }
+  }, [])
+
+  const act = (action: WindowAction) => { void window.desktopWindow.perform(action).catch(() => {}) }
+  const maximizeLabel = maximized ? '还原窗口' : '最大化'
+  return <header className="titlebar">
+    <button className={'account-button' + (account ? ' signed-in' : '')} onClick={openAccount}>
+      {account ? <Cover url={account.avatar} /> : <UserRound size={15} />}
+      <span className="account-name">{account ? account.name : '扫码登录'}</span>
+    </button>
+    <div className="window-controls" role="group" aria-label="窗口控制">
+      <button aria-label="最小化" title="最小化" onClick={() => act('minimize')}><Minus size={17} /></button>
+      <button aria-label={maximizeLabel} title={maximizeLabel} onClick={() => act('toggle-maximized')}>
+        {maximized ? <Copy size={15} /> : <Square size={14} />}
+      </button>
+      <button className="window-close" aria-label="关闭窗口" title="关闭窗口" onClick={() => act('close')}><X size={18} /></button>
+    </div>
+  </header>
+}
 
 export function BrandMark() {
   return <span className="brand-mark" aria-hidden="true"><AudioLines size={23} strokeWidth={2.5} /></span>

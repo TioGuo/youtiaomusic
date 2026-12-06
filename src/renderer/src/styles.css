@@ -23,6 +23,7 @@
     --ink: #101010;
     --sidebar-width: 216px;
     --bar-height: 95px;
+    --titlebar-height: 38px;
     font-synthesis: none;
     -webkit-font-smoothing: antialiased;
   }
@@ -130,10 +131,35 @@
     transition: --theme-tone 380ms ease, --theme-seed 380ms ease;
     position: relative;
     display: grid;
-    grid-template: minmax(0, 1fr) var(--bar-height) / var(--sidebar-width) minmax(0, 1fr);
+    grid-template: var(--titlebar-height) minmax(0, 1fr) var(--bar-height) / var(--sidebar-width) minmax(0, 1fr);
     height: 100dvh;
     overflow: hidden;
   }
+  .titlebar {
+    z-index: 5;
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    justify-content: space-between;
+    min-width: 0;
+    padding-left: 13px;
+    border-bottom: 1px solid var(--line);
+    background: var(--sidebar);
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+  .titlebar button { -webkit-app-region: no-drag; }
+  .window-controls { display: flex; align-self: stretch; }
+  .window-controls button {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    padding: 0;
+    color: var(--text);
+  }
+  .window-controls button:focus-visible { outline-offset: -3px; }
+  .window-controls button:hover { background: var(--hover); }
+  .window-controls .window-close:hover { background: #c42b1c; color: white; }
   .sidebar {
     display: flex;
     flex-direction: column;
@@ -315,10 +341,9 @@
     align-items: center;
     justify-content: center;
     gap: 7px;
-    min-height: 36px;
-    max-width: 150px;
-    margin-left: auto;
-    padding: 0 13px;
+    min-height: 28px;
+    max-width: 190px;
+    padding: 0 10px;
     border-radius: 8px;
     border: 1px solid var(--line-strong);
     color: var(--accent-light);
@@ -328,9 +353,9 @@
     white-space: nowrap;
   }
   .account-button:hover { background: var(--selected); }
-  .account-button span:last-child { text-overflow: ellipsis; overflow: hidden; }
+  .account-name { min-width: 0; text-overflow: ellipsis; overflow: hidden; }
   .account-button.signed-in { padding-inline: 6px 10px; }
-  .account-button .cover { width: 23px; height: 23px; border-radius: 50%; }
+  .account-button .cover { width: 20px; height: 20px; border-radius: 50%; }
   .account-button .cover svg { width: 14px; }
 
   .workspace-body { display: flex; position: relative; min-height: 0; }
@@ -741,7 +766,7 @@
     position: fixed;
     inset: auto clamp(12px, 2vw, 30px) calc(var(--bar-height) + 10px) auto;
     width: min(390px, calc(100vw - 24px));
-    max-height: min(550px, calc(100dvh - var(--bar-height) - 22px));
+    max-height: min(550px, calc(100dvh - var(--bar-height) - var(--titlebar-height) - 22px));
     margin: 0;
     padding: 0;
     overflow: hidden;
@@ -810,10 +835,10 @@
   }
 
   .lyrics-view {
-    --lyric-room: calc(100dvh - var(--bar-height));
+    --lyric-room: calc(100dvh - var(--bar-height) - var(--titlebar-height));
     position: absolute;
     z-index: 4;
-    inset: 0 0 var(--bar-height);
+    inset: var(--titlebar-height) 0 var(--bar-height);
     isolation: isolate;
     display: grid;
     grid-template-rows: minmax(0, 1fr);

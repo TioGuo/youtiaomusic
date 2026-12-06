@@ -3,11 +3,11 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDown, ArrowLeft, ChevronLeft, ChevronRight, Disc3, Headphones, Heart, House,
-  ListMusic, LoaderCircle, Play, Search, UserRound, X,
+  ListMusic, LoaderCircle, Play, Search, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type Playlist, type SearchKind } from '../../shared/music'
 import {
-  AccountDialog, BrandMark, Cover, LyricsView, PlayerBar, PlaylistGrid, StatusView, TrackList,
+  AccountDialog, BrandMark, Cover, LyricsView, PlayerBar, PlaylistGrid, StatusView, TrackList, WindowTitleBar,
 } from './components'
 import { usePlayer, type Player } from './player'
 import { errorText } from './view-helpers'
@@ -330,6 +330,7 @@ function App() {
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
   return <div className="application" style={themeStyle}>
+    <WindowTitleBar account={account} openAccount={openLogin} />
     <aside className="sidebar" aria-label="主导航" inert={lyricsOpen}>
       <button className="brand" onClick={() => go({ kind: 'home' })} aria-label="油条音乐首页">
         <BrandMark /><span>油条音乐</span>
@@ -368,10 +369,6 @@ function App() {
             maxLength={100} value={keyword} onChange={event => setKeyword(event.currentTarget.value)} />
           {keyword ? <button className="icon-button clear-search" type="button" aria-label="清空搜索" onClick={clearSearch}><X size={16} /></button> : <kbd>Ctrl K</kbd>}
         </form>
-        <button className={'account-button' + (account ? ' signed-in' : '')} onClick={openLogin}>
-          {account ? <Cover url={account.avatar} /> : <UserRound size={15} />}
-          <span>{account ? account.name : '扫码登录'}</span>
-        </button>
       </header>
 
       <div className="workspace-body">
