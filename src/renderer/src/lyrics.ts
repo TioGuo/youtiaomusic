@@ -138,8 +138,21 @@ export function useLyrics(id: string | undefined, preference: LyricSource) {
     void window.music.lyrics(id).then(neteaseLines).then(
       data => update('netease', { data }), error => update('netease', { error: errorText(error) }),
     )
-    void window.music.ttmlLyrics(id).then(xml => xml ? parseCommunityLyrics(xml) : []).then(
-      lines => update('amll', lines.length ? { data: { lines, source: 'amll' } } : {}),
+    void window.music.ttmlLyrics(id).then(
+      xml => {
+        if (xml === null) {
+          update('amll', {})
+          return
+        }
+        try {
+          const lines = parseCommunityLyrics(xml)
+          if (lines.length) {
+            update('amll', { data: { lines, source: 'amll' } })
+            return
+          }
+        } catch { /* 文件存在，但内容无法解析。 */ }
+        update('amll', { error: '已找到 AMLL 文件，但没有可解析的歌词时间轴。' })
+      },
       () => update('amll', { error: '暂时无法读取 AMLL 歌词，请重试。' }),
     )
     return () => { current = false }

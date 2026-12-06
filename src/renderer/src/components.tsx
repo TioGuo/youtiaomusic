@@ -370,7 +370,7 @@ function Lyrics({ player, lyrics, preference, translation, romanization }: {
     if (lyrics.data?.plain) return <p className="plain-lyrics">{lyrics.data.plain}</p>
     if (lyrics.loading) return <StatusView text="正在加载歌词" loading />
     if (lyrics.error) return <StatusView text={lyrics.error} retry={lyrics.retry} />
-    return <StatusView text={preference === 'amll' ? 'AMLL 暂未收录这首歌' : '这首歌暂无歌词'} icon={<Music2 size={24} />} />
+    return <StatusView text={preference === 'amll' ? 'AMLL 未找到与当前版本匹配的歌词' : '这首歌暂无歌词'} icon={<Music2 size={24} />} />
   }
 
   return <div className="lyric-scroll" ref={scrollRef} tabIndex={0} aria-label="同步歌词"

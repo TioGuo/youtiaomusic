@@ -170,7 +170,10 @@ const endpoints: MusicApi = {
       romanization: string(record(body.romalrc).lyric),
     }
   },
-  ttmlLyrics: id => fetchCommunityLyrics(idOf(id)),
+  ttmlLyrics: id => {
+    const auth = currentCookie()
+    return fetchCommunityLyrics(idOf(id), ids => tracksById(ids, auth))
+  },
 }
 
 function isTrustedFrame(address: string): boolean {
