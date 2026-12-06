@@ -3,9 +3,9 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDown, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Heart, House,
-  ListMusic, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, X,
+  ListMusic, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, UserRound, X,
 } from 'lucide-react'
-import { PAGE_SIZE, type Account, type Playlist, type SearchKind, type Track } from '../../shared/music'
+import { PAGE_SIZE, type Account, type ArtistCredit, type Playlist, type SearchKind, type Track } from '../../shared/music'
 import {
   AccountDialog, BrandMark, Cover, LyricsView, PlayerBar, PlaylistGrid, StatusView, TrackList, WindowTitleBar,
 } from './components'
@@ -16,8 +16,9 @@ import './styles.css'
 type Route =
   | { kind: 'home' }
   | { kind: 'daily' }
-  | { kind: 'search'; query: string }
+  | { kind: 'search'; query: string; type: SearchKind }
   | { kind: 'playlist'; id: string; summary?: Playlist }
+  | { kind: 'artist'; id: string; name: string }
 
 function usePages<Page extends { hasMore: boolean }>(fetchPage: (offset: number) => Promise<Page>) {
   const [pages, setPages] = useState<Page[]>([])
@@ -135,38 +136,85 @@ function DailyPage({ daily, signedIn, player, retry, back, openLogin }: {
   </section>
 }
 
-function SearchResults({ query, kind, player, open }: {
+function SearchResults({ query, kind, player, open, openArtist }: {
   query: string
   kind: SearchKind
   player: Player
   open: (playlist: Playlist) => void
+  openArtist: (artist: ArtistCredit) => void
 }) {
   const fetch = useCallback((offset: number) => window.music.search(query, kind, offset), [query, kind])
   const state = usePages(fetch)
   const results = state.pages.flatMap(page => page.tracks)
   const playlists = state.pages.flatMap(page => page.playlists)
+  const artists = state.pages.flatMap(page => page.artists)
   if (state.loading && !state.pages.length) return <StatusView text="正在搜索" loading />
   if (state.error && !state.pages.length) return <StatusView text={state.error} retry={state.retry} />
-  if (!results.length && !playlists.length) return <StatusView text="没有找到相关结果，试试其他搜索词" icon={<Search size={24} />} />
+  if (!results.length && !playlists.length && !artists.length) return <StatusView text="没有找到相关结果，试试其他搜索词" icon={<Search size={24} />} />
   return <>
-    {kind === 'tracks' ? <TrackList tracks={results} player={player} /> : <PlaylistGrid playlists={playlists} open={open} />}
+    {kind === 'tracks' && <TrackList tracks={results} player={player} />}
+    {kind === 'playlists' && <PlaylistGrid playlists={playlists} open={open} />}
+    {kind === 'artists' && <div className="playlist-grid">
+      {artists.map(artist => <button className="playlist-card artist-card" key={artist.id} title={artist.name}
+        onClick={() => openArtist(artist)}>
+        <span className="card-art"><Cover url={artist.cover} /></span>
+        <span className="card-title">{artist.name}</span>
+      </button>)}
+    </div>}
     <PageFooter {...state} />
   </>
 }
 
-function SearchPage({ query, player, open }: { query: string; player: Player; open: (playlist: Playlist) => void }) {
-  const [kind, setKind] = useState<SearchKind>('tracks')
+const searchTabs = { tracks: '歌曲', artists: '艺人', playlists: '歌单' } as const
+
+function SearchPage({ query, kind, setKind, player, open, openArtist }: {
+  query: string
+  kind: SearchKind
+  setKind: (kind: SearchKind) => void
+  player: Player
+  open: (playlist: Playlist) => void
+  openArtist: (artist: ArtistCredit) => void
+}) {
   return <section className="inner-page" aria-labelledby="search-heading">
     <header className="page-heading"><h1 id="search-heading">搜索结果</h1>
       <p title={query}>与你搜索的「{query}」相关</p>
     </header>
     <div className="tabs content-tabs" aria-label="搜索类型">
-      <button className={kind === 'tracks' ? 'active' : ''} aria-pressed={kind === 'tracks'}
-        onClick={() => setKind('tracks')}>歌曲</button>
-      <button className={kind === 'playlists' ? 'active' : ''} aria-pressed={kind === 'playlists'}
-        onClick={() => setKind('playlists')}>歌单</button>
+      {(Object.keys(searchTabs) as SearchKind[]).map(tab => <button key={tab}
+        className={kind === tab ? 'active' : ''} aria-pressed={kind === tab}
+        onClick={() => setKind(tab)}>{searchTabs[tab]}</button>)}
     </div>
-    <SearchResults key={kind} query={query} kind={kind} player={player} open={open} />
+    <SearchResults key={kind} query={query} kind={kind} player={player} open={open} openArtist={openArtist} />
+  </section>
+}
+
+function ArtistPage({ route, player, back }: {
+  route: Extract<Route, { kind: 'artist' }>
+  player: Player
+  back: () => void
+}) {
+  const fetch = useCallback(async (offset: number) => {
+    const [page, artist] = await Promise.all([window.music.artistTracks(route.id, offset), offset ? null : window.music.artist(route.id)])
+    return { ...page, artist }
+  }, [route.id])
+  const state = usePages(fetch)
+  const artist = state.pages[0]?.artist
+  const tracks = state.pages.flatMap(page => page.items)
+  return <section className="inner-page" aria-labelledby="artist-heading">
+    <button className="back-link" onClick={back}><ArrowLeft size={16} /> 返回</button>
+    <header className="playlist-heading artist-heading">
+      <Cover url={artist?.cover} eager />
+      <div>
+        <span className="context-label"><UserRound size={16} /> 艺人</span>
+        <h1 id="artist-heading">{artist?.name || route.name}</h1>
+        {artist?.description && <p title={artist.description}>{artist.description}</p>}
+      </div>
+    </header>
+    {tracks.length > 0 ? <>
+      <h2 className="artist-songs-title">热门歌曲</h2>
+      <TrackList tracks={tracks} player={player} />
+    </> : !state.error && !state.loading && <StatusView text="这位艺人暂时没有歌曲" icon={<UserRound size={24} />} />}
+    <PageFooter {...state} />
   </section>
 }
 
@@ -367,9 +415,10 @@ function App() {
     setNavigation(previous => {
       const active = previous.routes[previous.index]
       if (active.kind === next.kind && (
-        (active.kind !== 'search' && active.kind !== 'playlist')
+        (active.kind === 'home' || active.kind === 'daily')
         || (active.kind === 'search' && next.kind === 'search' && active.query === next.query)
         || (active.kind === 'playlist' && next.kind === 'playlist' && active.id === next.id)
+        || (active.kind === 'artist' && next.kind === 'artist' && active.id === next.id)
       )) return previous
       return { routes: [...previous.routes.slice(0, previous.index + 1), next], index: previous.index + 1 }
     })
@@ -395,11 +444,26 @@ function App() {
   function submitSearch(event: FormEvent) {
     event.preventDefault()
     const query = keyword.trim()
-    if (query) go({ kind: 'search', query })
+    if (query) go({ kind: 'search', query, type: 'tracks' })
     else clearSearch()
   }
 
   const open = (playlist: Playlist) => go({ kind: 'playlist', id: playlist.id, summary: playlist })
+  function openArtist(artist: ArtistCredit) {
+    if (!artist.id) return
+    const next: Route = { kind: 'artist', id: artist.id, name: artist.name }
+    if (requestedLyrics.current) changeLyrics(false, () => go(next))
+    else go(next)
+  }
+  function setSearchKind(type: SearchKind) {
+    setNavigation(previous => {
+      const current = previous.routes[previous.index]
+      if (current.kind !== 'search' || current.type === type) return previous
+      const routes = previous.routes.slice()
+      routes[previous.index] = { ...current, type }
+      return { ...previous, routes }
+    })
+  }
   const openLogin = () => setAccountOpen(true)
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
@@ -452,14 +516,16 @@ function App() {
               daily={daily} signedIn={!!account} openDaily={() => go({ kind: 'daily' })} openLogin={openLogin} />}
             {route.kind === 'daily' && <DailyPage daily={daily} signedIn={!!account} player={player} openLogin={openLogin}
               back={() => moveHistory(-1)} retry={() => setDailyAttempt(attempt => attempt + 1)} />}
-            {route.kind === 'search' && <SearchPage query={route.query} player={player} open={open} />}
+            {route.kind === 'search' && <SearchPage query={route.query} kind={route.type} setKind={setSearchKind}
+              player={player} open={open} openArtist={openArtist} />}
             {route.kind === 'playlist' && <PlaylistPage route={route} player={player} back={() => moveHistory(-1)} />}
+            {route.kind === 'artist' && <ArtistPage route={route} player={player} back={() => moveHistory(-1)} />}
           </div>
         </main>
       </div>
     </div>
-    {lyricsOpen && <LyricsView player={player} close={closeLyrics} />}
-    <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} />
+    {lyricsOpen && <LyricsView player={player} close={closeLyrics} openArtist={openArtist} />}
+    <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist} />
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
   </div>
 }

@@ -5,7 +5,7 @@ import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/m
 import { windowChannels } from '../shared/window'
 import { coverTheme } from './cover-theme'
 import {
-  bodyOf, callNetease, list, number, playlistOf, playlistsOf, record, streamOf, string, tracksOf, upstreamId,
+  artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, record, streamOf, string, tracksOf, upstreamId,
 } from './netease'
 import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, logout, session } from './session'
 
@@ -58,18 +58,32 @@ const endpoints: MusicApi = {
   },
   async search(query, kind: SearchKind, offset) {
     if (typeof query !== 'string' || !query.trim() || query.length > 100) throw new Error('请输入有效的搜索词。')
-    if (kind !== 'tracks' && kind !== 'playlists') throw new Error('无效的搜索类型。')
+    if (kind !== 'tracks' && kind !== 'artists' && kind !== 'playlists') throw new Error('无效的搜索类型。')
     const response = await callNetease('cloudsearch', {
-      keywords: query.trim(), type: kind === 'tracks' ? 1 : 1000, limit: PAGE_SIZE, offset: offsetOf(offset),
+      keywords: query.trim(), type: { tracks: 1, artists: 100, playlists: 1000 }[kind], limit: PAGE_SIZE, offset: offsetOf(offset),
     }, currentCookie())
     const result = record(bodyOf(response).result)
-    const source = list(kind === 'tracks' ? result.songs : result.playlists)
-    const total = number(kind === 'tracks' ? result.songCount : result.playlistCount)
+    const source = list(result[kind === 'tracks' ? 'songs' : kind])
+    const total = number(result[{ tracks: 'songCount', artists: 'artistCount', playlists: 'playlistCount' }[kind]])
     return {
       tracks: kind === 'tracks' ? tracksOf(source) : [],
+      artists: kind === 'artists' ? source.map(artistOf).filter(artist => artist !== null) : [],
       playlists: kind === 'playlists' ? playlistsOf(source) : [],
       hasMore: source.length > 0 && offset + source.length < total,
     }
+  },
+  async artist(id) {
+    const response = await callNetease('artists', { id: idOf(id) }, currentCookie())
+    const artist = artistOf(bodyOf(response).artist)
+    if (!artist) throw new Error('该艺人主页暂不可用。')
+    return artist
+  },
+  async artistTracks(id, offset) {
+    const response = await callNetease('artist_songs', {
+      id: idOf(id), offset: offsetOf(offset), limit: PAGE_SIZE, order: 'hot',
+    }, currentCookie())
+    const body = bodyOf(response)
+    return { items: tracksOf(body.songs), hasMore: body.more === true }
   },
   async playlist(id, offset) {
     const start = offsetOf(offset)

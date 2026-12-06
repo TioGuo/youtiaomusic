@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import type { Account, Playlist, Stream, Track } from '../shared/music'
+import type { Account, Artist, Playlist, Stream, Track } from '../shared/music'
 
 // Keep the package external. Its main entry loads endpoint modules from disk.
 const require = createRequire(__filename)
@@ -76,13 +76,26 @@ export function trackOf(value: unknown): Track | null {
   const id = upstreamId(track.id)
   if (!id) return null
   const album = record(track.al ?? track.album)
+  const artists = list(track.ar ?? track.artists).map(record)
   return {
     id,
     title: string(track.name) || '未知歌曲',
-    artists: list(track.ar ?? track.artists).map(artist => string(record(artist).name)).filter(Boolean),
+    artists: artists.map(artist => ({ id: upstreamId(artist.id) || null, name: string(artist.name) })).filter(artist => artist.name),
     album: string(album.name),
     cover: neteaseMedia(album.picUrl),
     durationMs: Math.max(0, number(track.dt ?? track.duration)),
+  }
+}
+
+export function artistOf(value: unknown): Artist | null {
+  const artist = record(value)
+  const id = upstreamId(artist.id)
+  if (!id) return null
+  return {
+    id,
+    name: string(artist.name) || '未知艺人',
+    cover: neteaseMedia(artist.picUrl) ?? neteaseMedia(artist.img1v1Url),
+    description: string(artist.briefDesc),
   }
 }
 

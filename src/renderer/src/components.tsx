@@ -3,7 +3,7 @@ import {
   AudioLines, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Headphones, ListMusic, LoaderCircle, LogOut,
   Minus, Music2, Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
-import type { Account, Playlist, Track } from '../../shared/music'
+import type { Account, ArtistCredit, Playlist, Track } from '../../shared/music'
 import type { WindowAction } from '../../shared/window'
 import { activeLyric, parseLyrics } from './player-logic'
 import type { Player } from './player'
@@ -95,6 +95,19 @@ export function PlaylistGrid({ playlists, open }: { playlists: Playlist[]; open:
   </div>
 }
 
+function artistNames(track: Track) {
+  return track.artists.map(artist => artist.name).join('、') || '未知艺人'
+}
+
+function ArtistLinks({ track, openArtist }: { track: Track; openArtist: (artist: ArtistCredit) => void }) {
+  return <span className="artist-links">{track.artists.length ? track.artists.map((artist, index) =>
+    <span key={index}>
+      {index > 0 && '、'}
+      {artist.id ? <button type="button" title={artist.name} onClick={() => openArtist(artist)}>{artist.name}</button> : artist.name}
+    </span>,
+  ) : '未知艺人'}</span>
+}
+
 export function TrackList({ tracks, player, onPlay }: { tracks: Track[]; player: Player; onPlay?: (index: number) => void }) {
   const playRow = onPlay ?? ((index: number) => player.playList(tracks, index))
   return (
@@ -120,7 +133,7 @@ export function TrackList({ tracks, player, onPlay }: { tracks: Track[]; player:
             <span role="cell" className="track-main-cell">
               <button className="track-main" onClick={play} aria-label={(recent ? '暂停歌曲 ' : '播放歌曲 ') + track.title}>
                 <Cover url={track.cover} />
-                <span className="track-info"><strong>{track.title}</strong><small>{track.artists.join('、') || '未知艺人'}</small></span>
+                <span className="track-info"><strong>{track.title}</strong><small>{artistNames(track)}</small></span>
               </button>
             </span>
             <span role="cell" className="album-column" title={track.album}>{track.album || '—'}</span>
@@ -150,10 +163,11 @@ function FilledRange({ label, value, max, disabled, step, onChange }: {
     style={{ background: 'linear-gradient(to right, var(--accent) ' + percentage + '%, var(--range) ' + percentage + '%)' }} />
 }
 
-export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
+export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist }: {
   player: Player
   lyricsOpen: boolean
   toggleLyrics: () => void
+  openArtist: (artist: ArtistCredit) => void
 }) {
   const [queueOpen, setQueueOpen] = useState(false)
   const playing = player.status === 'playing' || player.status === 'loading'
@@ -172,7 +186,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics }: {
           </div>
           {player.error
             ? <span className="play-error" role="alert" title={player.error}>{player.error}</span>
-            : <span>{player.selected ? player.selected.artists.join('、') || '未知艺人' : '选择一首歌开始播放'}</span>}
+            : player.selected ? <ArtistLinks track={player.selected} openArtist={openArtist} /> : <span>选择一首歌开始播放</span>}
         </div>
       </div>
       <div className="transport">
@@ -338,7 +352,11 @@ function Lyrics({ player }: { player: Player }) {
   </div>
 }
 
-export function LyricsView({ player, close }: { player: Player; close: () => void }) {
+export function LyricsView({ player, close, openArtist }: {
+  player: Player
+  close: () => void
+  openArtist: (artist: ArtistCredit) => void
+}) {
   const track = player.selected
 
   return <section id="lyrics-view" className="lyrics-view" aria-labelledby="lyrics-title">
@@ -350,7 +368,7 @@ export function LyricsView({ player, close }: { player: Player; close: () => voi
       <div className="lyrics-album">
         <Cover url={track?.cover} eager />
         <h1 id="lyrics-title">{track?.title || '歌词'}</h1>
-        {track && <p>{track.artists.join('、') || '未知艺人'}</p>}
+        {track && <p><ArtistLinks track={track} openArtist={openArtist} /></p>}
       </div>
       <div className="lyrics-content"><Lyrics key={track?.id} player={player} /></div>
     </div>
@@ -375,7 +393,7 @@ function QueuePopover({ player, open, onOpenChange }: {
         {entries.length ? <>
           {index >= 0 && <><h3>正在播放</h3>
             <div className="queued-track current"><Cover url={entries[index].track.cover} />
-              <div><strong>{entries[index].track.title}</strong><small>{entries[index].track.artists.join('、')}</small></div>
+              <div><strong>{entries[index].track.title}</strong><small>{artistNames(entries[index].track)}</small></div>
             </div></>}
           <h3>接下来播放</h3>
           {player.queueError && <StatusView text={player.queueError} retry={player.retryQueue} />}
@@ -383,7 +401,7 @@ function QueuePopover({ player, open, onOpenChange }: {
             <div className="queued-track" key={key}>
               <button className="queued-main" onClick={() => player.select(index + position + 1)} aria-label={'播放 ' + track.title}>
                 <Cover url={track.cover} />
-                <span><strong>{track.title}</strong><small>{track.artists.join('、')}</small></span>
+                <span><strong>{track.title}</strong><small>{artistNames(track)}</small></span>
               </button>
               <button className="icon-button" title="从队列移除" aria-label={'从队列移除 ' + track.title}
                 onClick={() => player.remove(key)}><X size={15} /></button>

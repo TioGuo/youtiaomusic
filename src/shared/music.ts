@@ -1,9 +1,21 @@
 export const PAGE_SIZE = 30
 
+export interface ArtistCredit {
+  id: string | null
+  name: string
+}
+
+export interface Artist {
+  id: string
+  name: string
+  cover: string | null
+  description: string
+}
+
 export interface Track {
   id: string
   title: string
-  artists: string[]
+  artists: ArtistCredit[]
   album: string
   cover: string | null
   durationMs: number
@@ -30,10 +42,11 @@ export interface Page<Item> {
   hasMore: boolean
 }
 
-export type SearchKind = 'tracks' | 'playlists'
+export type SearchKind = 'tracks' | 'artists' | 'playlists'
 
 export interface SearchPage {
   tracks: Track[]
+  artists: Artist[]
   playlists: Playlist[]
   hasMore: boolean
 }
@@ -56,6 +69,8 @@ export interface MusicApi {
   discover(): Promise<Playlist[]>
   dailyRecommendations(): Promise<Track[]>
   search(query: string, kind: SearchKind, offset: number): Promise<SearchPage>
+  artist(id: string): Promise<Artist>
+  artistTracks(id: string, offset: number): Promise<Page<Track>>
   playlist(id: string, offset: number): Promise<PlaylistPage>
   playlistTracks(ids: string[]): Promise<Track[]>
   library(offset: number): Promise<Page<Playlist>>
@@ -73,6 +88,8 @@ export const channels = {
   discover: 'music:discover',
   dailyRecommendations: 'music:daily-recommendations',
   search: 'music:search',
+  artist: 'music:artist',
+  artistTracks: 'music:artist-tracks',
   playlist: 'music:playlist',
   playlistTracks: 'music:playlist-tracks',
   library: 'music:library',
