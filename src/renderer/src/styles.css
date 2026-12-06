@@ -853,12 +853,12 @@
     mix-blend-mode: normal;
   }
   @keyframes lyrics-arrive {
-    from { opacity: 0; transform: translateY(68px) scale(.985); }
+    from { opacity: 0; transform: translateY(var(--lyrics-arrive-distance, 68px)) scale(.985); }
     to { opacity: 1; transform: none; }
   }
   @keyframes lyrics-exit {
     from { opacity: 1; transform: none; }
-    to { opacity: 0; transform: translateY(58px) scale(.985); }
+    to { opacity: 0; transform: translateY(var(--lyrics-exit-distance, 58px)) scale(.985); }
   }
 
   .lyrics-view {
@@ -1063,10 +1063,21 @@
     .lyric-lines button { padding-inline: 6px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .spin, .page-view { animation: none; }
+    .spin, .page-view:not([data-route="daily"], [data-route="playlist"]) { animation: none; }
     .application { transition-property: --theme-tone, --theme-seed; }
     *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; }
-    *:not(.application, .lyric-lines button > span), *::before, *::after { transition: none !important; }
+    *:not(.application, .lyric-lines button > span, .queue-popover, .player-options), *::before, *::after { transition: none !important; }
+    /* 保留用户指定的方向，减少过渡位移和时间。 */
+    .page-view[data-route="daily"] { --page-entry: translateY(26px); animation-duration: 220ms !important; }
+    .page-view[data-route="playlist"] { --page-entry: translateX(-26px); animation-duration: 210ms !important; }
+    .queue-popover, .player-options { transform: translateY(18px); transition-duration: 190ms; }
+    .queue-popover:popover-open, .player-options:popover-open { transform: none; }
+    @starting-style {
+      .queue-popover:popover-open, .player-options:popover-open { transform: translateY(18px); }
+    }
+    :root { --lyrics-arrive-distance: 29px; --lyrics-exit-distance: 24px; }
+    :root:active-view-transition-type(lyrics-expand)::view-transition-new(root) { animation-duration: 235ms; }
+    :root:active-view-transition-type(lyrics-collapse)::view-transition-old(root) { animation-duration: 195ms; }
     .lyric-lines button > span {
       transform: none;
       transition-property: opacity, color, text-shadow;

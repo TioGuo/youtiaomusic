@@ -331,7 +331,7 @@ function App() {
       if (open) document.getElementById('lyrics-collapse')?.focus({ preventScroll: true })
       onChange?.()
     }
-    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!document.startViewTransition) {
       update()
       return
     }
