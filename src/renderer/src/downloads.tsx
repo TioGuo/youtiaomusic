@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Download, FolderOpen, LoaderCircle } from 'lucide-react'
+import { Download, FolderOpen, LoaderCircle, Tags } from 'lucide-react'
 import type { AudioQuality, DownloadedSong, Track } from '../../shared/music'
 import { StatusView } from './components'
 import { errorText } from './view-helpers'
@@ -56,6 +56,7 @@ export function DownloadsPage({ downloads, notify }: {
   const [files, setFiles] = useState<DownloadedSong[] | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [repairing, setRepairing] = useState<string | null>(null)
 
   useEffect(() => {
     let current = true
@@ -72,6 +73,19 @@ export function DownloadsPage({ downloads, notify }: {
       notify(errorText(reason))
       setAttempt(value => value + 1)
     })
+  }
+
+  async function repair(file: string) {
+    setRepairing(file)
+    try {
+      const changed = await window.music.repairDownloadTags(file)
+      notify(changed ? '已写入可用的歌曲标签' : '歌曲已包含可用的标签')
+      if (changed) setAttempt(value => value + 1)
+    } catch (reason) {
+      notify(errorText(reason))
+    } finally {
+      setRepairing(null)
+    }
   }
 
   return <section className="inner-page" aria-labelledby="downloads-heading">
@@ -92,8 +106,14 @@ export function DownloadsPage({ downloads, notify }: {
         <Download size={18} />
         <span title={file.name}>{file.name}</span>
         <small>{file.file.split('.').at(-1)?.toUpperCase()} · {fileSize(file.size)}</small>
-        <button className="icon-button" aria-label={'定位文件 ' + file.name} title="定位文件"
-          onClick={() => reveal(file.file)}><FolderOpen size={17} /></button>
+        <div className="download-actions">
+          <button className="icon-button" aria-label={'补全标签 ' + file.name} title="补全标签"
+            disabled={repairing !== null} onClick={() => void repair(file.file)}>
+            {repairing === file.file ? <LoaderCircle size={17} className="spin" /> : <Tags size={17} />}
+          </button>
+          <button className="icon-button" aria-label={'定位文件 ' + file.name} title="定位文件"
+            onClick={() => reveal(file.file)}><FolderOpen size={17} /></button>
+        </div>
       </li>)}
     </ul>
     {error ? <StatusView text={error} retry={() => setAttempt(value => value + 1)} />

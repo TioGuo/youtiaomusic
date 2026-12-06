@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { link, mkdir, readdir, rm, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { constants, createWriteStream } from 'node:fs'
+import { copyFile, link, lstat, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { extname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { app, shell } from 'electron'
 import type { AudioQuality, DownloadedSong } from '../shared/music'
-import { bodyOf, callNetease, list, neteaseMedia, record, streamOf, string, trackOf } from './netease'
+import { readSongTags, writeSongTags } from './download-tags'
+import { bodyOf, callNetease, neteaseMedia, record, streamOf, string } from './netease'
 
 const folder = () => join(app.getPath('downloads'), '油条音乐')
 const filePattern = /^([1-9]\d{0,19}) - (.+)\.(mp3|flac|m4a|aac|ogg|opus|wav|ape)$/i
@@ -43,11 +44,50 @@ export async function openDownloads() {
 }
 
 export async function revealDownload(file: unknown) {
-  // 渲染进程只能定位由这个应用识别的下载文件。
-  if (typeof file !== 'string' || !(await localFiles()).some(entry => entry.file === file)) {
-    throw new Error('下载文件已移动或删除。')
+  const entry = await localDownload(file)
+  shell.showItemInFolder(join(folder(), entry.file))
+}
+
+async function localDownload(file: unknown) {
+  // 只允许操作下载目录中由应用识别的普通文件。
+  const entry = typeof file === 'string' ? (await localFiles()).find(entry => entry.file === file) : undefined
+  if (!entry) throw new Error('下载文件已移动或删除。')
+  return entry
+}
+
+export async function repairDownloadTags(file: unknown, auth?: string) {
+  const entry = await localDownload(file)
+  const { id } = entry
+  if (pending.has(id)) throw new Error('这首歌已有正在进行的操作。')
+  pending.add(id)
+  const directory = folder()
+  const original = join(directory, entry.file)
+  const temporary = join(directory, randomUUID() + '.part')
+  try {
+    const metadata = await readSongTags(id, auth)
+    const previous = await lstat(original)
+    if (!previous.isFile()) throw new Error('下载文件已移动或删除。')
+    // 在副本上改完标签再替换，写入失败或文件发生变化时保留旧文件。
+    await copyFile(original, temporary, constants.COPYFILE_EXCL)
+    if (!writeSongTags(temporary, extname(entry.file).slice(1).toLowerCase(), metadata)) return false
+    const current = await lstat(original)
+    if (!current.isFile() || current.ino !== previous.ino || current.size !== previous.size
+      || current.mtimeMs !== previous.mtimeMs || current.ctimeMs !== previous.ctimeMs) {
+      throw new Error('文件已被其他程序修改，请刷新下载列表后重试。')
+    }
+    try {
+      await rename(temporary, original)
+    } catch (reason) {
+      if (['EBUSY', 'EPERM', 'EACCES'].includes(record(reason).code as string)) {
+        throw new Error('无法更新标签，请关闭正在使用此文件的程序后重试。')
+      }
+      throw reason
+    }
+    return true
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {})
+    pending.delete(id)
   }
-  shell.showItemInFolder(join(folder(), file))
 }
 
 async function fetchAudio(url: string, signal: AbortSignal): Promise<Response> {
@@ -84,9 +124,8 @@ export async function downloadSong(id: string, quality: AudioQuality, auth: stri
     const type = string(data.type).toLowerCase()
     if (!stream || stream.trial || !extensions.has(type)) throw new Error('网易云未提供可下载的完整音源。')
 
-    const details = bodyOf(await callNetease('song_detail', { ids: id }, auth))
-    const track = list(details.songs).map(trackOf).find(track => track?.id === id)
-    const name = safeFileName([track?.artists.map(artist => artist.name).join('、'), track?.title].filter(Boolean).join(' - '))
+    const metadata = await readSongTags(id, auth)
+    const name = safeFileName([metadata.artists.join('、'), metadata.track.title].filter(Boolean).join(' - '))
     const file = id + ' - ' + name + '.' + type
     const signal = AbortSignal.timeout(5 * 60_000)
     const audio = await fetchAudio(stream.url, signal)
@@ -100,8 +139,9 @@ export async function downloadSong(id: string, quality: AudioQuality, auth: stri
     const { size } = await stat(temporary)
     const expected = Number(audio.headers.get('content-length'))
     if (!size || (expected > 0 && expected !== size)) throw new Error('音频下载不完整，请重试。')
+    writeSongTags(temporary, type, metadata)
     await link(temporary, join(directory, file))
-    return { id, name, file, size }
+    return { id, name, file, size: (await stat(temporary)).size }
   } finally {
     await rm(temporary, { force: true }).catch(() => {})
     pending.delete(id)

@@ -22,6 +22,7 @@ const music: MusicApi = {
   downloads: () => ipcRenderer.invoke(channels.downloads),
   openDownloads: () => ipcRenderer.invoke(channels.openDownloads),
   revealDownload: file => ipcRenderer.invoke(channels.revealDownload, file),
+  repairDownloadTags: file => ipcRenderer.invoke(channels.repairDownloadTags, file),
   stream: (id, quality) => ipcRenderer.invoke(channels.stream, id, quality),
   lyrics: id => ipcRenderer.invoke(channels.lyrics, id),
   ttmlLyrics: id => ipcRenderer.invoke(channels.ttmlLyrics, id),

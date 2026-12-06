@@ -3,9 +3,7 @@ import { coverColorFromBitmap } from '../shared/cover-color'
 import { neteaseMedia } from './netease'
 
 const cache = new Map<string, Promise<string | null>>()
-const maxBytes = 256 * 1024
-
-async function loadColor(url: URL): Promise<string | null> {
+async function loadImage(url: URL, maxBytes: number) {
   try {
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5_000) })
     if (!response.body) return null
@@ -33,26 +31,41 @@ async function loadColor(url: URL): Promise<string | null> {
     }
 
     const image = nativeImage.createFromBuffer(Buffer.concat(chunks, size))
-    return image.isEmpty() ? null : coverColorFromBitmap(image.resize({ width: 48, height: 48 }).toBitmap())
+    return image.isEmpty() ? null : image
   } catch {
     return null
   }
 }
 
-export async function coverTheme(input: unknown): Promise<string | null> {
+function coverUrl(input: unknown, size: number): URL | null {
   if (typeof input !== 'string' || input.length > 2048) return null
   const cover = neteaseMedia(input)
   if (!cover) return null
 
   const url = new URL(cover)
   if (url.hostname !== 'music.126.net' && !url.hostname.endsWith('.music.126.net')) return null
-  url.searchParams.set('param', '64y64')
+  url.searchParams.set('param', size + 'y' + size)
   url.hash = ''
+  return url
+}
+
+export async function albumArtwork(input: string | null) {
+  const url = coverUrl(input, 640)
+  const image = url ? await loadImage(url, 4 * 1024 * 1024) : null
+  if (!image) return null
+  return (image.getSize().width > 640 ? image.resize({ width: 640 }) : image).toJPEG(90)
+}
+
+export async function coverTheme(input: unknown): Promise<string | null> {
+  const url = coverUrl(input, 64)
+  if (!url) return null
   const key = url.href
   const cached = cache.get(key)
   if (cached) return cached
 
-  const pending = loadColor(url)
+  const pending = loadImage(url, 256 * 1024).then(image =>
+    image ? coverColorFromBitmap(image.resize({ width: 48, height: 48 }).toBitmap()) : null,
+  )
   cache.set(key, pending)
   if (cache.size > 64) {
     const oldest = cache.keys().next().value

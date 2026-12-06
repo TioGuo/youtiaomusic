@@ -108,6 +108,7 @@ export interface MusicApi {
   downloads(): Promise<DownloadedSong[]>
   openDownloads(): Promise<void>
   revealDownload(file: string): Promise<void>
+  repairDownloadTags(file: string): Promise<boolean>
   stream(id: string, quality: AudioQuality): Promise<Stream | null>
   lyrics(id: string): Promise<NeteaseLyrics>
   ttmlLyrics(id: string): Promise<string | null>
@@ -134,6 +135,7 @@ export const channels = {
   downloads: 'music:downloads',
   openDownloads: 'music:open-downloads',
   revealDownload: 'music:reveal-download',
+  repairDownloadTags: 'music:repair-download-tags',
   stream: 'music:stream',
   lyrics: 'music:lyrics',
   ttmlLyrics: 'music:ttml-lyrics',

@@ -4,7 +4,7 @@ import { app, BrowserWindow, ipcMain, session as electronSession, type IpcMainIn
 import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
 import { windowChannels } from '../shared/window'
 import { coverTheme } from './cover-theme'
-import { downloads, downloadSong, openDownloads, revealDownload } from './downloads'
+import { downloads, downloadSong, openDownloads, repairDownloadTags, revealDownload } from './downloads'
 import { fetchCommunityLyrics } from './lyrics'
 import {
   artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, tracksOf, upstreamId,
@@ -139,6 +139,7 @@ const endpoints: MusicApi = {
   downloads,
   openDownloads,
   revealDownload,
+  repairDownloadTags: file => repairDownloadTags(file, currentCookie()),
   async downloadSong(id, quality) {
     const auth = currentCookie()
     if (!currentAccount() || !auth) throw new Error('请先登录网易云音乐。')
