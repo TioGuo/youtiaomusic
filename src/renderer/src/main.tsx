@@ -346,12 +346,12 @@ function App() {
             <button className="sidebar-action" onClick={() => setSessionAttempt(attempt => attempt + 1)}>重试</button>
           </div> : <button className="sidebar-action" onClick={openLogin}>登录查看歌单</button>}
       </section>
-      <div className="sidebar-footer">
-        <button className="source-account" onClick={openLogin} aria-label={account ? '网易云账号 ' + account.name : '登录网易云音乐'}>
-          {account ? <Cover url={account.avatar} /> : <span className="source-icon"><Headphones size={17} /></span>}
-          <span><strong>{account?.name || '网易云音乐'}</strong><small>{account ? '账号设置' : '游客模式'}</small></span>
+      {account && <div className="sidebar-footer">
+        <button className="source-account" onClick={openLogin} aria-label={'网易云账号 ' + account.name}>
+          <Cover url={account.avatar} />
+          <span><strong>{account.name}</strong><small>账号设置</small></span>
         </button>
-      </div>
+      </div>}
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>

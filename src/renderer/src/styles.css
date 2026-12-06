@@ -252,7 +252,7 @@
   .source-account strong, .source-account small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .source-account strong { font-size: 12px; }
   .source-account small { font-size: 11px; color: var(--muted); }
-  .source-icon, .source-account .cover {
+  .source-account .cover {
     display: grid;
     flex: 0 0 auto;
     width: 34px;
