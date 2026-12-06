@@ -44,6 +44,15 @@ export interface Page<Item> {
 
 export type SearchKind = 'tracks' | 'artists' | 'playlists'
 
+export const audioQualities = {
+  standard: '标准',
+  exhigh: '极高',
+  lossless: '无损',
+  hires: 'Hi-Res',
+} as const
+
+export type AudioQuality = keyof typeof audioQualities
+
 export interface SearchPage {
   tracks: Track[]
   artists: Artist[]
@@ -58,6 +67,7 @@ export interface PlaylistPage extends Page<Track> {
 
 export interface Stream {
   url: string
+  quality: AudioQuality | null
   trial: { startSeconds: number; endSeconds: number } | null
 }
 
@@ -79,7 +89,7 @@ export interface MusicApi {
   checkLogin(id: string): Promise<LoginCheck>
   cancelLogin(id: string): Promise<void>
   logout(): Promise<void>
-  stream(id: string): Promise<Stream | null>
+  stream(id: string, quality: AudioQuality): Promise<Stream | null>
   lyrics(id: string): Promise<string>
   coverTheme(cover: string): Promise<string | null>
 }

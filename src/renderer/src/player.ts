@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Stream, Track } from '../../shared/music'
+import { audioQualities, type AudioQuality, type Stream, type Track } from '../../shared/music'
 import { errorText } from './view-helpers'
 import {
   adjacentTrack, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, playbackModes,
@@ -24,6 +24,14 @@ function readMode(): PlaybackMode {
     if (mode && Object.hasOwn(playbackModes, mode)) return mode as PlaybackMode
   } catch { /* The default works without storage. */ }
   return 'sequential'
+}
+
+function readQuality(): AudioQuality {
+  try {
+    const value = localStorage.getItem('youtiao-audio-quality')
+    if (value && Object.hasOwn(audioQualities, value)) return value as AudioQuality
+  } catch { /* The default works without storage. */ }
+  return 'standard'
 }
 
 function bounds(audio: HTMLAudioElement, stream: Stream | null, fallback: number) {
@@ -58,6 +66,9 @@ export function usePlayer() {
   const [duration, setDuration] = useState(0)
   const [volume, setVolume] = useState(readVolume)
   const [muted, setMuted] = useState(false)
+  const [quality, setQuality] = useState(readQuality)
+  const requestedQuality = useRef(quality)
+  const [actualQuality, setActualQuality] = useState<AudioQuality | null>(null)
   const [mode, setMode] = useState(readMode)
   const currentMode = useRef(mode)
   const shuffle = useRef<number[]>([])
@@ -103,7 +114,7 @@ export function usePlayer() {
     })
   }
 
-  async function load(track: Track, resumeAt = 0, isRetry = false) {
+  async function load(track: Track, resumeAt = 0, isRetry = false, autoplay = true) {
     const isCurrent = requests.start()
     currentStream.current = null
     pendingSeek.current = null
@@ -112,20 +123,22 @@ export function usePlayer() {
     audio.removeAttribute('src')
     audio.load()
     retryAvailable.current = !isRetry
-    shouldPlay.current = true
+    shouldPlay.current = autoplay
+    setActualQuality(null)
     setTrial(null)
     setError('')
     setPosition(resumeAt)
     setDuration(track.durationMs / 1000)
     setStatus('loading')
     try {
-      const stream = await window.music.stream(track.id)
+      const stream = await window.music.stream(track.id, requestedQuality.current)
       if (!isCurrent()) return
       if (!stream) {
         stopWith('该曲目暂不可播放，可以切到下一首。')
         return
       }
       currentStream.current = stream
+      setActualQuality(stream.quality)
       pendingSeek.current = resumeAt
       setTrial(stream.trial)
       if (stream.trial) setDuration(stream.trial.endSeconds - stream.trial.startSeconds)
@@ -148,7 +161,17 @@ export function usePlayer() {
     const range = bounds(audio, stream, track.durationMs / 1000)
     const time = pendingSeek.current ?? Math.max(0, audio.currentTime - range.start)
     retryAvailable.current = false
-    void load(track, time, true)
+    void load(track, time, true, shouldPlay.current)
+  }
+
+  function changeQuality(next: AudioQuality) {
+    if (next === requestedQuality.current) return
+    requestedQuality.current = next
+    setQuality(next)
+    try { localStorage.setItem('youtiao-audio-quality', next) } catch { /* Playback remains available. */ }
+    const active = currentQueue.current
+    const track = active.entries[active.index]?.track
+    if (track) void load(track, position, false, shouldPlay.current)
   }
 
   function select(index: number) {
@@ -286,6 +309,9 @@ export function usePlayer() {
     duration,
     volume,
     muted,
+    quality,
+    actualQuality,
+    changeQuality,
     setVolume,
     toggleMute: () => setMuted(value => !value),
     toggle,

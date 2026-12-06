@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import type { Account, Artist, Playlist, Stream, Track } from '../shared/music'
+import { audioQualities, type Account, type Artist, type AudioQuality, type Playlist, type Stream, type Track } from '../shared/music'
 
 // Keep the package external. Its main entry loads endpoint modules from disk.
 const require = createRequire(__filename)
@@ -139,7 +139,11 @@ export function streamOf(value: unknown): Stream | null {
   const trialInfo = record(stream.freeTrialInfo)
   const startSeconds = Math.max(0, number(trialInfo.start))
   const endSeconds = number(trialInfo.end)
-  return { url, trial: endSeconds > startSeconds ? { startSeconds, endSeconds } : null }
+  return { url, quality: qualityOf(stream.level), trial: endSeconds > startSeconds ? { startSeconds, endSeconds } : null }
+}
+
+export function qualityOf(value: unknown): AudioQuality | null {
+  return typeof value === 'string' && Object.hasOwn(audioQualities, value) ? value as AudioQuality : null
 }
 
 export function tracksOf(input: unknown): Track[] {

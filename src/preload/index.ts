@@ -16,7 +16,7 @@ const music: MusicApi = {
   checkLogin: id => ipcRenderer.invoke(channels.checkLogin, id),
   cancelLogin: id => ipcRenderer.invoke(channels.cancelLogin, id),
   logout: () => ipcRenderer.invoke(channels.logout),
-  stream: id => ipcRenderer.invoke(channels.stream, id),
+  stream: (id, quality) => ipcRenderer.invoke(channels.stream, id, quality),
   lyrics: id => ipcRenderer.invoke(channels.lyrics, id),
   coverTheme: cover => ipcRenderer.invoke(channels.coverTheme, cover),
 }

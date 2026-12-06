@@ -5,7 +5,7 @@ import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/m
 import { windowChannels } from '../shared/window'
 import { coverTheme } from './cover-theme'
 import {
-  artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, record, streamOf, string, tracksOf, upstreamId,
+  artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, tracksOf, upstreamId,
 } from './netease'
 import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, logout, session } from './session'
 
@@ -121,9 +121,18 @@ const endpoints: MusicApi = {
   cancelLogin,
   logout,
   coverTheme,
-  async stream(id) {
-    const response = await callNetease('song_url', { id: idOf(id), br: 128000 }, currentCookie())
-    return streamOf(list(bodyOf(response).data)[0])
+  async stream(id, quality) {
+    const songId = idOf(id)
+    if (!qualityOf(quality)) throw new Error('无效的音质选项。')
+    const auth = currentCookie()
+    if (quality !== 'standard') {
+      const response = await callNetease('song_url_v1', { id: songId, level: quality, crypto: 'weapi' }, auth)
+      const stream = streamOf(list(record(response.body).data)[0])
+      if (stream) return stream
+    }
+    const response = await callNetease('song_url', { id: songId, br: 128000 }, auth)
+    const stream = streamOf(list(bodyOf(response).data)[0])
+    return stream ? { ...stream, quality: stream.quality ?? 'standard' } : null
   },
   async lyrics(id) {
     const response = await callNetease('lyric', { id: idOf(id) }, currentCookie())

@@ -4,7 +4,7 @@ import {
   ArrowRight, Check, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
-import type { Account, ArtistCredit, Playlist, Track } from '../../shared/music'
+import { audioQualities, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
 import type { WindowAction } from '../../shared/window'
 import { activeLyric, parseLyrics, playbackModes } from './player-logic'
 import type { Player } from './player'
@@ -239,6 +239,9 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist }: {
         </div>
       </div>
       <div className="player-tools">
+        <PlayerOptions id="playback-quality" label="音质" options={audioQualities} value={player.quality} change={player.changeQuality}>
+          {audioQualities[player.actualQuality ?? player.quality]}
+        </PlayerOptions>
         <button className={'icon-button queue-toggle' + (queueOpen ? ' is-active' : '')}
           title="播放队列" aria-label="播放队列" aria-expanded={queueOpen} aria-controls="playback-queue" popoverTarget="playback-queue">
           <ListMusic size={20} />
