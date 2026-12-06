@@ -872,6 +872,7 @@
     overflow: hidden;
   }
   .lyrics-backdrop {
+    /* 背景跨过工作区、标题栏和播放栏，由上方各层控制交互。 */
     position: absolute;
     z-index: 2;
     inset: 0;

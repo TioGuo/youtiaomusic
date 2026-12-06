@@ -24,6 +24,7 @@ export const playbackModes = {
 export type PlaybackMode = keyof typeof playbackModes
 
 export function reconcileShuffle(queue: Queue, previous: number[], random = Math.random): number[] {
+  // 使用队列项的稳定键，分页插入或删除歌曲后，已经确定的随机顺序依旧有效。
   const remaining = new Set(queue.entries.map(entry => entry.key))
   const order = previous.filter(key => remaining.delete(key))
   const current = queue.entries[queue.index]?.key
@@ -49,6 +50,7 @@ export function queueOrder(queue: Queue, shuffle: number[] | null): number[] {
 
 export function adjacentTrack(queue: Queue, mode: PlaybackMode, order: number[], direction: -1 | 1, automatic = false): number {
   if (!order.length) return -1
+  // 单曲循环只影响自然播完，手动切歌仍按列表前进。
   if (mode === 'repeat' && automatic) return queue.index
   const position = order.indexOf(queue.index)
   if (position < 0) return direction === 1 ? order[0] : -1
@@ -78,6 +80,7 @@ export function appendQueue(queue: Queue, track: Track): Queue {
 
 export function extendQueue(queue: Queue, tracks: Track[]): Queue {
   const newEntries = tracks.map((track, position) => ({ key: queue.nextKey + position, track }))
+  // 歌单补载的曲目排在手动追加曲目之前，并跟随当前曲目修正索引。
   return {
     entries: [...queue.entries.slice(0, queue.sourceEnd), ...newEntries, ...queue.entries.slice(queue.sourceEnd)],
     index: queue.index < queue.sourceEnd ? queue.index : queue.index + newEntries.length,
@@ -102,6 +105,7 @@ export function moveQueue(queue: Queue, index: number): Queue {
 }
 
 export function createLatestRequest() {
+  // 协作式丢弃过期请求：上游响应可以晚到，但只能由当前请求更新播放器。
   let generation = 0
   return {
     start() {

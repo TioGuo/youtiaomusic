@@ -296,6 +296,7 @@ function Lyrics({ player }: { player: Player }) {
     stopScroll()
     if (Math.abs(distance) < 1) return
 
+    // 手动滚轮优先响应，自动跟随按距离调整时长，跨多行时仍平滑。
     const duration = mode === 'wheel' ? 165 : Math.min(590, 280 + Math.sqrt(Math.abs(distance)) * 8)
     const startedAt = performance.now()
     const motion = { frame: 0, target, mode }
@@ -422,6 +423,7 @@ function QueuePopover({ player, open, onOpenChange }: {
   const [renderBody, setRenderBody] = useState(false)
   useEffect(() => {
     if (open) return
+    // 保留队列内容直到浮层退场结束，关闭后再卸载长列表。
     const id = setTimeout(() => setRenderBody(false), 280)
     return () => clearTimeout(id)
   }, [open])

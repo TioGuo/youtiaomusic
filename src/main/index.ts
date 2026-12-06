@@ -150,6 +150,7 @@ const endpoints: MusicApi = {
     if (!qualityOf(quality)) throw new Error('无效的音质选项。')
     const auth = currentCookie()
     if (quality !== 'standard') {
+      // 使用现有会话向网易云请求音质，服务端没有可播链接时再请求标准音源。
       const response = await callNetease('song_url_v1', { id: songId, level: quality, crypto: 'weapi' }, auth)
       const stream = streamOf(list(record(response.body).data)[0])
       if (stream) return stream
@@ -175,6 +176,7 @@ function isTrustedFrame(address: string): boolean {
 }
 
 function assertTrustedRequest(event: IpcMainInvokeEvent): void {
+  // 账号、音源与下载能力只接受本地应用主框架发起的调用。
   if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !isTrustedFrame(event.senderFrame.url)) {
     throw new Error('无效的调用来源。')
   }

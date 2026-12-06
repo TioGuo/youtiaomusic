@@ -12,6 +12,7 @@ let loginGeneration = 0
 let sessionWrite = Promise.resolve()
 
 function writeSession<Result>(write: () => Promise<Result>): Promise<Result> {
+  // 登录和退出可能紧接发生，串行写入避免晚完成的操作覆盖最新会话。
   const result = sessionWrite.then(write)
   sessionWrite = result.then(() => {}, () => {})
   return result

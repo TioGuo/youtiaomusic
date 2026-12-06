@@ -31,6 +31,7 @@ function usePages<Page extends { hasMore: boolean }>(fetchPage: (offset: number)
   const loading = settled !== request
 
   useEffect(() => {
+    // 切歌单、换搜索词或重试时作废上一轮结果，防止旧响应覆盖当前页。
     let current = true
     setError('')
     void fetchPage(request.offset).then(
@@ -325,6 +326,7 @@ function App() {
     requestedLyrics.current = open
     const update = () => {
       if (requestedLyrics.current !== open) return
+      // 视图过渡在 update 结束后截图，歌词层必须在这之前提交到 DOM。
       flushSync(() => setLyricsOpen(open))
       if (open) document.getElementById('lyrics-collapse')?.focus({ preventScroll: true })
       onChange?.()
@@ -354,6 +356,7 @@ function App() {
   }, [cover])
 
   useEffect(() => {
+    // 网易云日推按北京时间更新，回到窗口或切页时重新检查日期。
     const refreshDate = () => setDailyDate(recommendationDate.format())
     refreshDate()
     window.addEventListener('focus', refreshDate)
@@ -461,7 +464,7 @@ function App() {
   function openArtist(artist: ArtistCredit) {
     if (!artist.id) return
     const next: Route = { kind: 'artist', id: artist.id, name: artist.name }
-    if (requestedLyrics.current) changeLyrics(false, () => go(next))
+    if (requestedLyrics.current) changeLyrics(false, () => flushSync(() => go(next)))
     else go(next)
   }
   function setSearchKind(type: SearchKind) {

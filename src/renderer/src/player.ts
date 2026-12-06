@@ -39,6 +39,7 @@ function bounds(audio: HTMLAudioElement, stream: Stream | null, fallback: number
   if (!stream?.trial) return { start: 0, end: Math.max(0, duration) }
 
   const trialLength = stream.trial.endSeconds - stream.trial.startSeconds
+  // 网易云有时返回已裁剪的试听文件，有时提供整首文件及允许试听的时间段。
   if (Number.isFinite(audio.duration) && duration <= trialLength + 1) {
     return { start: 0, end: Math.min(duration, trialLength) }
   }
@@ -139,6 +140,7 @@ export function usePlayer() {
       }
       currentStream.current = stream
       setActualQuality(stream.quality)
+      // 元数据到达后再换算进度，试听源和完整源的起点可能不同。
       pendingSeek.current = resumeAt
       setTrial(stream.trial)
       if (stream.trial) setDuration(stream.trial.endSeconds - stream.trial.startSeconds)
@@ -183,6 +185,7 @@ export function usePlayer() {
   }
 
   function finish() {
+    // 试听触达终点时可能同时收到 timeupdate 和 ended，队列每首只推进一次。
     if (reachedEnd.current) return
     reachedEnd.current = true
     const active = currentQueue.current
