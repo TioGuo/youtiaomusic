@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Form
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDown, ArrowLeft, ChevronLeft, ChevronRight, Disc3, Headphones, Heart, House,
+  ArrowDown, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Heart, House,
   ListMusic, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, X,
 } from 'lucide-react'
-import { PAGE_SIZE, type Account, type Playlist, type SearchKind } from '../../shared/music'
+import { PAGE_SIZE, type Account, type Playlist, type SearchKind, type Track } from '../../shared/music'
 import {
   AccountDialog, BrandMark, Cover, LyricsView, PlayerBar, PlaylistGrid, StatusView, TrackList, WindowTitleBar,
 } from './components'
@@ -15,6 +15,7 @@ import './styles.css'
 
 type Route =
   | { kind: 'home' }
+  | { kind: 'daily' }
   | { kind: 'search'; query: string }
   | { kind: 'playlist'; id: string; summary?: Playlist }
 
@@ -60,31 +61,43 @@ function PageFooter({ loading, error, hasMore, retry, more }: ReturnType<typeof 
   return <div className="load-footer"><button className="button secondary small" onClick={more}><ArrowDown size={15} /> 加载更多</button></div>
 }
 
-function Home({ open, playlists, loading, error, retry }: {
+interface DailyRecommendations {
+  tracks: Track[]
+  loading: boolean
+  error: string
+}
+
+const waitingForDaily: DailyRecommendations = { tracks: [], loading: true, error: '' }
+const recommendationDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })
+
+function Home({ open, playlists, loading, error, retry, daily, signedIn, openDaily, openLogin }: {
   open: (playlist: Playlist) => void
   playlists: Playlist[]
   loading: boolean
   error: string
   retry: () => void
+  daily: DailyRecommendations
+  signedIn: boolean
+  openDaily: () => void
+  openLogin: () => void
 }) {
-  const recommended = useRef<HTMLElement>(null)
+  const dailyDescription = !signedIn ? '登录网易云音乐后，查看为你推荐的歌曲。'
+    : daily.loading ? '正在加载今天的推荐歌曲。'
+      : daily.error ? '暂时无法加载推荐歌曲。'
+        : daily.tracks.length ? '今天为你推荐 ' + daily.tracks.length + ' 首歌曲。' : '今天暂时没有推荐歌曲。'
   return <>
     <section className="hero" aria-labelledby="hero-title">
-      <div className="hero-art" aria-hidden="true">
-        <div className="sleeve sleeve-back"><i /><i /><i /></div>
-        <div className="sleeve sleeve-front"><span /><AudioSleeve /></div>
-        <div className="record"><div className="record-label"><span /><span /></div></div>
-      </div>
       <div className="hero-content">
-        <span className="hero-kicker"><Headphones size={15} /> 音乐发现</span>
-        <h1 id="hero-title">听点新的<span>。</span></h1>
-        <p>从网易云推荐歌单里，找一首今天想听的歌。</p>
-        <button className="button primary" onClick={() => recommended.current?.scrollIntoView({ behavior: 'smooth' })}>
-          浏览推荐歌单 <ChevronRight size={17} />
+        <span className="hero-kicker"><CalendarDays size={16} /> 网易云音乐</span>
+        <h1 id="hero-title">每日推荐</h1>
+        <p>{dailyDescription}</p>
+        <button className="button primary" onClick={signedIn ? openDaily : openLogin}>
+          {signedIn ? '查看每日推荐' : '登录查看'} <ChevronRight size={17} />
         </button>
       </div>
+      <div className="hero-art" aria-hidden="true"><Cover url={daily.tracks[0]?.cover} eager /></div>
     </section>
-    <section className="recommendations" ref={recommended} aria-labelledby="recommendations-title">
+    <section className="recommendations" aria-labelledby="recommendations-title">
       <div className="section-title"><h2 id="recommendations-title">推荐歌单</h2></div>
       {loading ? <div className="playlist-grid skeleton-grid" role="status" aria-label="正在加载推荐歌单">
         {Array.from({ length: 5 }, (_, index) => <div className="card-skeleton" key={index}><span /><span /><span /></div>)}
@@ -95,8 +108,27 @@ function Home({ open, playlists, loading, error, retry }: {
   </>
 }
 
-function AudioSleeve() {
-  return <div className="sleeve-waves">{Array.from({ length: 10 }, (_, index) => <i key={index} />)}</div>
+function DailyPage({ daily, signedIn, player, retry, back, openLogin }: {
+  daily: DailyRecommendations
+  signedIn: boolean
+  player: Player
+  retry: () => void
+  back: () => void
+  openLogin: () => void
+}) {
+  return <section className="inner-page" aria-labelledby="daily-heading">
+    <button className="back-link" onClick={back}><ArrowLeft size={16} /> 返回</button>
+    <header className="page-heading"><h1 id="daily-heading">每日推荐</h1></header>
+    {!signedIn ? <button className="button primary" onClick={openLogin}>登录查看</button>
+      : daily.loading ? <StatusView text="正在加载每日推荐" loading />
+        : daily.error ? <StatusView text={daily.error} retry={retry} />
+          : daily.tracks.length ? <>
+            <button className="button primary playlist-play" onClick={() => player.playList(daily.tracks, 0)}>
+              <Play size={17} fill="currentColor" /> 播放全部
+            </button>
+            <TrackList tracks={daily.tracks} player={player} />
+          </> : <StatusView text="今天暂时没有推荐歌曲" icon={<CalendarDays size={24} />} />}
+  </section>
 }
 
 function SearchResults({ query, kind, player, open }: {
@@ -214,6 +246,11 @@ function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const requestedLyrics = useRef(false)
   const [account, setAccount] = useState<Account | null>(null)
+  const accountId = account?.id
+  const [dailyResult, setDailyResult] = useState<(DailyRecommendations & { accountId: string }) | null>(null)
+  const [dailyAttempt, setDailyAttempt] = useState(0)
+  const [dailyDate, setDailyDate] = useState(() => recommendationDate.format())
+  const daily = dailyResult && dailyResult.accountId === accountId ? dailyResult : waitingForDaily
   const [accountOpen, setAccountOpen] = useState(false)
   const [sessionError, setSessionError] = useState('')
   const [discovery, setDiscovery] = useState<{ playlists: Playlist[]; error: string; loading: boolean }>({
@@ -254,6 +291,29 @@ function App() {
     )
     return () => { current = false }
   }, [cover])
+
+  useEffect(() => {
+    const refreshDate = () => setDailyDate(recommendationDate.format())
+    refreshDate()
+    window.addEventListener('focus', refreshDate)
+    return () => window.removeEventListener('focus', refreshDate)
+  }, [route.kind])
+
+  useEffect(() => {
+    if (!accountId) {
+      setDailyResult(null)
+      return
+    }
+    let current = true
+    setDailyResult({ accountId, ...waitingForDaily })
+    void window.music.dailyRecommendations().then(
+      tracks => { if (current) setDailyResult({ accountId, tracks, loading: false, error: '' }) },
+      reason => {
+        if (current) setDailyResult({ accountId, tracks: [], loading: false, error: errorText(reason) })
+      },
+    )
+    return () => { current = false }
+  }, [accountId, dailyAttempt, dailyDate])
 
   useEffect(() => {
     let current = true
@@ -384,7 +444,10 @@ function App() {
       <div className="workspace-body">
         <main ref={main} className="main-content">
           <div className="page-view" key={navigation.index}>
-            {route.kind === 'home' && <Home {...discovery} open={open} retry={() => setDiscoverAttempt(attempt => attempt + 1)} />}
+            {route.kind === 'home' && <Home {...discovery} open={open} retry={() => setDiscoverAttempt(attempt => attempt + 1)}
+              daily={daily} signedIn={!!account} openDaily={() => go({ kind: 'daily' })} openLogin={openLogin} />}
+            {route.kind === 'daily' && <DailyPage daily={daily} signedIn={!!account} player={player} openLogin={openLogin}
+              back={() => moveHistory(-1)} retry={() => setDailyAttempt(attempt => attempt + 1)} />}
             {route.kind === 'search' && <SearchPage query={route.query} player={player} open={open} />}
             {route.kind === 'playlist' && <PlaylistPage route={route} player={player} back={() => moveHistory(-1)} />}
           </div>

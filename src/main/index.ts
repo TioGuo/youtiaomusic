@@ -25,9 +25,9 @@ function idOf(value: unknown): string {
   return id
 }
 
-async function tracksById(ids: string[]) {
+async function tracksById(ids: string[], auth = currentCookie()) {
   if (!ids.length) return []
-  const data = bodyOf(await callNetease('song_detail', { ids: ids.join(',') }, currentCookie()))
+  const data = bodyOf(await callNetease('song_detail', { ids: ids.join(',') }, auth))
   const tracks = new Map(tracksOf(data.songs).map(track => [track.id, track]))
   return ids.flatMap(id => {
     const track = tracks.get(id)
@@ -39,6 +39,22 @@ const endpoints: MusicApi = {
   async discover() {
     const response = await callNetease('personalized', { limit: 10 }, currentCookie())
     return playlistsOf(bodyOf(response).result)
+  },
+  async dailyRecommendations() {
+    const auth = currentCookie()
+    if (!currentAccount() || !auth) throw new Error('请先登录网易云音乐。')
+    const response = await callNetease('recommend_songs', {}, auth)
+    const body = bodyOf(response, '暂时无法加载每日推荐，请重试。')
+    const tracks = tracksOf(record(body.data).dailySongs ?? body.recommend)
+    const first = tracks[0]
+    if (first && !first.cover) {
+      try {
+        first.cover = (await tracksById([first.id], auth))[0]?.cover ?? null
+      } catch {
+        // A missing cover should not prevent the recommendations from loading.
+      }
+    }
+    return tracks
   },
   async search(query, kind: SearchKind, offset) {
     if (typeof query !== 'string' || !query.trim() || query.length > 100) throw new Error('请输入有效的搜索词。')
