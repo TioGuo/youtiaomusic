@@ -365,10 +365,15 @@
 }
 
 @layer pages {
-  .page-view { animation: page-arrive 190ms ease-out both; }
+  .page-view {
+    --page-entry: translateY(6px);
+    animation: page-arrive 220ms cubic-bezier(.2, .75, .25, 1) both;
+  }
+  .page-view[data-route="daily"] { --page-entry: translateY(56px); animation-duration: 340ms; }
+  .page-view[data-route="playlist"] { --page-entry: translateX(-52px); animation-duration: 320ms; }
   @keyframes page-arrive {
-    from { opacity: .45; transform: translateY(6px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: .25; transform: var(--page-entry); }
+    to { opacity: 1; transform: none; }
   }
   .hero {
     position: relative;
@@ -731,15 +736,19 @@
     background: var(--surface);
     color: var(--text);
     box-shadow: 0 16px 52px #000b;
+    opacity: 0;
+    transform: translateY(36px);
+    transition: opacity 240ms ease, transform 280ms cubic-bezier(.2, .75, .25, 1),
+      display 280ms allow-discrete, overlay 280ms allow-discrete;
   }
   .queue-popover:popover-open {
     display: grid;
     grid-template-rows: 52px minmax(0, 1fr);
-    animation: queue-rise 190ms ease-out both;
+    opacity: 1;
+    transform: none;
   }
-  @keyframes queue-rise {
-    from { opacity: 0; transform: translateY(12px); }
-    to { opacity: 1; transform: translateY(0); }
+  @starting-style {
+    .queue-popover:popover-open { opacity: 0; transform: translateY(36px); }
   }
   .queue-header { display: flex; align-items: center; justify-content: space-between; padding: 0 13px; border-bottom: 1px solid var(--line); }
   .queue-header h2 { font-size: 16px; }

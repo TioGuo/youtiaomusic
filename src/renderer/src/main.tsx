@@ -447,7 +447,7 @@ function App() {
     <div className="workspace" inert={lyricsOpen}>
       <div className="workspace-body">
         <main ref={main} className="main-content">
-          <div className="page-view" key={navigation.index}>
+          <div className="page-view" data-route={route.kind} key={navigation.index}>
             {route.kind === 'home' && <Home {...discovery} open={open} retry={() => setDiscoverAttempt(attempt => attempt + 1)}
               daily={daily} signedIn={!!account} openDaily={() => go({ kind: 'daily' })} openLogin={openLogin} />}
             {route.kind === 'daily' && <DailyPage daily={daily} signedIn={!!account} player={player} openLogin={openLogin}
