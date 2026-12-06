@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { audioQualities, type AudioQuality, type Stream, type Track } from '../../shared/music'
 import { errorText } from './view-helpers'
 import {
@@ -75,6 +75,15 @@ export function usePlayer() {
   const currentMode = useRef(mode)
   const shuffle = useRef<number[]>([])
   const order = useMemo(() => queueOrder(queue, mode === 'shuffle' ? shuffle.current : null), [queue, mode])
+  const readLyricTime = useCallback(() => {
+    const stream = currentStream.current
+    if (!stream || !audio.readyState || audio.currentSrc !== stream.url) return null
+    if (!stream.trial) return audio.currentTime * 1000
+    const active = currentQueue.current
+    const durationMs = active.entries[active.index]?.track.durationMs ?? 0
+    const { start, end } = bounds(audio, stream, durationMs / 1000)
+    return (Math.max(0, Math.min(audio.currentTime, end) - start) + stream.trial.startSeconds) * 1000
+  }, [audio])
 
   function updateQueue(next: Queue) {
     if (currentMode.current === 'shuffle') shuffle.current = reconcileShuffle(next, shuffle.current)
@@ -311,6 +320,7 @@ export function usePlayer() {
     error,
     trial,
     position,
+    readLyricTime,
     duration,
     volume,
     muted,

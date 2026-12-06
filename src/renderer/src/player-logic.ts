@@ -118,9 +118,16 @@ export function createLatestRequest() {
   }
 }
 
+export interface LyricWord {
+  text: string
+  timing?: { startMs: number; endMs: number }
+}
+
 export interface LyricLine {
   timeMs: number
   text: string
+  endMs?: number
+  words?: LyricWord[]
   translation?: string
   romanization?: string
   isDuet?: boolean
@@ -172,4 +179,18 @@ export function activeLyric(lines: LyricLine[], timeMs: number): number {
     else high = middle
   }
   return low - 1
+}
+
+export function activeLyricRows(lines: LyricLine[], timeMs: number): [number, number] {
+  const primary = activeLyric(lines, timeMs)
+  const line = lines[primary]
+  if (line?.isDuet === undefined) return [primary, -1]
+  // 两个声部重叠时，上一声部仍按照自己的时间轴继续高亮。
+  const harmony = lines.findLastIndex((entry, index) => index < primary && entry.isDuet !== line.isDuet
+    && !!entry.words && (entry.endMs ?? 0) > timeMs)
+  return [primary, harmony]
+}
+
+export function lyricWordProgress(timeMs: number, startMs: number, endMs: number) {
+  return Math.max(0, Math.min(1, (timeMs - startMs) / (endMs - startMs)))
 }

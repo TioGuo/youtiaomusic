@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
 import type { NeteaseLyrics } from '../../shared/music'
-import { alignLyricLines, parseLyrics, type LyricLine } from './player-logic'
+import type { Player } from './player'
+import { activeLyricRows, alignLyricLines, lyricWordProgress, parseLyrics, type LyricLine, type LyricWord } from './player-logic'
 import { errorText } from './view-helpers'
 
 export const lyricSources = { auto: '自动 · AMLL 优先', netease: '网易云', amll: 'AMLL TTML' } as const
@@ -51,6 +52,45 @@ function lineAgents(line: Element) {
 }
 
 const auxiliaryRoles = ['x-translation', 'x-roman']
+type WordTiming = NonNullable<LyricWord['timing']>
+
+function timedRange(element: Element): WordTiming | undefined {
+  const startMs = ttmlTime(element.getAttribute('begin'))
+  if (startMs === null || !Number.isFinite(startMs)) return
+  const duration = ttmlTime(element.getAttribute('dur'))
+  const endMs = ttmlTime(element.getAttribute('end')) ?? (duration === null ? null : startMs + duration)
+  if (endMs !== null && Number.isFinite(endMs) && endMs > startMs) return { startMs, endMs }
+}
+
+function wordsOf(line: Element) {
+  const words: LyricWord[] = []
+  function append(input: string, timing?: WordTiming) {
+    const previous = words.at(-1)
+    let text = input.replace(/\s+/g, ' ')
+    if (!previous || previous.text.endsWith(' ')) text = text.trimStart()
+    if (!text) return
+    if (previous && previous.timing === timing) previous.text += text
+    else words.push({ text, timing })
+  }
+  function walk(node: Node, inherited?: WordTiming) {
+    if (node instanceof Text) {
+      if (!/^\s*\n\s*$/.test(node.data)) append(node.data, inherited)
+      return
+    }
+    if (!(node instanceof Element)) return
+    const kind = role(node)
+    const ruby = node.getAttributeNS('http://www.w3.org/ns/ttml#styling', 'ruby')
+    if ((kind && auxiliaryRoles.includes(kind)) || ruby === 'text' || ruby === 'textContainer') return
+    if (kind === 'x-bg') append(' ')
+    const timing = node.localName === 'span' ? timedRange(node) ?? inherited : inherited
+    for (const child of node.childNodes) walk(child, timing)
+    if (kind === 'x-bg') append(' ')
+  }
+  walk(line)
+  const last = words.at(-1)
+  if (last) last.text = last.text.trimEnd()
+  return words.some(word => word.timing) ? words.filter(word => word.text) : undefined
+}
 
 function textOf(element: Element, hideBackground = false): string {
   function collect(node: Node): string {
@@ -103,7 +143,8 @@ export function parseCommunityLyrics(xml: string): LyricLine[] {
   // AMLL 兼容行内附加歌词以及由 itunes:key 关联的头部轨道。
   const lines = [...body.getElementsByTagNameNS('*', 'p')].flatMap(line => {
     const timeMs = ttmlTime(line.getAttribute('begin'))
-    const text = textOf(line)
+    const words = wordsOf(line)
+    const text = words?.map(word => word.text).join('') ?? textOf(line)
     if (timeMs === null || !Number.isFinite(timeMs) || !text) return []
     const key = line.getAttributeNS('http://music.apple.com/lyric-ttml-internal', 'key') ?? line.getAttribute('itunes:key') ?? ''
     const spans = [...line.getElementsByTagNameNS('*', 'span')]
@@ -111,7 +152,9 @@ export function parseCommunityLyrics(xml: string): LyricLine[] {
     const inline = (kind: string) => preferredText(spans.filter(span => role(span) === kind
       && !backgrounds.some(background => background.contains(span))))
     return [{
-      timeMs, text, agents: lineAgents(line),
+      timeMs, text, words,
+      endMs: timedRange(line)?.endMs ?? words?.findLast(word => word.timing)?.timing?.endMs,
+      agents: lineAgents(line),
       translation: inline('x-translation') ?? translations.get(key)?.text,
       romanization: inline('x-roman') ?? romanizations.get(key)?.text,
     }]
@@ -124,6 +167,55 @@ export function parseCommunityLyrics(xml: string): LyricLine[] {
     ...line,
     isDuet: !!lead && agents.length === 1 && agents[0] !== lead && !groups.has(agents[0]),
   }))
+}
+
+function paintWordProgress(scroll: HTMLDivElement | null, rows: [number, number], timeMs: number) {
+  const container = scroll?.firstElementChild
+  if (!container) return
+  for (const index of rows) {
+    const row = container.children[index]
+    if (!row) continue
+    for (const word of row.querySelectorAll<HTMLElement>('[data-word-start]')) {
+      const progress = lyricWordProgress(timeMs, Number(word.dataset.wordStart), Number(word.dataset.wordEnd))
+      const fill = (progress * 100).toFixed(1) + '%'
+      if (word.style.getPropertyValue('--word-fill') !== fill) word.style.setProperty('--word-fill', fill)
+    }
+  }
+}
+
+export function useLyricHighlight(lines: LyricLine[], player: Player, scroll: RefObject<HTMLDivElement | null>) {
+  const { readLyricTime } = player
+  const timed = useMemo(() => lines.some(line => !!line.words), [lines])
+  const playing = timed && player.status === 'playing'
+  const [live, setLive] = useState<{ lines: LyricLine[]; rows: [number, number] }>()
+  const fallbackTime = (player.position + (player.trial?.startSeconds ?? 0)) * 1000
+  const rows = playing && live?.lines === lines ? live.rows : activeLyricRows(lines, fallbackTime)
+
+  useLayoutEffect(() => {
+    if (timed) paintWordProgress(scroll.current, rows, playing ? readLyricTime() ?? fallbackTime : fallbackTime)
+  }, [timed, playing, scroll, rows, readLyricTime, fallbackTime])
+
+  useEffect(() => {
+    if (!playing) return
+    let frame = 0
+    let previous: [number, number] | undefined
+    function update() {
+      const time = readLyricTime()
+      if (time !== null) {
+        const rows = activeLyricRows(lines, time)
+        // 每帧只更新高亮进度，换句时才重渲染和滚动歌词。
+        if (!previous || previous[0] !== rows[0] || previous[1] !== rows[1]) {
+          previous = rows
+          setLive({ lines, rows })
+        }
+        paintWordProgress(scroll.current, rows, time)
+      }
+      frame = requestAnimationFrame(update)
+    }
+    frame = requestAnimationFrame(update)
+    return () => cancelAnimationFrame(frame)
+  }, [playing, lines, readLyricTime, scroll])
+  return rows
 }
 
 function comparable(text: string) {

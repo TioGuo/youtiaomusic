@@ -2,7 +2,8 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import type { Track } from '../src/shared/music.ts'
 import {
-  activeLyric, adjacentTrack, alignLyricLines, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, parseLyrics,
+  activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, createLatestRequest, emptyQueue, extendQueue,
+  lyricWordProgress, moveQueue, parseLyrics,
   queueOrder, reconcileShuffle, removeUpcoming, replaceQueue,
 } from '../src/renderer/src/player-logic.ts'
 
@@ -72,6 +73,18 @@ test('translated lyrics are aligned to the nearest original timestamp without re
   const translations = parseLyrics('[00:01.090]一\n[00:01.430]二\n[00:02.700]歌词外的注释')
   const aligned = alignLyricLines(original, translations)
   assert.deepEqual([...aligned].map(([index, line]) => [index, line.text]), [[0, '一'], [1, '二']])
+})
+
+test('word fills follow playback time and both duet voices remain active during overlap', () => {
+  const words = [{ text: 'test', timing: { startMs: 1000, endMs: 1500 } }]
+  const lines = [
+    { timeMs: 1000, endMs: 1500, text: 'first', isDuet: false, words },
+    { timeMs: 1250, endMs: 1900, text: 'second', isDuet: true, words },
+  ]
+  assert.deepEqual(activeLyricRows(lines, 900), [-1, -1])
+  assert.deepEqual(activeLyricRows(lines, 1400), [1, 0])
+  assert.deepEqual(activeLyricRows(lines, 1500), [1, -1])
+  assert.deepEqual([900, 1250, 1500, 2000].map(time => lyricWordProgress(time, 1000, 1500)), [0, .5, 1, 1])
 })
 
 test('a late result from a previously selected track is ignored', async () => {

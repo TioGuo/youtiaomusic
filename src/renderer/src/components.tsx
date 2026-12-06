@@ -6,8 +6,8 @@ import {
 } from 'lucide-react'
 import { audioQualities, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
 import type { WindowAction } from '../../shared/window'
-import { activeLyric, playbackModes } from './player-logic'
-import { lyricSources, useLyrics, type LyricSource } from './lyrics'
+import { playbackModes } from './player-logic'
+import { lyricSources, useLyricHighlight, useLyrics, type LyricSource } from './lyrics'
 import type { Player } from './player'
 import { clockTime, errorText } from './view-helpers'
 
@@ -334,7 +334,7 @@ function Lyrics({ player, lyrics, preference, translation, romanization }: {
 
   const lines = lyrics.data?.lines ?? emptyLyricLines
   const offset = player.trial?.startSeconds ?? 0
-  const active = activeLyric(lines, (player.position + offset) * 1000)
+  const [active, harmony] = useLyricHighlight(lines, player, scrollRef)
   useEffect(() => {
     const scroll = scrollRef.current
     if (!scroll) return
@@ -383,14 +383,19 @@ function Lyrics({ player, lyrics, preference, translation, romanization }: {
     <div className={'lyric-lines' + (lines.some(line => line.isDuet) ? ' has-duet' : '')}>
       {lines.map((line, index) =>
         <button key={index} ref={index === active ? activeRef : undefined}
-          className={((index === active ? 'active ' : '') + (line.isDuet ? 'duet' : '')).trim()}
+          className={((index === active || index === harmony ? 'active ' : '') + (line.isDuet ? 'duet' : '')).trim()}
           aria-current={index === active ? 'true' : undefined}
           onClick={() => {
             player.seek(line.timeMs / 1000 - offset)
             setLastManualScroll(null)
           }}>
           <span>
-            <span className="lyric-original">{line.text}</span>
+            <span className="lyric-original">
+              {line.words ? line.words.map((word, index) => word.timing
+                ? <span className="lyric-word" data-word-start={word.timing.startMs} data-word-end={word.timing.endMs}
+                    key={index}>{word.text}</span>
+                : word.text) : line.text}
+            </span>
             {romanization && line.romanization && <span className="lyric-roman">{line.romanization}</span>}
             {translation && line.translation && <span className="lyric-translation">{line.translation}</span>}
           </span>
