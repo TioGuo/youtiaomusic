@@ -365,14 +365,24 @@
 }
 
 @layer pages {
-  .page-view {
-    --page-entry: translateY(6px);
-    animation: page-arrive 220ms cubic-bezier(.2, .75, .25, 1) both;
+  :root:active-view-transition-type(route-change) .main-content { view-transition-name: route-content; }
+  :root:active-view-transition-type(route-change)::view-transition-old(root) { display: none; }
+  :root:active-view-transition-type(route-change)::view-transition-new(root),
+  ::view-transition-group(route-content),
+  ::view-transition-old(route-content), ::view-transition-new(route-content) { animation: none; }
+  ::view-transition-group(route-content) { overflow: clip; }
+  ::view-transition-old(route-content), ::view-transition-new(route-content) { mix-blend-mode: normal; }
+  :root:active-view-transition-type(horizontal) { --route-slide: translateX(calc(-1 * var(--route-distance, 70px))); }
+  :root:active-view-transition-type(vertical) { --route-slide: translateY(var(--route-distance, 70px)); }
+  :root:active-view-transition-type(route-enter)::view-transition-new(route-content) {
+    animation: route-slide var(--route-duration, 300ms) cubic-bezier(.2, .75, .25, 1) both;
   }
-  .page-view[data-route="daily"] { --page-entry: translateY(56px); animation-duration: 340ms; }
-  .page-view[data-route="playlist"] { --page-entry: translateX(-52px); animation-duration: 320ms; }
-  @keyframes page-arrive {
-    from { opacity: .25; transform: var(--page-entry); }
+  :root:active-view-transition-type(route-exit)::view-transition-old(route-content) {
+    z-index: 1;
+    animation: route-slide var(--route-duration, 300ms) cubic-bezier(.25, .1, .65, .65) both reverse;
+  }
+  @keyframes route-slide {
+    from { opacity: 0; transform: var(--route-slide, translateY(24px)); }
     to { opacity: 1; transform: none; }
   }
   .hero {
@@ -678,6 +688,8 @@
     font-size: 13px;
     box-shadow: 0 10px 34px #0008;
   }
+  .song-notice:not([hidden]) { animation: notice-rise 210ms ease-out both; }
+  @keyframes notice-rise { from { opacity: 0; transform: translateY(13px); } }
   .now-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .now-title strong, .now-playing-info > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .now-title strong { font-size: 13px; }
@@ -1061,13 +1073,13 @@
     .lyric-lines button { padding-inline: 6px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .spin, .page-view:not([data-route="daily"], [data-route="playlist"]) { animation: none; }
+    .spin { animation: none; }
     .application { transition-property: --theme-tone, --theme-seed; }
     *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; }
     *:not(.application, .lyric-lines button > span, .queue-popover, .player-options), *::before, *::after { transition: none !important; }
     /* 保留用户指定的方向，减少过渡位移和时间。 */
-    .page-view[data-route="daily"] { --page-entry: translateY(26px); animation-duration: 220ms !important; }
-    .page-view[data-route="playlist"] { --page-entry: translateX(-26px); animation-duration: 210ms !important; }
+    :root { --route-distance: 34px; --route-duration: 215ms; }
+    .song-notice:not([hidden]) { animation-duration: 160ms !important; }
     .queue-popover, .player-options { transform: translateY(18px); transition-duration: 190ms; }
     .queue-popover:popover-open, .player-options:popover-open { transform: none; }
     @starting-style {

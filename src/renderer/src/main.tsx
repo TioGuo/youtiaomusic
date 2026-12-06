@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
@@ -22,6 +22,11 @@ type Route =
   | { kind: 'search'; query: string; type: SearchKind }
   | { kind: 'playlist'; id: string; summary?: Playlist }
   | { kind: 'artist'; id: string; name: string }
+
+interface Navigation {
+  routes: Route[]
+  index: number
+}
 
 function usePages<Page extends { hasMore: boolean }>(fetchPage: (offset: number) => Promise<Page>) {
   const [pages, setPages] = useState<Page[]>([])
@@ -297,7 +302,8 @@ function App() {
   const player = usePlayer()
   const cover = player.selected?.cover
   const [theme, setTheme] = useState<string | null>(null)
-  const [navigation, setNavigation] = useState<{ routes: Route[]; index: number }>({ routes: [{ kind: 'home' }], index: 0 })
+  const [navigation, setNavigation] = useState<Navigation>({ routes: [{ kind: 'home' }], index: 0 })
+  const navigationRequest = useRef(0)
   const route = navigation.routes[navigation.index]
   const [keyword, setKeyword] = useState('')
   const [lyricsOpen, setLyricsOpen] = useState(false)
@@ -399,7 +405,7 @@ function App() {
     return () => { current = false }
   }, [sessionAttempt])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     main.current?.scrollTo({ top: 0 })
     if (route.kind === 'search') setKeyword(route.query)
   }, [route])
@@ -423,34 +429,45 @@ function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [accountOpen, changeLyrics, closeLyrics, lyricsOpen, player.toggle])
 
-  function go(next: Route) {
-    setNavigation(previous => {
-      const active = previous.routes[previous.index]
-      if (active.kind === next.kind && (
-        (active.kind === 'home' || active.kind === 'daily' || active.kind === 'downloads')
-        || (active.kind === 'search' && next.kind === 'search' && active.query === next.query)
-        || (active.kind === 'playlist' && next.kind === 'playlist' && active.id === next.id)
-        || (active.kind === 'artist' && next.kind === 'artist' && active.id === next.id)
-      )) return previous
-      return { routes: [...previous.routes.slice(0, previous.index + 1), next], index: previous.index + 1 }
-    })
+  function navigate(next: Navigation, backward: boolean, animate = true) {
+    const request = ++navigationRequest.current
+    const update = () => {
+      if (request === navigationRequest.current) flushSync(() => setNavigation(next))
+    }
+    if (!animate || !document.startViewTransition) {
+      update()
+      return
+    }
+    // 返回时由离开的页面决定方向，下载与日推沿纵向，歌单等页面沿横向。
+    const moving = backward ? route : next.routes[next.index]
+    const axis = moving.kind === 'daily' || moving.kind === 'downloads' ? 'vertical' : 'horizontal'
+    void document.startViewTransition({ update, types: ['route-change', axis, backward ? 'route-exit' : 'route-enter'] })
+      .finished.catch(() => {})
+  }
+
+  function go(next: Route, animate = true) {
+    if (route.kind === next.kind && (
+      (route.kind === 'home' || route.kind === 'daily' || route.kind === 'downloads')
+      || (route.kind === 'search' && next.kind === 'search' && route.query === next.query)
+      || (route.kind === 'playlist' && next.kind === 'playlist' && route.id === next.id)
+      || (route.kind === 'artist' && next.kind === 'artist' && route.id === next.id)
+    )) return
+    navigate({ routes: [...navigation.routes.slice(0, navigation.index + 1), next], index: navigation.index + 1 },
+      next.kind === 'home', animate)
   }
 
   function moveHistory(offset: number) {
-    setNavigation(previous => {
-      const index = previous.index + offset
-      return previous.routes[index] ? { ...previous, index } : previous
-    })
+    const index = navigation.index + offset
+    const target = navigation.routes[index]
+    if (target) navigate({ ...navigation, index }, offset < 0 || target.kind === 'home')
   }
 
   function clearSearch() {
     setKeyword('')
     searchInput.current?.focus()
-    setNavigation(previous => {
-      if (previous.routes[previous.index].kind !== 'search') return previous
-      const index = previous.routes.findLastIndex((entry, position) => position < previous.index && entry.kind !== 'search')
-      return { ...previous, index: Math.max(0, index) }
-    })
+    if (route.kind !== 'search') return
+    const index = navigation.routes.findLastIndex((entry, position) => position < navigation.index && entry.kind !== 'search')
+    navigate({ ...navigation, index: Math.max(0, index) }, true)
   }
 
   function submitSearch(event: FormEvent) {
@@ -464,7 +481,7 @@ function App() {
   function openArtist(artist: ArtistCredit) {
     if (!artist.id) return
     const next: Route = { kind: 'artist', id: artist.id, name: artist.name }
-    if (requestedLyrics.current) changeLyrics(false, () => flushSync(() => go(next)))
+    if (requestedLyrics.current) changeLyrics(false, () => go(next, false))
     else go(next)
   }
   function setSearchKind(type: SearchKind) {
