@@ -648,9 +648,23 @@
     background: var(--sidebar);
   }
   .now-playing { display: flex; align-items: center; gap: 11px; min-width: 0; }
-  .now-playing[hidden] { display: none; }
   .lyrics-open .player { border-color: transparent; background: transparent; }
   .now-playing-info { display: grid; min-width: 0; gap: 4px; }
+  .song-actions { display: flex; gap: 2px; margin-left: auto; }
+  .song-actions .icon-button { width: 29px; height: 32px; }
+  .song-notice {
+    position: absolute;
+    z-index: 6;
+    inset: auto auto calc(var(--bar-height) + 13px) 22px;
+    max-width: min(340px, calc(100vw - 44px));
+    padding: 9px 13px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+    box-shadow: 0 10px 34px #0008;
+  }
   .now-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .now-title strong, .now-playing-info > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .now-title strong { font-size: 13px; }

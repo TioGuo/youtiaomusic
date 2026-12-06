@@ -89,6 +89,8 @@ export interface MusicApi {
   checkLogin(id: string): Promise<LoginCheck>
   cancelLogin(id: string): Promise<void>
   logout(): Promise<void>
+  likedIds(): Promise<string[]>
+  setLiked(id: string, liked: boolean): Promise<void>
   stream(id: string, quality: AudioQuality): Promise<Stream | null>
   lyrics(id: string): Promise<string>
   coverTheme(cover: string): Promise<string | null>
@@ -108,6 +110,8 @@ export const channels = {
   checkLogin: 'music:login-check',
   cancelLogin: 'music:login-cancel',
   logout: 'music:logout',
+  likedIds: 'music:liked-ids',
+  setLiked: 'music:set-liked',
   stream: 'music:stream',
   lyrics: 'music:lyrics',
   coverTheme: 'music:cover-theme',

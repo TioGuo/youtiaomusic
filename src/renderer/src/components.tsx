@@ -187,33 +187,41 @@ function PlayerOptions<Option extends string>({ id, label, options, value, chang
 
 const playbackIcons = { sequential: ArrowRight, loop: Repeat, repeat: Repeat1, shuffle: Shuffle }
 
-export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist }: {
+function NowPlaying({ player, toggleLyrics, openArtist, children }: {
+  player: Player
+  toggleLyrics: () => void
+  openArtist: (artist: ArtistCredit) => void
+  children: ReactNode
+}) {
+  const track = player.selected
+  return <div className="now-playing">
+    <button id="lyrics-toggle" className="lyrics-toggle" title="展开歌词" aria-label="展开歌词"
+      aria-expanded={false} onClick={toggleLyrics}><Cover url={track?.cover} eager /></button>
+    <div className="now-playing-info">
+      <div className="now-title">
+        <strong title={track?.title}>{track?.title || '暂无播放'}</strong>
+        {player.trial && <span className="trial">试听</span>}
+      </div>
+      {track ? <ArtistLinks track={track} openArtist={openArtist} /> : <span>选择一首歌开始播放</span>}
+      {player.error && <span className="play-error" role="alert" title={player.error}>{player.error}</span>}
+    </div>
+    {track && <div className="song-actions">{children}</div>}
+  </div>
+}
+
+export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songActions }: {
   player: Player
   lyricsOpen: boolean
   toggleLyrics: () => void
   openArtist: (artist: ArtistCredit) => void
+  songActions: ReactNode
 }) {
   const [queueOpen, setQueueOpen] = useState(false)
   const playing = player.status === 'playing' || player.status === 'loading'
   const PlaybackIcon = playbackIcons[player.mode]
   return (
     <footer className="player" aria-label="播放器">
-      <div className="now-playing" hidden={lyricsOpen}>
-        <button id="lyrics-toggle" className="lyrics-toggle" title={lyricsOpen ? '收起歌词' : '展开歌词'}
-          aria-label={lyricsOpen ? '收起歌词' : '展开歌词'} aria-expanded={lyricsOpen}
-          aria-controls={lyricsOpen ? 'lyrics-view' : undefined} onClick={toggleLyrics}>
-          <Cover url={player.selected?.cover} eager />
-        </button>
-        <div className="now-playing-info">
-          <div className="now-title">
-            <strong title={player.selected?.title}>{player.selected?.title || '暂无播放'}</strong>
-            {player.trial && <span className="trial">试听</span>}
-          </div>
-          {player.error
-            ? <span className="play-error" role="alert" title={player.error}>{player.error}</span>
-            : player.selected ? <ArtistLinks track={player.selected} openArtist={openArtist} /> : <span>选择一首歌开始播放</span>}
-        </div>
-      </div>
+      {!lyricsOpen && <NowPlaying player={player} toggleLyrics={toggleLyrics} openArtist={openArtist}>{songActions}</NowPlaying>}
       <div className="transport">
         <div className="transport-buttons">
           <PlayerOptions id="playback-mode" label="播放方式" options={playbackModes} value={player.mode} change={player.changeMode}>

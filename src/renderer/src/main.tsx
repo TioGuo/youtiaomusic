@@ -10,6 +10,7 @@ import {
   AccountDialog, BrandMark, Cover, LyricsView, PlayerBar, PlaylistGrid, StatusView, TrackList, WindowTitleBar,
 } from './components'
 import { usePlayer, type Player } from './player'
+import { LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
 import './styles.css'
 
@@ -299,6 +300,8 @@ function App() {
   const requestedLyrics = useRef(false)
   const [account, setAccount] = useState<Account | null>(null)
   const accountId = account?.id
+  const { notice, notify } = useNotice()
+  const likes = useLikedSongs(accountId, openLogin, notify)
   const [dailyResult, setDailyResult] = useState<(DailyRecommendations & { accountId: string }) | null>(null)
   const [dailyAttempt, setDailyAttempt] = useState(0)
   const [dailyDate, setDailyDate] = useState(() => recommendationDate.format())
@@ -465,7 +468,7 @@ function App() {
       return { ...previous, routes }
     })
   }
-  const openLogin = () => setAccountOpen(true)
+  function openLogin() { setAccountOpen(true) }
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
   const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
@@ -519,7 +522,8 @@ function App() {
               back={() => moveHistory(-1)} retry={() => setDailyAttempt(attempt => attempt + 1)} />}
             {route.kind === 'search' && <SearchPage query={route.query} kind={route.type} setKind={setSearchKind}
               player={player} open={open} openArtist={openArtist} />}
-            {route.kind === 'playlist' && <PlaylistPage route={route} player={player} back={() => moveHistory(-1)} />}
+            {route.kind === 'playlist' && <PlaylistPage key={route.summary?.group === 'liked' ? likes.revision : undefined}
+              route={route} player={player} back={() => moveHistory(-1)} />}
             {route.kind === 'artist' && <ArtistPage route={route} player={player} back={() => moveHistory(-1)} />}
           </div>
         </main>
@@ -529,7 +533,9 @@ function App() {
       <div className="lyrics-backdrop" aria-hidden="true"><Cover url={cover} eager /></div>
       <LyricsView player={player} close={closeLyrics} openArtist={openArtist} />
     </>}
-    <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist} />
+    <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist}
+      songActions={<LikeSongButton track={player.selected} likes={likes} />} />
+    <div className="song-notice" role="status" hidden={!notice}>{notice}</div>
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
   </div>
 }

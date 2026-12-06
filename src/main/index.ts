@@ -120,6 +120,20 @@ const endpoints: MusicApi = {
   },
   cancelLogin,
   logout,
+  async likedIds() {
+    const account = currentAccount()
+    const auth = currentCookie()
+    if (!account || !auth) throw new Error('请先登录网易云音乐。')
+    const response = await callNetease('likelist', { uid: account.id }, auth)
+    return list(bodyOf(response, '暂时无法读取喜欢的歌曲。').ids).map(upstreamId).filter(Boolean)
+  },
+  async setLiked(id, liked) {
+    const auth = currentCookie()
+    if (!currentAccount() || !auth) throw new Error('请先登录网易云音乐。')
+    if (typeof liked !== 'boolean') throw new Error('无效的喜欢状态。')
+    const response = await callNetease('like', { id: idOf(id), like: String(liked) }, auth)
+    bodyOf(response, '更新喜欢状态失败，请稍后重试。')
+  },
   coverTheme,
   async stream(id, quality) {
     const songId = idOf(id)
