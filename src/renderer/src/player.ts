@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Stream, Track } from '../../shared/music'
 import { errorText } from './view-helpers'
 import {
-  appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, removeUpcoming, replaceQueue, type Queue,
+  adjacentTrack, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, playbackModes,
+  queueOrder, reconcileShuffle, removeUpcoming, replaceQueue, type PlaybackMode, type Queue,
 } from './player-logic'
 
 type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
@@ -15,6 +16,14 @@ function readVolume(): number {
   } catch {
     return 0.72
   }
+}
+
+function readMode(): PlaybackMode {
+  try {
+    const mode = localStorage.getItem('youtiao-playback-mode')
+    if (mode && Object.hasOwn(playbackModes, mode)) return mode as PlaybackMode
+  } catch { /* The default works without storage. */ }
+  return 'sequential'
 }
 
 function bounds(audio: HTMLAudioElement, stream: Stream | null, fallback: number) {
@@ -49,11 +58,26 @@ export function usePlayer() {
   const [duration, setDuration] = useState(0)
   const [volume, setVolume] = useState(readVolume)
   const [muted, setMuted] = useState(false)
+  const [mode, setMode] = useState(readMode)
+  const currentMode = useRef(mode)
+  const shuffle = useRef<number[]>([])
+  const order = useMemo(() => queueOrder(queue, mode === 'shuffle' ? shuffle.current : null), [queue, mode])
 
   function updateQueue(next: Queue) {
+    if (currentMode.current === 'shuffle') shuffle.current = reconcileShuffle(next, shuffle.current)
     currentQueue.current = next
     setQueue(next)
   }
+
+  function changeMode(next: PlaybackMode) {
+    if (next === currentMode.current) return
+    currentMode.current = next
+    shuffle.current = next === 'shuffle' ? reconcileShuffle(currentQueue.current, []) : []
+    setMode(next)
+    try { localStorage.setItem('youtiao-playback-mode', next) } catch { /* Playback remains available. */ }
+  }
+
+  const ordered = (queue: Queue) => queueOrder(queue, currentMode.current === 'shuffle' ? shuffle.current : null)
 
   function stopWith(message: string) {
     shouldPlay.current = false
@@ -139,7 +163,8 @@ export function usePlayer() {
     if (reachedEnd.current) return
     reachedEnd.current = true
     const active = currentQueue.current
-    if (active.entries[active.index + 1]) select(active.index + 1)
+    const next = adjacentTrack(active, currentMode.current, ordered(active), 1, true)
+    if (next >= 0) select(next)
     else {
       shouldPlay.current = false
       audio.pause()
@@ -210,7 +235,7 @@ export function usePlayer() {
     const active = currentQueue.current
     const entry = active.entries[active.index]
     if (!entry) {
-      select(0)
+      select(adjacentTrack(active, currentMode.current, ordered(active), 1))
       return
     }
     if (shouldPlay.current && status !== 'error') {
@@ -241,8 +266,16 @@ export function usePlayer() {
     }
   }
 
+  function move(direction: -1 | 1) {
+    const active = currentQueue.current
+    select(adjacentTrack(active, currentMode.current, ordered(active), direction))
+  }
+
   return {
     queue,
+    upcoming: order.slice(order.indexOf(queue.index) + 1),
+    mode,
+    changeMode,
     queueError,
     retryQueue: () => { void completePlaylist() },
     selected: queue.entries[queue.index]?.track,
@@ -257,8 +290,10 @@ export function usePlayer() {
     toggleMute: () => setMuted(value => !value),
     toggle,
     seek,
-    next: () => select(currentQueue.current.index + 1),
-    previous: () => select(Math.max(0, currentQueue.current.index - 1)),
+    canNext: adjacentTrack(queue, mode, order, 1) >= 0,
+    canPrevious: adjacentTrack(queue, mode, order, -1) >= 0,
+    next: () => move(1),
+    previous: () => move(-1),
     playList(tracks: Track[], index: number, remainingIds: string[] = []) {
       if (!tracks[index]) return
       playlistRequests.invalidate()
@@ -269,7 +304,10 @@ export function usePlayer() {
       if (remainingIds.length) void completePlaylist()
     },
     enqueue: (track: Track) => updateQueue(appendQueue(currentQueue.current, track)),
-    remove: (key: number) => updateQueue(removeUpcoming(currentQueue.current, key)),
+    remove: (key: number) => {
+      const active = currentQueue.current
+      updateQueue(removeUpcoming(active, key, ordered(active)))
+    },
     select,
   }
 }

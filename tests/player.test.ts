@@ -2,7 +2,8 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import type { Track } from '../src/shared/music.ts'
 import {
-  activeLyric, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, parseLyrics, removeUpcoming, replaceQueue,
+  activeLyric, adjacentTrack, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, parseLyrics,
+  queueOrder, reconcileShuffle, removeUpcoming, replaceQueue,
 } from '../src/renderer/src/player-logic.ts'
 
 function song(id: string): Track {
@@ -29,6 +30,30 @@ test('late playlist pages keep manual additions at the end and preserve the sele
   const extended = extendQueue(selected, [song('3'), song('4')])
   assert.deepEqual(extended.entries.map(entry => entry.track.id), ['1', '3', '4', 'manual'])
   assert.equal(extended.entries[extended.index].key, selected.entries[selected.index].key)
+})
+
+test('playback modes handle the end of a list and keep manual next available on single repeat', () => {
+  const last = replaceQueue(emptyQueue, [song('1'), song('2'), song('3')], 2)
+  const order = queueOrder(last, null)
+  assert.equal(adjacentTrack(last, 'sequential', order, 1, true), -1)
+  assert.equal(adjacentTrack(last, 'loop', order, 1, true), 0)
+  assert.equal(adjacentTrack(last, 'repeat', order, 1, true), 2)
+  assert.equal(adjacentTrack(moveQueue(last, 1), 'repeat', order, 1), 2)
+  assert.equal(adjacentTrack(moveQueue(last, 0), 'loop', order, -1), 2)
+})
+
+test('shuffle keeps a stable order for navigation, late tracks and removals', () => {
+  const queue = replaceQueue(emptyQueue, [song('1'), song('2'), song('3')], 2)
+  const shuffled = reconcileShuffle(queue, [], () => 0)
+  const order = queueOrder(queue, shuffled)
+  assert.deepEqual(order, [2, 1, 0])
+  assert.equal(adjacentTrack(queue, 'shuffle', order, 1, true), 1)
+  assert.equal(adjacentTrack(moveQueue(queue, 1), 'shuffle', order, -1), 2)
+  const removed = removeUpcoming(queue, queue.entries[1].key, order)
+  const extended = extendQueue(removed, [song('4')])
+  const updated = queueOrder(extended, reconcileShuffle(extended, shuffled))
+  assert.deepEqual(updated.map(index => extended.entries[index].track.id), ['3', '1', '4'])
+  assert.equal(extended.entries[extended.index].track.id, '3')
 })
 
 test('lyric offsets, repeated timestamps and reverse seeking select the right line', () => {

@@ -404,7 +404,7 @@ function App() {
         && !event.target.closest('input, textarea, button, a, select, [contenteditable]')) {
         event.preventDefault()
         player.toggle()
-      } else if (event.key === 'Escape' && lyricsOpen && !document.querySelector('#playback-queue:popover-open')) {
+      } else if (event.key === 'Escape' && lyricsOpen && !document.querySelector(':popover-open')) {
         closeLyrics()
       }
     }

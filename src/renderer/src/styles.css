@@ -658,7 +658,14 @@
   .now-playing-info .play-error { color: #ffb4ac; }
   .trial { flex: 0 0 auto; padding: 2px 4px; border-radius: 4px; background: var(--selected); color: var(--accent-light); font-size: 10px; }
   .transport { grid-column: 2; display: grid; gap: 7px; width: 100%; max-width: 540px; justify-self: center; }
-  .transport-buttons { display: flex; align-items: center; justify-content: center; gap: 14px; }
+  .transport-buttons {
+    display: grid;
+    grid-template-columns: 35px 35px 38px 35px 35px;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(6px, 1vw, 14px);
+  }
+  .playback-mode-toggle { anchor-name: --playback-mode; }
   .main-play {
     display: grid;
     place-items: center;
@@ -731,7 +738,7 @@
   .artist-links button:hover { text-decoration: underline; color: var(--text); }
   .queue-dot { position: absolute; top: 6px; right: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 
-  .queue-popover {
+  .queue-popover, .player-options {
     position: fixed;
     inset: auto clamp(12px, 2vw, 30px) calc(var(--bar-height) + 10px) auto;
     width: min(390px, calc(100vw - 24px));
@@ -749,15 +756,33 @@
     transition: opacity 240ms ease, transform 280ms cubic-bezier(.2, .75, .25, 1),
       display 280ms allow-discrete, overlay 280ms allow-discrete;
   }
-  .queue-popover:popover-open {
-    display: grid;
-    grid-template-rows: 52px minmax(0, 1fr);
+  .queue-popover:popover-open, .player-options:popover-open {
     opacity: 1;
     transform: none;
   }
+  .queue-popover:popover-open { display: grid; grid-template-rows: 52px minmax(0, 1fr); }
   @starting-style {
-    .queue-popover:popover-open { opacity: 0; transform: translateY(36px); }
+    .queue-popover:popover-open, .player-options:popover-open { opacity: 0; transform: translateY(36px); }
   }
+  .player-options { width: 165px; padding: 7px; border-radius: 11px; }
+  #playback-mode {
+    position-anchor: --playback-mode;
+    inset-inline: anchor(center) auto;
+    translate: -50% 0;
+  }
+  .player-options h2 { padding: 8px; color: var(--muted); font-size: 12px; }
+  .player-options button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    padding: 8px;
+    border-radius: 6px;
+    text-align: left;
+    font-size: 13px;
+  }
+  .player-options button:hover { background: var(--hover); }
+  .player-options button[aria-pressed="true"] { color: var(--accent-light); background: var(--selected); }
   .queue-header { display: flex; align-items: center; justify-content: space-between; padding: 0 13px; border-bottom: 1px solid var(--line); }
   .queue-header h2 { font-size: 16px; }
   .queue-body { overflow-y: auto; overscroll-behavior: contain; padding: 9px 11px; }

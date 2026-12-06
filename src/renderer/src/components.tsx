@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Headphones, ListMusic, LoaderCircle, LogOut,
-  Minus, Music2, Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Square, UserRound, Volume2, VolumeX, X,
+  ArrowRight, Check, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
+  Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
 import type { Account, ArtistCredit, Playlist, Track } from '../../shared/music'
 import type { WindowAction } from '../../shared/window'
-import { activeLyric, parseLyrics } from './player-logic'
+import { activeLyric, parseLyrics, playbackModes } from './player-logic'
 import type { Player } from './player'
 import { clockTime, errorText } from './view-helpers'
 
@@ -163,6 +164,29 @@ function FilledRange({ label, value, max, disabled, step, onChange }: {
     style={{ background: 'linear-gradient(to right, var(--accent) ' + percentage + '%, var(--range) ' + percentage + '%)' }} />
 }
 
+function PlayerOptions<Option extends string>({ id, label, options, value, change, children }: {
+  id: string
+  label: string
+  options: Record<Option, string>
+  value: Option
+  change: (option: Option) => void
+  children: ReactNode
+}) {
+  return <>
+    <button className={'icon-button ' + id + '-toggle'} aria-label={label + ' · ' + options[value]}
+      title={label + ' · ' + options[value]} popoverTarget={id}>{children}</button>
+    <section id={id} className="player-options" popover="auto" aria-label={label} role="group">
+      <h2>{label}</h2>
+      {(Object.keys(options) as Option[]).map(option => <button key={option} aria-pressed={option === value}
+        popoverTarget={id} popoverTargetAction="hide" onClick={() => change(option)}>
+        {options[option]}{option === value && <Check size={15} aria-hidden="true" />}
+      </button>)}
+    </section>
+  </>
+}
+
+const playbackIcons = { sequential: ArrowRight, loop: Repeat, repeat: Repeat1, shuffle: Shuffle }
+
 export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist }: {
   player: Player
   lyricsOpen: boolean
@@ -171,6 +195,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist }: {
 }) {
   const [queueOpen, setQueueOpen] = useState(false)
   const playing = player.status === 'playing' || player.status === 'loading'
+  const PlaybackIcon = playbackIcons[player.mode]
   return (
     <footer className="player" aria-label="播放器">
       <div className="now-playing" hidden={lyricsOpen}>
@@ -191,7 +216,10 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist }: {
       </div>
       <div className="transport">
         <div className="transport-buttons">
-          <button className="icon-button" aria-label="上一首" title="上一首" disabled={player.queue.index <= 0}
+          <PlayerOptions id="playback-mode" label="播放方式" options={playbackModes} value={player.mode} change={player.changeMode}>
+            <PlaybackIcon size={18} />
+          </PlayerOptions>
+          <button className="icon-button" aria-label="上一首" title="上一首" disabled={!player.canPrevious}
             onClick={player.previous}><SkipBack size={18} fill="currentColor" /></button>
           <button className="main-play" aria-label={playing ? '暂停' : '播放'} title={playing ? '暂停' : '播放'}
             disabled={!player.queue.entries.length} onClick={player.toggle}>
@@ -199,7 +227,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist }: {
               : playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
           </button>
           <button className="icon-button" aria-label="下一首" title="下一首"
-            disabled={player.queue.index + 1 >= player.queue.entries.length} onClick={player.next}>
+            disabled={!player.canNext} onClick={player.next}>
             <SkipForward size={18} fill="currentColor" />
           </button>
         </div>
@@ -214,7 +242,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist }: {
         <button className={'icon-button queue-toggle' + (queueOpen ? ' is-active' : '')}
           title="播放队列" aria-label="播放队列" aria-expanded={queueOpen} aria-controls="playback-queue" popoverTarget="playback-queue">
           <ListMusic size={20} />
-          {player.queue.entries.length > player.queue.index + 1 && <span className="queue-dot" />}
+          {!!player.upcoming.length && <span className="queue-dot" />}
         </button>
         <QueuePopover player={player} open={queueOpen} onOpenChange={setQueueOpen} />
         <span className="player-divider" />
@@ -380,15 +408,22 @@ function QueuePopover({ player, open, onOpenChange }: {
   onOpenChange: (open: boolean) => void
 }) {
   const { entries, index } = player.queue
+  const [renderBody, setRenderBody] = useState(false)
+  useEffect(() => {
+    if (open) return
+    const id = setTimeout(() => setRenderBody(false), 280)
+    return () => clearTimeout(id)
+  }, [open])
   return (
     <section id="playback-queue" className="queue-popover" popover="auto" role="dialog" aria-labelledby="queue-title"
+      onBeforeToggle={event => { if (event.newState === 'open') setRenderBody(true) }}
       onToggle={event => onOpenChange(event.currentTarget.matches(':popover-open'))}>
       <header className="queue-header">
         <h2 id="queue-title">播放队列</h2>
         <button className="icon-button" title="关闭播放队列" aria-label="关闭播放队列"
           popoverTarget="playback-queue" popoverTargetAction="hide"><X size={19} /></button>
       </header>
-      {open && <div className="queue-body">
+      {renderBody && <div className="queue-body">
         {entries.length ? <>
           {index >= 0 && <><h3>正在播放</h3>
             <div className="queued-track current"><Cover url={entries[index].track.cover} />
@@ -396,17 +431,18 @@ function QueuePopover({ player, open, onOpenChange }: {
             </div></>}
           <h3>接下来播放</h3>
           {player.queueError && <StatusView text={player.queueError} retry={player.retryQueue} />}
-          {entries.slice(index + 1).map(({ key, track }, position) =>
-            <div className="queued-track" key={key}>
-              <button className="queued-main" onClick={() => player.select(index + position + 1)} aria-label={'播放 ' + track.title}>
+          {player.upcoming.map(position => {
+            const { key, track } = entries[position]
+            return <div className="queued-track" key={key}>
+              <button className="queued-main" onClick={() => player.select(position)} aria-label={'播放 ' + track.title}>
                 <Cover url={track.cover} />
                 <span><strong>{track.title}</strong><small>{artistNames(track)}</small></span>
               </button>
               <button className="icon-button" title="从队列移除" aria-label={'从队列移除 ' + track.title}
                 onClick={() => player.remove(key)}><X size={15} /></button>
-            </div>,
-          )}
-          {index === entries.length - 1 && <p className="queue-empty">队列中没有其他曲目</p>}
+            </div>
+          })}
+          {!player.upcoming.length && <p className="queue-empty">本轮没有其他曲目</p>}
         </> : <StatusView text="从搜索结果或歌单添加歌曲" icon={<ListMusic size={24} />} />}
       </div>}
     </section>

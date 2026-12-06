@@ -14,6 +14,50 @@ export interface Queue {
 
 export const emptyQueue: Queue = { entries: [], index: -1, nextKey: 1, sourceEnd: 0 }
 
+export const playbackModes = {
+  sequential: '列表顺序',
+  loop: '列表循环',
+  repeat: '单曲循环',
+  shuffle: '随机播放',
+} as const
+
+export type PlaybackMode = keyof typeof playbackModes
+
+export function reconcileShuffle(queue: Queue, previous: number[], random = Math.random): number[] {
+  const remaining = new Set(queue.entries.map(entry => entry.key))
+  const order = previous.filter(key => remaining.delete(key))
+  const current = queue.entries[queue.index]?.key
+  if (!order.length && current !== undefined && remaining.delete(current)) order.push(current)
+  const newKeys = [...remaining]
+  for (let index = newKeys.length - 1; index > 0; index--) {
+    const other = Math.floor(random() * (index + 1))
+    const key = newKeys[index]
+    newKeys[index] = newKeys[other]
+    newKeys[other] = key
+  }
+  return [...order, ...newKeys]
+}
+
+export function queueOrder(queue: Queue, shuffle: number[] | null): number[] {
+  if (!shuffle) return queue.entries.map((_, index) => index)
+  const byKey = new Map(queue.entries.map((entry, index) => [entry.key, index]))
+  return shuffle.flatMap(key => {
+    const index = byKey.get(key)
+    return index === undefined ? [] : [index]
+  })
+}
+
+export function adjacentTrack(queue: Queue, mode: PlaybackMode, order: number[], direction: -1 | 1, automatic = false): number {
+  if (!order.length) return -1
+  if (mode === 'repeat' && automatic) return queue.index
+  const position = order.indexOf(queue.index)
+  if (position < 0) return direction === 1 ? order[0] : -1
+  if (!automatic && order.length === 1) return -1
+  const next = position + direction
+  if (mode === 'loop' || mode === 'shuffle') return order[(next + order.length) % order.length]
+  return order[next] ?? -1
+}
+
 export function replaceQueue(queue: Queue, tracks: Track[], index: number): Queue {
   if (!tracks[index]) return queue
   return {
@@ -42,12 +86,13 @@ export function extendQueue(queue: Queue, tracks: Track[]): Queue {
   }
 }
 
-export function removeUpcoming(queue: Queue, key: number): Queue {
+export function removeUpcoming(queue: Queue, key: number, order?: number[]): Queue {
   const index = queue.entries.findIndex(entry => entry.key === key)
-  if (index < 0 || index <= queue.index) return queue
+  if (index < 0 || (order ? order.indexOf(index) <= order.indexOf(queue.index) : index <= queue.index)) return queue
   return {
     ...queue,
     entries: [...queue.entries.slice(0, index), ...queue.entries.slice(index + 1)],
+    index: index < queue.index ? queue.index - 1 : queue.index,
     sourceEnd: index < queue.sourceEnd ? queue.sourceEnd - 1 : queue.sourceEnd,
   }
 }
