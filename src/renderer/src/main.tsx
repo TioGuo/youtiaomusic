@@ -318,6 +318,7 @@ function App() {
     const update = () => {
       if (requestedLyrics.current !== open) return
       flushSync(() => setLyricsOpen(open))
+      if (open) document.getElementById('lyrics-collapse')?.focus({ preventScroll: true })
       onChange?.()
     }
     if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -524,7 +525,10 @@ function App() {
         </main>
       </div>
     </div>
-    {lyricsOpen && <LyricsView player={player} close={closeLyrics} openArtist={openArtist} />}
+    {lyricsOpen && <>
+      <div className="lyrics-backdrop" aria-hidden="true"><Cover url={cover} eager /></div>
+      <LyricsView player={player} close={closeLyrics} openArtist={openArtist} />
+    </>}
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist} />
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
   </div>

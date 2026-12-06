@@ -173,7 +173,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist }: {
   const playing = player.status === 'playing' || player.status === 'loading'
   return (
     <footer className="player" aria-label="播放器">
-      <div className="now-playing">
+      <div className="now-playing" hidden={lyricsOpen}>
         <button id="lyrics-toggle" className="lyrics-toggle" title={lyricsOpen ? '收起歌词' : '展开歌词'}
           aria-label={lyricsOpen ? '收起歌词' : '展开歌词'} aria-expanded={lyricsOpen}
           aria-controls={lyricsOpen ? 'lyrics-view' : undefined} onClick={toggleLyrics}>
@@ -360,8 +360,7 @@ export function LyricsView({ player, close, openArtist }: {
   const track = player.selected
 
   return <section id="lyrics-view" className="lyrics-view" aria-labelledby="lyrics-title">
-    <div className="lyrics-backdrop"><Cover url={track?.cover} eager /></div>
-    <button className="icon-button lyrics-collapse" aria-label="收起歌词" onClick={close}>
+    <button id="lyrics-collapse" className="icon-button lyrics-collapse" aria-label="收起歌词" onClick={close}>
       <ChevronDown size={21} aria-hidden="true" />
     </button>
     <div className="lyrics-stage">
