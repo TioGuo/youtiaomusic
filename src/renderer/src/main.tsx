@@ -347,12 +347,6 @@ function App() {
             <button className="sidebar-action" onClick={() => setSessionAttempt(attempt => attempt + 1)}>重试</button>
           </div> : <button className="sidebar-action" onClick={openLogin}>登录查看歌单</button>}
       </section>
-      {account && <div className="sidebar-footer">
-        <button className="source-account" onClick={openLogin} aria-label={'网易云账号 ' + account.name}>
-          <Cover url={account.avatar} />
-          <span><strong>{account.name}</strong><small>账号设置</small></span>
-        </button>
-      </div>}
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>
