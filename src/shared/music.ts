@@ -22,6 +22,7 @@ export interface Account {
   id: string
   name: string
   avatar: string | null
+  isVip: boolean
 }
 
 export interface Page<Item> {

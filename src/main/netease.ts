@@ -106,9 +106,17 @@ export function playlistOf(value: unknown, accountId?: string): Playlist | null 
 }
 
 export function accountOf(value: unknown): Account | null {
-  const profile = record(value)
+  const response = record(value)
+  const profile = record(response.profile)
   const id = upstreamId(profile.userId)
-  return id ? { id, name: string(profile.nickname) || '网易云用户', avatar: neteaseMedia(profile.avatarUrl) } : null
+  if (!id) return null
+  const vipType = profile.vipType ?? record(response.account).vipType
+  return {
+    id,
+    name: string(profile.nickname) || '网易云用户',
+    avatar: neteaseMedia(profile.avatarUrl),
+    isVip: number(vipType) > 0,
+  }
 }
 
 export function streamOf(value: unknown): Stream | null {

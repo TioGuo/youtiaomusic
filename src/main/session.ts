@@ -66,7 +66,7 @@ export async function session(): Promise<Account | null> {
     return null
   }
 
-  account = accountOf(bodyOf(response).profile)
+  account = accountOf(bodyOf(response))
   if (!account) await logout()
   return account
 }
@@ -104,7 +104,7 @@ export async function checkLogin(id: string): Promise<LoginCheck> {
     login = null
     throw new Error('登录已确认，但未收到会话，请刷新二维码。')
   }
-  const nextAccount = accountOf(bodyOf(await callNetease('user_account', {}, nextCookie)).profile)
+  const nextAccount = accountOf(bodyOf(await callNetease('user_account', {}, nextCookie)))
   if (login !== issued) return { status: 'expired' }
   if (!nextAccount) {
     login = null

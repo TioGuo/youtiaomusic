@@ -140,9 +140,9 @@
     display: flex;
     grid-column: 1 / -1;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
+    gap: 10px;
     min-width: 0;
-    padding-left: 13px;
     border-bottom: 1px solid var(--line);
     background: var(--sidebar);
     -webkit-app-region: drag;
@@ -354,6 +354,16 @@
   }
   .account-button:hover { background: var(--selected); }
   .account-name { min-width: 0; text-overflow: ellipsis; overflow: hidden; }
+  .account-vip {
+    flex: 0 0 auto;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: var(--accent);
+    color: var(--ink);
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
   .account-button.signed-in { padding-inline: 6px 10px; }
   .account-button .cover { width: 20px; height: 20px; border-radius: 50%; }
   .account-button .cover svg { width: 14px; }

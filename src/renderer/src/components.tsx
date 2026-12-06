@@ -30,6 +30,7 @@ export function WindowTitleBar({ account, openAccount }: { account: Account | nu
     <button className={'account-button' + (account ? ' signed-in' : '')} onClick={openAccount}>
       {account ? <Cover url={account.avatar} /> : <UserRound size={15} />}
       <span className="account-name">{account ? account.name : '扫码登录'}</span>
+      {account?.isVip && <span className="account-vip">VIP</span>}
     </button>
     <div className="window-controls" role="group" aria-label="窗口控制">
       <button aria-label="最小化" title="最小化" onClick={() => act('minimize')}><Minus size={17} /></button>
