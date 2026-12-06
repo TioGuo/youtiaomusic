@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDown, ArrowLeft, ChevronLeft, ChevronRight, Disc3, Headphones, Heart, House,
-  ListMusic, LoaderCircle, Play, Search, X,
+  ListMusic, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type Playlist, type SearchKind } from '../../shared/music'
 import {
@@ -202,6 +202,7 @@ function App() {
   const route = navigation.routes[navigation.index]
   const [keyword, setKeyword] = useState('')
   const [lyricsOpen, setLyricsOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const requestedLyrics = useRef(false)
   const [account, setAccount] = useState<Account | null>(null)
   const [accountOpen, setAccountOpen] = useState(false)
@@ -329,9 +330,15 @@ function App() {
   const openLogin = () => setAccountOpen(true)
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
-  return <div className={'application' + (lyricsOpen ? ' lyrics-open' : '')} style={themeStyle}>
+  const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
+  const viewClass = 'application' + (lyricsOpen ? ' lyrics-open' : '') + (sidebarCollapsed ? ' sidebar-collapsed' : '')
+  return <div className={viewClass} style={themeStyle}>
     <WindowTitleBar account={account} openAccount={openLogin}>
       <div className="navigation-tools">
+        <button className="icon-button sidebar-toggle" title={sidebarLabel} aria-label={sidebarLabel}
+          aria-expanded={!sidebarCollapsed} aria-controls="app-sidebar" onClick={() => setSidebarCollapsed(value => !value)}>
+          {sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+        </button>
         <div className="history-controls">
           <button className="icon-button" title="后退" aria-label="后退" disabled={navigation.index === 0}
             onClick={() => moveHistory(-1)}><ChevronLeft size={22} /></button>
@@ -346,7 +353,7 @@ function App() {
         </form>
       </div>
     </WindowTitleBar>
-    <aside className="sidebar" aria-label="主导航" inert={lyricsOpen}>
+    <aside id="app-sidebar" className="sidebar" aria-label="主导航" inert={lyricsOpen} hidden={sidebarCollapsed}>
       <button className="brand" onClick={() => go({ kind: 'home' })} aria-label="油条音乐首页">
         <BrandMark /><span>油条音乐</span>
       </button>

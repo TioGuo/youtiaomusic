@@ -128,13 +128,14 @@
     --range: color-mix(in srgb, var(--theme-tone) 30%, #5a5a5a);
     --accent: color-mix(in srgb, var(--theme-seed) 55%, #fff);
     --accent-light: color-mix(in srgb, var(--theme-seed) 34%, #fff);
-    transition: --theme-tone 380ms ease, --theme-seed 380ms ease;
+    transition: --theme-tone 380ms ease, --theme-seed 380ms ease, grid-template-columns 190ms ease;
     position: relative;
     display: grid;
     grid-template: var(--titlebar-height) minmax(0, 1fr) var(--bar-height) / var(--sidebar-width) minmax(0, 1fr);
     height: 100dvh;
     overflow: hidden;
   }
+  .application.sidebar-collapsed { --sidebar-width: 0px; }
   .titlebar {
     z-index: 5;
     display: flex;
@@ -171,11 +172,14 @@
     grid-column: 1;
     grid-row: 1 / 3;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
+    overflow: hidden;
     padding: 21px 15px 17px;
     background: var(--sidebar);
     border-right: 1px solid var(--line);
   }
+  .sidebar[hidden] { display: none; }
   .brand {
     display: flex;
     align-items: center;
@@ -1029,6 +1033,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .spin, .page-view { animation: none; }
+    .application { transition-property: --theme-tone, --theme-seed; }
     *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; }
     *:not(.application, .lyric-lines button > span), *::before, *::after { transition: none !important; }
     .lyric-lines button > span {
