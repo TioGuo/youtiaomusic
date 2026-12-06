@@ -186,6 +186,7 @@ function PlayerOptions<Option extends string>({ id, label, options, value, chang
 }
 
 const playbackIcons = { sequential: ArrowRight, loop: Repeat, repeat: Repeat1, shuffle: Shuffle }
+const playbackOrder = Object.keys(playbackModes) as (keyof typeof playbackModes)[]
 
 function NowPlaying({ player, toggleLyrics, openArtist, children }: {
   player: Player
@@ -219,14 +220,17 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songAc
   const [queueOpen, setQueueOpen] = useState(false)
   const playing = player.status === 'playing' || player.status === 'loading'
   const PlaybackIcon = playbackIcons[player.mode]
+  const nextMode = playbackOrder[(playbackOrder.indexOf(player.mode) + 1) % playbackOrder.length]
+  const modeLabel = '播放方式 · ' + playbackModes[player.mode] + '（点击切换）'
   return (
     <footer className="player" aria-label="播放器">
       {!lyricsOpen && <NowPlaying player={player} toggleLyrics={toggleLyrics} openArtist={openArtist}>{songActions}</NowPlaying>}
       <div className="transport">
         <div className="transport-buttons">
-          <PlayerOptions id="playback-mode" label="播放方式" options={playbackModes} value={player.mode} change={player.changeMode}>
+          <button type="button" className={'icon-button playback-mode-toggle' + (player.mode === 'sequential' ? '' : ' is-active')}
+            aria-label={modeLabel} title={modeLabel} onClick={() => player.changeMode(nextMode)}>
             <PlaybackIcon size={18} />
-          </PlayerOptions>
+          </button>
           <button className="icon-button" aria-label="上一首" title="上一首" disabled={!player.canPrevious}
             onClick={player.previous}><SkipBack size={18} fill="currentColor" /></button>
           <button className="main-play" aria-label={playing ? '暂停' : '播放'} title={playing ? '暂停' : '播放'}

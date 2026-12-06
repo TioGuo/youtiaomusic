@@ -692,7 +692,6 @@
     justify-content: center;
     gap: clamp(6px, 1vw, 14px);
   }
-  .playback-mode-toggle { anchor-name: --playback-mode; }
   .playback-quality-toggle { anchor-name: --playback-quality; width: 49px; font-size: 11px; font-weight: 700; }
   .main-play {
     display: grid;
@@ -793,12 +792,11 @@
     .queue-popover:popover-open, .player-options:popover-open { opacity: 0; transform: translateY(36px); }
   }
   .player-options { width: 165px; padding: 7px; border-radius: 11px; }
-  #playback-mode, #playback-quality {
-    position-anchor: --playback-mode;
+  #playback-quality {
+    position-anchor: --playback-quality;
     inset-inline: anchor(center) auto;
     translate: -50% 0;
   }
-  #playback-quality { position-anchor: --playback-quality; }
   .player-options h2 { padding: 8px; color: var(--muted); font-size: 12px; }
   .player-options button {
     display: flex;
