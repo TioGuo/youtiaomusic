@@ -170,28 +170,37 @@ function SidebarPlaylists({ activeId, open }: {
   open: (playlist: Playlist) => void
 }) {
   const { pages, loading, error, hasMore, retry, more } = usePages(window.music.library)
-  const playlists = pages.flatMap(page => page.items)
+  const items = pages.flatMap(page => page.items)
+  const liked = items.find(playlist => playlist.group === 'liked')
+  const playlists = items.filter(playlist => playlist.group !== 'liked')
 
-  return <div className="sidebar-playlists">
-    <ul className="playlist-links">
-      {playlists.map(playlist => <li key={playlist.id}>
-        <button className="playlist-link" title={playlist.title}
-          aria-current={playlist.id === activeId ? 'page' : undefined} onClick={() => open(playlist)}>
-          {playlist.group === 'liked'
-            ? <span className="cover liked-cover" aria-hidden="true"><Heart size={15} fill="currentColor" /></span>
-            : <Cover url={playlist.cover} />}
-          <span>{playlist.title}</span>
-        </button>
-      </li>)}
-    </ul>
-    {loading && <p className="sidebar-note" role="status">正在加载歌单</p>}
-    {error && <div className="sidebar-note" role="alert">
-      <p>{error}</p><button className="sidebar-action" onClick={retry}>重试</button>
-    </div>}
-    {!loading && !error && (hasMore
-      ? <button className="sidebar-action" onClick={more}>加载更多</button>
-      : !playlists.length && <p className="sidebar-note">暂无个人歌单</p>)}
-  </div>
+  return <>
+    {liked && <nav className="sidebar-shortcuts" aria-label="歌单快捷入口">
+      <button className={liked.id === activeId ? 'active' : ''} aria-current={liked.id === activeId ? 'page' : undefined}
+        onClick={() => open(liked)}><Heart size={20} fill="currentColor" aria-hidden="true" /><span>我喜欢的音乐</span></button>
+    </nav>}
+    <section className="sidebar-library" aria-labelledby="sidebar-library-title">
+      <h2 id="sidebar-library-title">个人歌单</h2>
+      <div className="sidebar-playlists">
+        <ul className="playlist-links">
+          {playlists.map(playlist => <li key={playlist.id}>
+            <button className="playlist-link" title={playlist.title}
+              aria-current={playlist.id === activeId ? 'page' : undefined} onClick={() => open(playlist)}>
+              <Cover url={playlist.cover} />
+              <span>{playlist.title}</span>
+            </button>
+          </li>)}
+        </ul>
+        {loading && <p className="sidebar-note" role="status">正在加载歌单</p>}
+        {error && <div className="sidebar-note" role="alert">
+          <p>{error}</p><button className="sidebar-action" onClick={retry}>重试</button>
+        </div>}
+        {!loading && !error && (hasMore
+          ? <button className="sidebar-action" onClick={more}>加载更多</button>
+          : !playlists.length && <p className="sidebar-note">暂无个人歌单</p>)}
+      </div>
+    </section>
+  </>
 }
 
 function App() {
@@ -361,14 +370,14 @@ function App() {
         <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
           onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
       </nav>
-      <section className="sidebar-library" aria-labelledby="sidebar-library-title">
-        <h2 id="sidebar-library-title">个人歌单</h2>
-        {account ? <SidebarPlaylists key={account.id} activeId={route.kind === 'playlist' ? route.id : undefined} open={open} />
-          : sessionError ? <div className="sidebar-note" role="alert">
+      {account ? <SidebarPlaylists key={account.id} activeId={route.kind === 'playlist' ? route.id : undefined} open={open} />
+        : <section className="sidebar-library" aria-labelledby="sidebar-library-title">
+          <h2 id="sidebar-library-title">个人歌单</h2>
+          {sessionError ? <div className="sidebar-note" role="alert">
             <p>{sessionError}</p>
             <button className="sidebar-action" onClick={() => setSessionAttempt(attempt => attempt + 1)}>重试</button>
           </div> : <button className="sidebar-action" onClick={openLogin}>登录查看歌单</button>}
-      </section>
+        </section>}
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>

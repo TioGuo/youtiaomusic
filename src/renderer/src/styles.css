@@ -204,6 +204,7 @@
     flex: 0 0 auto;
   }
   .sidebar nav { display: grid; gap: 5px; }
+  .sidebar-shortcuts { margin-top: 5px; }
   .sidebar nav button {
     display: flex;
     align-items: center;
@@ -262,7 +263,6 @@
   .playlist-link:focus-visible { outline-offset: -2px; }
   .playlist-link .cover { width: 31px; height: 31px; border-radius: 5px; }
   .playlist-link .cover svg { width: 16px; }
-  .playlist-link .liked-cover { color: var(--accent-light); background: linear-gradient(140deg, var(--selected), var(--surface-raised)); }
   .playlist-link > span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sidebar-note { padding: 6px 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
   .sidebar-action {
