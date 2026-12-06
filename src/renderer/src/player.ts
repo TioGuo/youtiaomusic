@@ -54,6 +54,7 @@ export function usePlayer() {
   const [queueError, setQueueError] = useState('')
   const pendingTracks = useRef<string[]>([])
   const [queue, setQueue] = useState(emptyQueue)
+  const [playlistTitle, setPlaylistTitle] = useState<string>()
   const currentQueue = useRef(queue)
   const currentStream = useRef<Stream | null>(null)
   const shouldPlay = useRef(false)
@@ -305,6 +306,7 @@ export function usePlayer() {
     queueError,
     retryQueue: () => { void completePlaylist() },
     selected: queue.entries[queue.index]?.track,
+    playlistTitle: queue.index >= 0 && queue.index < queue.sourceEnd ? playlistTitle : undefined,
     status,
     error,
     trial,
@@ -323,10 +325,11 @@ export function usePlayer() {
     canPrevious: adjacentTrack(queue, mode, order, -1) >= 0,
     next: () => move(1),
     previous: () => move(-1),
-    playList(tracks: Track[], index: number, remainingIds: string[] = []) {
+    playList(tracks: Track[], index: number, remainingIds: string[] = [], title?: string) {
       if (!tracks[index]) return
       playlistRequests.invalidate()
       pendingTracks.current = remainingIds
+      setPlaylistTitle(title)
       setQueueError('')
       updateQueue(replaceQueue(currentQueue.current, tracks, index))
       void load(tracks[index])

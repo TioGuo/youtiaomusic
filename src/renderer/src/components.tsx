@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Headphones, ListMusic, LoaderCircle, LogOut,
-  ArrowRight, Check, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
+  ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
 import { audioQualities, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
@@ -418,15 +418,27 @@ export function LyricsView({ player, close, openArtist }: {
       <div className="lyrics-album">
         <Cover url={track?.cover} eager />
         <h1 id="lyrics-title">{track?.title || '歌词'}</h1>
-        {track && <p><ArtistLinks track={track} openArtist={openArtist} /></p>}
-        {track && <div className="lyrics-options">
-          <select aria-label="歌词源" title={lyrics.data ? '当前歌词 · ' + lyricSources[lyrics.data.source] : '歌词源'}
-            value={preference} onChange={event => setPreference(event.currentTarget.value as LyricSource)}>
-            {Object.entries(lyricSources).map(([source, label]) => <option key={source} value={source}>{label}</option>)}
-          </select>
-          <button aria-pressed={translation} onClick={() => setTranslation(value => !value)}>翻译</button>
-          <button aria-pressed={romanization} onClick={() => setRomanization(value => !value)}>罗马音</button>
-        </div>}
+        {track && <>
+          <div className="lyrics-badges">
+            <span>网易云音源</span>
+            {player.actualQuality && <span>{audioQualities[player.actualQuality]}</span>}
+            {player.trial && <span>试听</span>}
+            {lyrics.data?.lines.length ? <span>{lyrics.data.source === 'amll' ? 'AMLL TTML' : '网易云歌词'}</span> : null}
+          </div>
+          <div className="lyrics-metadata">
+            <p><MicVocal aria-hidden="true" size={15} /><ArtistLinks track={track} openArtist={openArtist} /></p>
+            {track.album && <p title={track.album}><Disc3 aria-hidden="true" size={15} /><span>{track.album}</span></p>}
+            {player.playlistTitle && <p title={player.playlistTitle}><ListMusic aria-hidden="true" size={15} /><span>{player.playlistTitle}</span></p>}
+          </div>
+          <div className="lyrics-options">
+            <select aria-label="歌词源" title="歌词源" value={preference}
+              onChange={event => setPreference(event.currentTarget.value as LyricSource)}>
+              {Object.entries(lyricSources).map(([source, label]) => <option key={source} value={source}>{label}</option>)}
+            </select>
+            <button aria-pressed={translation} onClick={() => setTranslation(value => !value)}>翻译</button>
+            <button aria-pressed={romanization} onClick={() => setRomanization(value => !value)}>罗马音</button>
+          </div>
+        </>}
       </div>
       <div className="lyrics-content"><Lyrics key={track?.id} player={player}
         lyrics={lyrics} preference={preference} translation={translation} romanization={romanization} /></div>

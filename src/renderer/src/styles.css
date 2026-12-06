@@ -917,21 +917,21 @@
   }
   .lyrics-stage {
     display: grid;
-    grid-template-columns: minmax(130px, .72fr) minmax(0, 1.28fr);
+    grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr);
     align-items: stretch;
-    gap: clamp(20px, 5.5vw, 88px);
+    gap: clamp(21px, 5vw, 78px);
     width: 100%;
-    max-width: 1300px;
+    max-width: 1430px;
     min-height: 0;
     margin-inline: auto;
-    padding-inline: clamp(26px, 6vw, 96px);
+    padding-inline: clamp(26px, 6vw, 108px);
   }
   .lyrics-album {
     align-self: center;
     justify-self: center;
-    width: min(100%, 310px, 38vh);
+    width: min(100%, 445px, calc(var(--lyric-room) - 175px), 53vh);
     min-width: 0;
-    padding-bottom: 20px;
+    padding-bottom: 12px;
   }
   .lyrics-album > .cover {
     width: 100%;
@@ -942,8 +942,8 @@
   }
   .lyrics-album > .cover > svg { width: 34%; height: 34%; }
   .lyrics-album h1 {
-    margin-top: 15px;
-    font-size: clamp(16px, 2vw, 28px);
+    margin-top: clamp(11px, 2vh, 21px);
+    font-size: clamp(18px, 2.1vw, 31px);
     letter-spacing: -.04em;
     overflow-wrap: anywhere;
     overflow: hidden;
@@ -951,14 +951,26 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
   }
-  .lyrics-album p {
-    margin-top: 7px;
-    overflow: hidden;
+  .lyrics-badges { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 10px; }
+  .lyrics-badges span {
+    padding: 3px 6px;
+    border: 1px solid #ffffff26;
+    border-radius: 5px;
+    color: var(--accent-light);
+    background: #0002;
+    font-size: 11px;
+  }
+  .lyrics-metadata { display: grid; gap: 4px; }
+  .lyrics-metadata p {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
     color: var(--muted);
-    text-overflow: ellipsis;
-    white-space: nowrap;
     font-size: clamp(12px, 1.25vw, 15px);
   }
+  .lyrics-metadata svg { flex: 0 0 auto; opacity: .7; }
+  .lyrics-metadata p > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lyrics-content { position: relative; min-width: 0; min-height: 0; }
   .lyrics-content .status-view { height: 100%; }
   .lyrics-options { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 9px; }
@@ -1090,7 +1102,6 @@
     .window-controls button { width: 37px; }
     .main-content { padding-top: 16px; }
     .lyrics-stage { gap: 20px; padding-inline: 24px; }
-    .lyrics-album { width: min(100%, 28vw, 35vh); }
     .lyrics-toggle { width: 39px; height: 39px; }
     .lyric-lines button { padding-inline: 6px; }
   }

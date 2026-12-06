@@ -130,6 +130,7 @@ function DailyPage({ daily, signedIn, player, retry, back, openLogin }: {
   back: () => void
   openLogin: () => void
 }) {
+  const play = (index: number) => player.playList(daily.tracks, index, [], '每日推荐')
   return <section className="inner-page" aria-labelledby="daily-heading">
     <button className="back-link" onClick={back}><ArrowLeft size={16} /> 返回</button>
     <header className="page-heading"><h1 id="daily-heading">每日推荐</h1></header>
@@ -137,10 +138,10 @@ function DailyPage({ daily, signedIn, player, retry, back, openLogin }: {
       : daily.loading ? <StatusView text="正在加载每日推荐" loading />
         : daily.error ? <StatusView text={daily.error} retry={retry} />
           : daily.tracks.length ? <>
-            <button className="button primary playlist-play" onClick={() => player.playList(daily.tracks, 0)}>
+            <button className="button primary playlist-play" onClick={() => play(0)}>
               <Play size={17} fill="currentColor" /> 播放全部
             </button>
-            <TrackList tracks={daily.tracks} player={player} />
+            <TrackList tracks={daily.tracks} player={player} onPlay={play} />
           </> : <StatusView text="今天暂时没有推荐歌曲" icon={<CalendarDays size={24} />} />}
   </section>
 }
@@ -236,7 +237,10 @@ function PlaylistPage({ route, player, back }: {
   const state = usePages(fetch)
   const playlist = state.pages[0]?.playlist ?? route.summary
   const tracks = state.pages.flatMap(page => page.items)
-  const play = (index: number) => player.playList(tracks, index, state.pages[0]?.trackIds.slice(state.pages.length * PAGE_SIZE))
+  const play = (index: number) => player.playList(
+    tracks, index, state.pages[0]?.trackIds.slice(state.pages.length * PAGE_SIZE),
+    playlist?.group === 'liked' ? '我喜欢的音乐' : playlist?.title,
+  )
   return <section className="inner-page playlist-page" aria-labelledby="playlist-heading">
     <button className="back-link" onClick={back}><ArrowLeft size={16} /> 返回</button>
     <header className="playlist-heading">
