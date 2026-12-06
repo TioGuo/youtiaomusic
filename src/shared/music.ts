@@ -53,6 +53,13 @@ export const audioQualities = {
 
 export type AudioQuality = keyof typeof audioQualities
 
+export interface DownloadedSong {
+  id: string
+  name: string
+  file: string
+  size: number
+}
+
 export interface SearchPage {
   tracks: Track[]
   artists: Artist[]
@@ -91,6 +98,10 @@ export interface MusicApi {
   logout(): Promise<void>
   likedIds(): Promise<string[]>
   setLiked(id: string, liked: boolean): Promise<void>
+  downloadSong(id: string, quality: AudioQuality): Promise<DownloadedSong>
+  downloads(): Promise<DownloadedSong[]>
+  openDownloads(): Promise<void>
+  revealDownload(file: string): Promise<void>
   stream(id: string, quality: AudioQuality): Promise<Stream | null>
   lyrics(id: string): Promise<string>
   coverTheme(cover: string): Promise<string | null>
@@ -112,6 +123,10 @@ export const channels = {
   logout: 'music:logout',
   likedIds: 'music:liked-ids',
   setLiked: 'music:set-liked',
+  downloadSong: 'music:download-song',
+  downloads: 'music:downloads',
+  openDownloads: 'music:open-downloads',
+  revealDownload: 'music:reveal-download',
   stream: 'music:stream',
   lyrics: 'music:lyrics',
   coverTheme: 'music:cover-theme',

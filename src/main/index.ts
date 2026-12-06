@@ -4,6 +4,7 @@ import { app, BrowserWindow, ipcMain, session as electronSession, type IpcMainIn
 import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
 import { windowChannels } from '../shared/window'
 import { coverTheme } from './cover-theme'
+import { downloads, downloadSong, openDownloads, revealDownload } from './downloads'
 import {
   artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, tracksOf, upstreamId,
 } from './netease'
@@ -133,6 +134,15 @@ const endpoints: MusicApi = {
     if (typeof liked !== 'boolean') throw new Error('无效的喜欢状态。')
     const response = await callNetease('like', { id: idOf(id), like: String(liked) }, auth)
     bodyOf(response, '更新喜欢状态失败，请稍后重试。')
+  },
+  downloads,
+  openDownloads,
+  revealDownload,
+  async downloadSong(id, quality) {
+    const auth = currentCookie()
+    if (!currentAccount() || !auth) throw new Error('请先登录网易云音乐。')
+    if (!qualityOf(quality)) throw new Error('无效的下载音质。')
+    return downloadSong(idOf(id), quality, auth)
   },
   coverTheme,
   async stream(id, quality) {

@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Form
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDown, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Heart, House,
+  ArrowDown, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Download, Heart, House,
   ListMusic, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, UserRound, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type ArtistCredit, type Playlist, type SearchKind, type Track } from '../../shared/music'
 import {
   AccountDialog, BrandMark, Cover, LyricsView, PlayerBar, PlaylistGrid, StatusView, TrackList, WindowTitleBar,
 } from './components'
+import { DownloadSongButton, DownloadsPage, useDownloads } from './downloads'
 import { usePlayer, type Player } from './player'
 import { LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
@@ -17,6 +18,7 @@ import './styles.css'
 type Route =
   | { kind: 'home' }
   | { kind: 'daily' }
+  | { kind: 'downloads' }
   | { kind: 'search'; query: string; type: SearchKind }
   | { kind: 'playlist'; id: string; summary?: Playlist }
   | { kind: 'artist'; id: string; name: string }
@@ -250,9 +252,10 @@ function PlaylistPage({ route, player, back }: {
   </section>
 }
 
-function SidebarPlaylists({ activeId, open }: {
+function SidebarPlaylists({ activeId, open, shortcut }: {
   activeId: string | undefined
   open: (playlist: Playlist) => void
+  shortcut: React.ReactNode
 }) {
   const { pages, loading, error, hasMore, retry, more } = usePages(window.music.library)
   const items = pages.flatMap(page => page.items)
@@ -260,10 +263,11 @@ function SidebarPlaylists({ activeId, open }: {
   const playlists = items.filter(playlist => playlist.group !== 'liked')
 
   return <>
-    {liked && <nav className="sidebar-shortcuts" aria-label="歌单快捷入口">
-      <button className={liked.id === activeId ? 'active' : ''} aria-current={liked.id === activeId ? 'page' : undefined}
-        onClick={() => open(liked)}><Heart size={20} fill="currentColor" aria-hidden="true" /><span>我喜欢的音乐</span></button>
-    </nav>}
+    <nav className="sidebar-shortcuts" aria-label="音乐快捷入口">
+      {liked && <button className={liked.id === activeId ? 'active' : ''} aria-current={liked.id === activeId ? 'page' : undefined}
+        onClick={() => open(liked)}><Heart size={20} fill="currentColor" aria-hidden="true" /><span>我喜欢的音乐</span></button>}
+      {shortcut}
+    </nav>
     <section className="sidebar-library" aria-labelledby="sidebar-library-title">
       <h2 id="sidebar-library-title">个人歌单</h2>
       <div className="sidebar-playlists">
@@ -302,6 +306,7 @@ function App() {
   const accountId = account?.id
   const { notice, notify } = useNotice()
   const likes = useLikedSongs(accountId, openLogin, notify)
+  const downloads = useDownloads(!!accountId, openLogin, notify)
   const [dailyResult, setDailyResult] = useState<(DailyRecommendations & { accountId: string }) | null>(null)
   const [dailyAttempt, setDailyAttempt] = useState(0)
   const [dailyDate, setDailyDate] = useState(() => recommendationDate.format())
@@ -419,7 +424,7 @@ function App() {
     setNavigation(previous => {
       const active = previous.routes[previous.index]
       if (active.kind === next.kind && (
-        (active.kind === 'home' || active.kind === 'daily')
+        (active.kind === 'home' || active.kind === 'daily' || active.kind === 'downloads')
         || (active.kind === 'search' && next.kind === 'search' && active.query === next.query)
         || (active.kind === 'playlist' && next.kind === 'playlist' && active.id === next.id)
         || (active.kind === 'artist' && next.kind === 'artist' && active.id === next.id)
@@ -469,6 +474,10 @@ function App() {
     })
   }
   function openLogin() { setAccountOpen(true) }
+  const downloadShortcut = <button className={route.kind === 'downloads' ? 'active' : ''}
+    aria-current={route.kind === 'downloads' ? 'page' : undefined} onClick={() => go({ kind: 'downloads' })}>
+    <Download size={19} aria-hidden="true" /><span>下载</span>
+  </button>
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
   const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
@@ -502,14 +511,16 @@ function App() {
         <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
           onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
       </nav>
-      {account ? <SidebarPlaylists key={account.id} activeId={route.kind === 'playlist' ? route.id : undefined} open={open} />
-        : <section className="sidebar-library" aria-labelledby="sidebar-library-title">
+      {account ? <SidebarPlaylists key={account.id} activeId={route.kind === 'playlist' ? route.id : undefined}
+        open={open} shortcut={downloadShortcut} />
+        : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{downloadShortcut}</nav>
+        <section className="sidebar-library" aria-labelledby="sidebar-library-title">
           <h2 id="sidebar-library-title">个人歌单</h2>
           {sessionError ? <div className="sidebar-note" role="alert">
             <p>{sessionError}</p>
             <button className="sidebar-action" onClick={() => setSessionAttempt(attempt => attempt + 1)}>重试</button>
           </div> : <button className="sidebar-action" onClick={openLogin}>登录查看歌单</button>}
-        </section>}
+        </section></>}
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>
@@ -525,6 +536,7 @@ function App() {
             {route.kind === 'playlist' && <PlaylistPage key={route.summary?.group === 'liked' ? likes.revision : undefined}
               route={route} player={player} back={() => moveHistory(-1)} />}
             {route.kind === 'artist' && <ArtistPage route={route} player={player} back={() => moveHistory(-1)} />}
+            {route.kind === 'downloads' && <DownloadsPage downloads={downloads} notify={notify} />}
           </div>
         </main>
       </div>
@@ -534,7 +546,10 @@ function App() {
       <LyricsView player={player} close={closeLyrics} openArtist={openArtist} />
     </>}
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist}
-      songActions={<LikeSongButton track={player.selected} likes={likes} />} />
+      songActions={<>
+        <LikeSongButton track={player.selected} likes={likes} />
+        <DownloadSongButton track={player.selected} quality={player.quality} downloads={downloads} />
+      </>} />
     <div className="song-notice" role="status" hidden={!notice}>{notice}</div>
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
   </div>

@@ -479,6 +479,19 @@
   .artist-card .card-art, .artist-heading > .cover { border-radius: 50%; }
   .artist-card .card-title { text-align: center; }
   .artist-songs-title { margin: 20px 0 12px; font-size: 21px; }
+  .download-list { display: grid; gap: 3px; padding: 0; margin: 0; list-style: none; }
+  .download-list li {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) auto 35px;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 10px;
+    border-radius: 7px;
+    background: var(--surface);
+  }
+  .download-list li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .download-list li > svg, .download-list li > small { color: var(--muted); }
   .playlist-card, .card-skeleton {
     display: flex;
     flex-direction: column;
@@ -650,7 +663,7 @@
   .now-playing { display: flex; align-items: center; gap: 11px; min-width: 0; }
   .lyrics-open .player { border-color: transparent; background: transparent; }
   .now-playing-info { display: grid; min-width: 0; gap: 4px; }
-  .song-actions { display: flex; gap: 2px; margin-left: auto; }
+  .song-actions { display: flex; gap: 2px; }
   .song-actions .icon-button { width: 29px; height: 32px; }
   .song-notice {
     position: absolute;
