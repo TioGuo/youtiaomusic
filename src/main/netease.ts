@@ -29,7 +29,7 @@ export function upstreamId(value: unknown): string {
   return typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value) ? value : ''
 }
 
-function neteaseMedia(value: unknown): string | null {
+export function neteaseMedia(value: unknown): string | null {
   try {
     const url = new URL(string(value))
     const allowedHost = ['music.126.net', 'music.163.com'].some(

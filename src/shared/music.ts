@@ -64,6 +64,7 @@ export interface MusicApi {
   logout(): Promise<void>
   stream(id: string): Promise<Stream | null>
   lyrics(id: string): Promise<string>
+  coverTheme(cover: string): Promise<string | null>
 }
 
 export const channels = {
@@ -79,4 +80,5 @@ export const channels = {
   logout: 'music:logout',
   stream: 'music:stream',
   lyrics: 'music:lyrics',
+  coverTheme: 'music:cover-theme',
 } satisfies Record<keyof MusicApi, string>

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, session as electronSession } from 'electron'
 import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
+import { coverTheme } from './cover-theme'
 import {
   bodyOf, callNetease, list, number, playlistOf, playlistsOf, record, streamOf, string, tracksOf, upstreamId,
 } from './netease'
@@ -88,6 +89,7 @@ const endpoints: MusicApi = {
   },
   cancelLogin,
   logout,
+  coverTheme,
   async stream(id) {
     const response = await callNetease('song_url', { id: idOf(id), br: 128000 }, currentCookie())
     return streamOf(list(bodyOf(response).data)[0])
@@ -125,7 +127,7 @@ function openWindow() {
     height: 920,
     minWidth: 700,
     minHeight: 560,
-    backgroundColor: '#151413',
+    backgroundColor: '#080808',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

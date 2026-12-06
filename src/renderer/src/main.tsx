@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
@@ -196,6 +196,8 @@ function SidebarPlaylists({ activeId, open }: {
 
 function App() {
   const player = usePlayer()
+  const cover = player.selected?.cover
+  const [theme, setTheme] = useState<string | null>(null)
   const [navigation, setNavigation] = useState<{ routes: Route[]; index: number }>({ routes: [{ kind: 'home' }], index: 0 })
   const route = navigation.routes[navigation.index]
   const [keyword, setKeyword] = useState('')
@@ -229,6 +231,19 @@ function App() {
     changeLyrics(false, () => document.getElementById('lyrics-toggle')?.focus())
   }, [changeLyrics])
   const updateAccount = useCallback((next: Account | null) => { setAccount(next); setSessionError('') }, [])
+
+  useEffect(() => {
+    if (!cover) {
+      setTheme(null)
+      return
+    }
+    let current = true
+    void window.music.coverTheme(cover).then(
+      color => { if (current) setTheme(color) },
+      () => { if (current) setTheme(null) },
+    )
+    return () => { current = false }
+  }, [cover])
 
   useEffect(() => {
     let current = true
@@ -313,7 +328,8 @@ function App() {
   const open = (playlist: Playlist) => go({ kind: 'playlist', id: playlist.id, summary: playlist })
   const openLogin = () => setAccountOpen(true)
 
-  return <div className="application">
+  const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
+  return <div className="application" style={themeStyle}>
     <aside className="sidebar" aria-label="主导航" inert={lyricsOpen}>
       <button className="brand" onClick={() => go({ kind: 'home' })} aria-label="油条音乐首页">
         <BrandMark /><span>油条音乐</span>

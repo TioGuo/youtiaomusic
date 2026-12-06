@@ -40,10 +40,10 @@ export function StatusView({ text, retry, loading = false, icon }: {
 
 export function PlaylistGrid({ playlists, open }: { playlists: Playlist[]; open: (playlist: Playlist) => void }) {
   return <div className="playlist-grid">
-    {playlists.map((playlist, index) =>
+    {playlists.map(playlist =>
       <button className="playlist-card" key={playlist.id} onClick={() => open(playlist)}
         aria-label={'打开歌单 ' + playlist.title}>
-        <span className={'card-art art-' + index % 5}>
+        <span className="card-art">
           <Cover url={playlist.cover} />
           <span className="card-play"><ChevronRight size={20} /></span>
         </span>

@@ -14,5 +14,6 @@ const music: MusicApi = {
   logout: () => ipcRenderer.invoke(channels.logout),
   stream: id => ipcRenderer.invoke(channels.stream, id),
   lyrics: id => ipcRenderer.invoke(channels.lyrics, id),
+  coverTheme: cover => ipcRenderer.invoke(channels.coverTheme, cover),
 }
 contextBridge.exposeInMainWorld('music', music)
