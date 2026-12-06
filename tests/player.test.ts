@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import type { Track } from '../src/shared/music.ts'
 import {
-  activeLyric, adjacentTrack, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, parseLyrics,
+  activeLyric, adjacentTrack, alignLyricLines, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, parseLyrics,
   queueOrder, reconcileShuffle, removeUpcoming, replaceQueue,
 } from '../src/renderer/src/player-logic.ts'
 
@@ -65,6 +65,13 @@ test('lyric offsets, repeated timestamps and reverse seeking select the right li
   assert.equal(activeLyric(lines, 3900), 2)
   assert.equal(activeLyric(lines, 2100), 1)
   assert.equal(activeLyric(lines, 1800), 0)
+})
+
+test('translated lyrics are aligned to the nearest original timestamp without reuse', () => {
+  const original = parseLyrics('[00:01.000]one\n[00:01.500]two\n[00:04.000]three')
+  const translations = parseLyrics('[00:01.090]一\n[00:01.430]二\n[00:02.700]歌词外的注释')
+  const aligned = alignLyricLines(original, translations)
+  assert.deepEqual([...aligned].map(([index, line]) => [index, line.text]), [[0, '一'], [1, '二']])
 })
 
 test('a late result from a previously selected track is ignored', async () => {

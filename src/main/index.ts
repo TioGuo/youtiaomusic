@@ -5,6 +5,7 @@ import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/m
 import { windowChannels } from '../shared/window'
 import { coverTheme } from './cover-theme'
 import { downloads, downloadSong, openDownloads, revealDownload } from './downloads'
+import { fetchCommunityLyrics } from './lyrics'
 import {
   artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, tracksOf, upstreamId,
 } from './netease'
@@ -161,8 +162,14 @@ const endpoints: MusicApi = {
   },
   async lyrics(id) {
     const response = await callNetease('lyric', { id: idOf(id) }, currentCookie())
-    return string(record(bodyOf(response).lrc).lyric)
+    const body = bodyOf(response)
+    return {
+      original: string(record(body.lrc).lyric),
+      translation: string(record(body.tlyric).lyric),
+      romanization: string(record(body.romalrc).lyric),
+    }
   },
+  ttmlLyrics: id => fetchCommunityLyrics(idOf(id)),
 }
 
 function isTrustedFrame(address: string): boolean {

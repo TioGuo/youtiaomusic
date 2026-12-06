@@ -121,6 +121,8 @@ export function createLatestRequest() {
 export interface LyricLine {
   timeMs: number
   text: string
+  translation?: string
+  romanization?: string
 }
 
 export function parseLyrics(source: string): LyricLine[] {
@@ -136,6 +138,28 @@ export function parseLyrics(source: string): LyricLine[] {
       text,
     }))
   }).sort((left, right) => left.timeMs - right.timeMs)
+}
+
+export function alignLyricLines(lines: LyricLine[], extra: LyricLine[], matches = (_a: LyricLine, _b: LyricLine) => true) {
+  const aligned = new Map<number, LyricLine>()
+  let candidate = 0
+  lines.forEach((line, index) => {
+    // 时间戳可能有轻微偏差。每条附加歌词只分配给最接近的原文行。
+    while (candidate < extra.length) {
+      const value = extra[candidate]
+      const distance = Math.abs(value.timeMs - line.timeMs)
+      const next = lines[index + 1]
+      if (value.timeMs > line.timeMs + 650
+        || (next && matches(next, value) && Math.abs(value.timeMs - next.timeMs) < distance)) break
+      const following = extra[candidate + 1]
+      candidate++
+      if (distance > 650 || !matches(line, value)) continue
+      if (following && Math.abs(following.timeMs - line.timeMs) < distance && matches(line, following)) continue
+      aligned.set(index, value)
+      break
+    }
+  })
+  return aligned
 }
 
 export function activeLyric(lines: LyricLine[], timeMs: number): number {

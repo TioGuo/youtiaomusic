@@ -78,6 +78,12 @@ export interface Stream {
   trial: { startSeconds: number; endSeconds: number } | null
 }
 
+export interface NeteaseLyrics {
+  original: string
+  translation: string
+  romanization: string
+}
+
 export type LoginCheck =
   | { status: 'waiting' | 'scanned' | 'expired' }
   | { status: 'authorized'; account: Account }
@@ -103,7 +109,8 @@ export interface MusicApi {
   openDownloads(): Promise<void>
   revealDownload(file: string): Promise<void>
   stream(id: string, quality: AudioQuality): Promise<Stream | null>
-  lyrics(id: string): Promise<string>
+  lyrics(id: string): Promise<NeteaseLyrics>
+  ttmlLyrics(id: string): Promise<string | null>
   coverTheme(cover: string): Promise<string | null>
 }
 
@@ -129,5 +136,6 @@ export const channels = {
   revealDownload: 'music:reveal-download',
   stream: 'music:stream',
   lyrics: 'music:lyrics',
+  ttmlLyrics: 'music:ttml-lyrics',
   coverTheme: 'music:cover-theme',
 } satisfies Record<keyof MusicApi, string>

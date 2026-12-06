@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Headphones, ListMusic, LoaderCircle, LogOut,
   ArrowRight, Check, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
@@ -6,7 +6,8 @@ import {
 } from 'lucide-react'
 import { audioQualities, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
 import type { WindowAction } from '../../shared/window'
-import { activeLyric, parseLyrics, playbackModes } from './player-logic'
+import { activeLyric, playbackModes } from './player-logic'
+import { lyricSources, useLyrics, type LyricSource } from './lyrics'
 import type { Player } from './player'
 import { clockTime, errorText } from './view-helpers'
 
@@ -276,10 +277,15 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songAc
 
 const lyricFollowDelay = 2_000
 
-function Lyrics({ player }: { player: Player }) {
-  const id = player.selected?.id
-  const [attempt, retry] = useState(0)
-  const [result, setResult] = useState<{ id: string; attempt: number; text?: string; error?: string }>()
+const emptyLyricLines: NonNullable<ReturnType<typeof useLyrics>['data']>['lines'] = []
+
+function Lyrics({ player, lyrics, preference, translation, romanization }: {
+  player: Player
+  lyrics: ReturnType<typeof useLyrics>
+  preference: LyricSource
+  translation: boolean
+  romanization: boolean
+}) {
   const activeRef = useRef<HTMLButtonElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const scrollMotion = useRef<{ frame: number; target: number; mode: 'follow' | 'wheel' } | null>(null)
@@ -326,18 +332,7 @@ function Lyrics({ player }: { player: Player }) {
     return () => clearTimeout(timer)
   }, [lastManualScroll, playing])
 
-  useEffect(() => {
-    if (!id) return
-    let current = true
-    void window.music.lyrics(id).then(
-      text => { if (current) setResult({ id, attempt, text }) },
-      error => { if (current) setResult({ id, attempt, error: errorText(error) }) },
-    )
-    return () => { current = false }
-  }, [id, attempt])
-
-  const currentResult = result?.id === id && result?.attempt === attempt ? result : undefined
-  const lines = useMemo(() => parseLyrics(currentResult?.text ?? ''), [currentResult?.text])
+  const lines = lyrics.data?.lines ?? emptyLyricLines
   const offset = player.trial?.startSeconds ?? 0
   const active = activeLyric(lines, (player.position + offset) * 1000)
   useEffect(() => {
@@ -368,13 +363,15 @@ function Lyrics({ player }: { player: Player }) {
     return () => {
       if (scrollMotion.current?.mode === 'follow') stopScroll()
     }
-  }, [active, following, lines, slideTo, stopScroll])
+  }, [active, following, lines, translation, romanization, slideTo, stopScroll])
 
-  if (!id) return <StatusView text="播放一首歌后在这里查看歌词" icon={<Music2 size={24} />} />
-  if (!currentResult) return <StatusView text="正在加载歌词" loading />
-  if (currentResult.error) return <StatusView text={currentResult.error} retry={() => retry(attempt + 1)} />
-  if (!lines.length && currentResult.text?.trim()) return <p className="plain-lyrics">{currentResult.text}</p>
-  if (!lines.length) return <StatusView text="这首歌暂无歌词" icon={<Music2 size={24} />} />
+  if (!player.selected) return <StatusView text="播放一首歌后在这里查看歌词" icon={<Music2 size={24} />} />
+  if (!lines.length) {
+    if (lyrics.data?.plain) return <p className="plain-lyrics">{lyrics.data.plain}</p>
+    if (lyrics.loading) return <StatusView text="正在加载歌词" loading />
+    if (lyrics.error) return <StatusView text={lyrics.error} retry={lyrics.retry} />
+    return <StatusView text={preference === 'amll' ? 'AMLL 暂未收录这首歌' : '这首歌暂无歌词'} icon={<Music2 size={24} />} />
+  }
 
   return <div className="lyric-scroll" ref={scrollRef} tabIndex={0} aria-label="同步歌词"
     onTouchMove={takeOverScroll}
@@ -390,7 +387,13 @@ function Lyrics({ player }: { player: Player }) {
           onClick={() => {
             player.seek(line.timeMs / 1000 - offset)
             setLastManualScroll(null)
-          }}><span>{line.text}</span></button>,
+          }}>
+          <span>
+            <span className="lyric-original">{line.text}</span>
+            {romanization && line.romanization && <span className="lyric-roman">{line.romanization}</span>}
+            {translation && line.translation && <span className="lyric-translation">{line.translation}</span>}
+          </span>
+        </button>,
       )}
     </div>
   </div>
@@ -402,6 +405,10 @@ export function LyricsView({ player, close, openArtist }: {
   openArtist: (artist: ArtistCredit) => void
 }) {
   const track = player.selected
+  const [preference, setPreference] = useState<LyricSource>('auto')
+  const [translation, setTranslation] = useState(true)
+  const [romanization, setRomanization] = useState(true)
+  const lyrics = useLyrics(track?.id, preference)
 
   return <section id="lyrics-view" className="lyrics-view" aria-labelledby="lyrics-title">
     <button id="lyrics-collapse" className="icon-button lyrics-collapse" aria-label="收起歌词" onClick={close}>
@@ -412,8 +419,17 @@ export function LyricsView({ player, close, openArtist }: {
         <Cover url={track?.cover} eager />
         <h1 id="lyrics-title">{track?.title || '歌词'}</h1>
         {track && <p><ArtistLinks track={track} openArtist={openArtist} /></p>}
+        {track && <div className="lyrics-options">
+          <select aria-label="歌词源" title={lyrics.data ? '当前歌词 · ' + lyricSources[lyrics.data.source] : '歌词源'}
+            value={preference} onChange={event => setPreference(event.currentTarget.value as LyricSource)}>
+            {Object.entries(lyricSources).map(([source, label]) => <option key={source} value={source}>{label}</option>)}
+          </select>
+          <button aria-pressed={translation} onClick={() => setTranslation(value => !value)}>翻译</button>
+          <button aria-pressed={romanization} onClick={() => setRomanization(value => !value)}>罗马音</button>
+        </div>}
       </div>
-      <div className="lyrics-content"><Lyrics key={track?.id} player={player} /></div>
+      <div className="lyrics-content"><Lyrics key={track?.id} player={player}
+        lyrics={lyrics} preference={preference} translation={translation} romanization={romanization} /></div>
     </div>
   </section>
 }
