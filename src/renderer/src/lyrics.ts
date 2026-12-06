@@ -3,7 +3,7 @@ import type { NeteaseLyrics } from '../../shared/music'
 import { alignLyricLines, parseLyrics, type LyricLine } from './player-logic'
 import { errorText } from './view-helpers'
 
-export const lyricSources = { auto: '自动', netease: '网易云', amll: 'AMLL TTML' } as const
+export const lyricSources = { auto: '自动 · AMLL 优先', netease: '网易云', amll: 'AMLL TTML' } as const
 export type LyricSource = keyof typeof lyricSources
 
 interface SongLyrics {
@@ -185,7 +185,7 @@ export function useLyrics(id: string | undefined, preference: LyricSource) {
   const amll = active?.amll
   const data = useMemo(() => {
     if (preference === 'netease') return netease?.data
-    if (!amll?.data) return preference === 'auto' ? netease?.data : undefined
+    if (!amll?.data) return preference === 'auto' && amll ? netease?.data : undefined
     return netease?.data ? fillCommunityLyrics(amll.data, netease.data) : amll.data
   }, [amll, netease, preference])
   const loading = preference === 'auto' ? !amll || !netease : !(preference === 'amll' ? amll : netease)

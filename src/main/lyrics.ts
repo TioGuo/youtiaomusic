@@ -48,35 +48,43 @@ export async function fetchCommunityLyrics(id: string, tracksById: (ids: string[
   if (exact !== null) return exact
 
   const [track] = await tracksById([id])
-  if (!track?.album.trim() || !track.durationMs || !track.artists.length) return null
+  if (!track?.title.trim() || !track.artists.length) return null
   const title = matchKey(track.title)
   const album = matchKey(track.album)
   const artists = track.artists.map(artist => artist.name)
-  // 公开搜索只发送曲名和专辑。网易云会话仅用于读取本服务的曲目资料。
-  const query = new URLSearchParams({ musicName: track.title, albumName: track.album, pageSize: '20' })
+  // 先按曲名查社区索引，再核对艺人。合辑和重发行版的专辑名可能不同。
+  const query = new URLSearchParams({ musicName: track.title, pageSize: '30' })
   const search = await readDocument('https://api.amll.dev/v1/lyrics/search?' + query)
   if (search === null) return null
   const data = JSON.parse(search) as { data?: { items?: unknown } }
   if (!Array.isArray(data?.data?.items)) throw new Error('AMLL 搜索返回了无效的结果。')
-  const files = new Map<string, string>()
+  const matches: { filename: string; sameAlbum: boolean; ids: string[] }[] = []
   for (const entry of data.data.items) {
     if (!entry || !arrayOfStrings(entry.musicNames).some(name => matchKey(name) === title)
-      || !arrayOfStrings(entry.albumNames).some(name => matchKey(name) === album)
       || !sameArtists(artists, arrayOfStrings(entry.artistNames))
       || typeof entry.filename !== 'string' || !/^[\w-]+\.ttml$/.test(entry.filename)) continue
-    for (const alias of arrayOfStrings(entry.ncmMusicIds)) {
-      if (/^[1-9]\d{0,19}$/.test(alias) && !files.has(alias)) files.set(alias, entry.filename)
-    }
+    matches.push({
+      filename: entry.filename,
+      sameAlbum: !!album && arrayOfStrings(entry.albumNames).some(name => matchKey(name) === album),
+      ids: arrayOfStrings(entry.ncmMusicIds).filter(alias => /^[1-9]\d{0,19}$/.test(alias)),
+    })
   }
 
-  if (!files.size) return null
-  const exactFilename = files.get(id)
-  if (exactFilename) return readDocument(repository + 'raw-lyrics/' + exactFilename)
-  // 用网易云的曲目资料再次确认时长、专辑与表演者，避免拿到翻唱或剪辑版的时间轴。
-  const related = await tracksById([...files.keys()].slice(0, 32))
-  const verified = related.find(candidate => Math.abs(candidate.durationMs - track.durationMs) <= 1000
-    && matchKey(candidate.title) === title && matchKey(candidate.album) === album
-    && sameArtists(artists, candidate.artists.map(artist => artist.name)))
-  const filename = verified && files.get(verified.id)
-  return filename ? readDocument(repository + 'raw-lyrics/' + filename) : null
+  const exactMatch = matches.find(entry => entry.ids.includes(id))
+  if (exactMatch) return readDocument(repository + 'raw-lyrics/' + exactMatch.filename)
+  matches.sort((a, b) => Number(b.sameAlbum) - Number(a.sameAlbum))
+  const aliases = [...new Set(matches.flatMap(entry => entry.ids))].slice(0, 32)
+  // 有网易云版本可核对时，用时长排除剪辑版，专辑名只用于排序。
+  const related = track.durationMs && aliases.length ? await tracksById(aliases) : []
+  const verified = new Set(related.filter(candidate => candidate.durationMs > 0
+    && Math.abs(candidate.durationMs - track.durationMs) <= 1000 && matchKey(candidate.title) === title
+    && sameArtists(artists, candidate.artists.map(artist => artist.name))).map(candidate => candidate.id))
+  const verifiedMatch = matches.find(entry => entry.ids.some(alias => verified.has(alias)))
+  if (verifiedMatch) return readDocument(repository + 'raw-lyrics/' + verifiedMatch.filename)
+
+  // 没有网易云标识的歌词可以按曲名和艺人采用，多个候选时优先唯一的同专辑条目。
+  const unlinked = matches.filter(entry => !entry.ids.length)
+  const sameAlbum = unlinked.filter(entry => entry.sameAlbum)
+  const candidates = sameAlbum.length ? sameAlbum : unlinked
+  return candidates.length === 1 ? readDocument(repository + 'raw-lyrics/' + candidates[0].filename) : null
 }

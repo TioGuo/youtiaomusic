@@ -37,8 +37,11 @@ test('AMLL looks up the same recording under a different NetEase ID and rejects 
     if (url.pathname.includes('/ncm-lyrics/')) return new Response(null, { status: 404 })
     if (url.host === 'api.amll.dev') {
       assert.equal(url.searchParams.get('musicName'), expectedTitle)
-      assert.equal(url.searchParams.get('albumName'), album)
-      return Response.json({ data: { items: [{ ...match, albumNames: ['Other album'], ncmMusicIds: ['9'] }, match] } })
+      assert.equal(url.searchParams.has('albumName'), false)
+      return Response.json({ data: { items: [
+        { ...match, artistNames: ['Another performer'], ncmMusicIds: ['9'] },
+        { ...match, albumNames: ['Reissue'] },
+      ] } })
     }
     assert.ok(url.pathname.endsWith('/raw-lyrics/' + match.filename))
     return new Response(xml)
@@ -49,4 +52,19 @@ test('AMLL looks up the same recording under a different NetEase ID and rejects 
   aliasDuration = original.durationMs
   assert.equal(await fetchCommunityLyrics(original.id, tracksById), xml)
   assert.deepEqual(lookups, [[original.id], ['35804621'], [original.id], ['35804621']])
+})
+
+test('AMLL uses a unique title and artist match when the lyric has no NetEase ID', async t => {
+  let ambiguous = false
+  const unlinked = { ...match, ncmMusicIds: [], albumNames: [] }
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    if (input.includes('/ncm-lyrics/')) return new Response(null, { status: 404 })
+    if (input.includes('/search?')) return Response.json({
+      data: { items: ambiguous ? [unlinked, { ...unlinked, filename: 'alternate.ttml' }] : [unlinked] },
+    })
+    return new Response(xml)
+  })
+  assert.equal(await fetchCommunityLyrics(original.id, async () => [original]), xml)
+  ambiguous = true
+  assert.equal(await fetchCommunityLyrics(original.id, async () => [original]), null)
 })
