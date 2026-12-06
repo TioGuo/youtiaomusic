@@ -95,7 +95,11 @@ function Home({ open, playlists, loading, error, retry, daily, signedIn, openDai
           {signedIn ? '查看每日推荐' : '登录查看'} <ChevronRight size={17} />
         </button>
       </div>
-      <div className="hero-art" aria-hidden="true"><Cover url={daily.tracks[0]?.cover} eager /></div>
+      <div className="hero-art" aria-hidden="true">
+        <div className="hero-sleeve-back" />
+        <div className="hero-record"><span /></div>
+        <Cover className="hero-sleeve" url={daily.tracks[0]?.cover} eager />
+      </div>
     </section>
     <section className="recommendations" aria-labelledby="recommendations-title">
       <div className="section-title"><h2 id="recommendations-title">推荐歌单</h2></div>
