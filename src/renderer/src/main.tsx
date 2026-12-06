@@ -329,8 +329,23 @@ function App() {
   const openLogin = () => setAccountOpen(true)
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
-  return <div className="application" style={themeStyle}>
-    <WindowTitleBar account={account} openAccount={openLogin} />
+  return <div className={'application' + (lyricsOpen ? ' lyrics-open' : '')} style={themeStyle}>
+    <WindowTitleBar account={account} openAccount={openLogin}>
+      <div className="navigation-tools">
+        <div className="history-controls">
+          <button className="icon-button" title="后退" aria-label="后退" disabled={navigation.index === 0}
+            onClick={() => moveHistory(-1)}><ChevronLeft size={22} /></button>
+          <button className="icon-button" title="前进" aria-label="前进" disabled={navigation.index === navigation.routes.length - 1}
+            onClick={() => moveHistory(1)}><ChevronRight size={22} /></button>
+        </div>
+        <form className="search-bar" role="search" onSubmit={submitSearch}>
+          <button type="submit" className="icon-button" aria-label="提交搜索"><Search size={19} /></button>
+          <input ref={searchInput} aria-label="搜索歌曲、艺人或歌单" placeholder="搜索歌曲、艺人或歌单"
+            maxLength={100} value={keyword} onChange={event => setKeyword(event.currentTarget.value)} />
+          {keyword ? <button className="icon-button clear-search" type="button" aria-label="清空搜索" onClick={clearSearch}><X size={16} /></button> : <kbd>Ctrl K</kbd>}
+        </form>
+      </div>
+    </WindowTitleBar>
     <aside className="sidebar" aria-label="主导航" inert={lyricsOpen}>
       <button className="brand" onClick={() => go({ kind: 'home' })} aria-label="油条音乐首页">
         <BrandMark /><span>油条音乐</span>
@@ -350,21 +365,6 @@ function App() {
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>
-      <header className="topbar">
-        <div className="history-controls">
-          <button className="icon-button" title="后退" aria-label="后退" disabled={navigation.index === 0}
-            onClick={() => moveHistory(-1)}><ChevronLeft size={22} /></button>
-          <button className="icon-button" title="前进" aria-label="前进" disabled={navigation.index === navigation.routes.length - 1}
-            onClick={() => moveHistory(1)}><ChevronRight size={22} /></button>
-        </div>
-        <form className="search-bar" role="search" onSubmit={submitSearch}>
-          <button type="submit" className="icon-button" aria-label="提交搜索"><Search size={19} /></button>
-          <input ref={searchInput} aria-label="搜索歌曲、艺人或歌单" placeholder="搜索歌曲、艺人或歌单"
-            maxLength={100} value={keyword} onChange={event => setKeyword(event.currentTarget.value)} />
-          {keyword ? <button className="icon-button clear-search" type="button" aria-label="清空搜索" onClick={clearSearch}><X size={16} /></button> : <kbd>Ctrl K</kbd>}
-        </form>
-      </header>
-
       <div className="workspace-body">
         <main ref={main} className="main-content">
           <div className="page-view" key={navigation.index}>

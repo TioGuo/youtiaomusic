@@ -9,7 +9,11 @@ import { activeLyric, parseLyrics } from './player-logic'
 import type { Player } from './player'
 import { clockTime, errorText } from './view-helpers'
 
-export function WindowTitleBar({ account, openAccount }: { account: Account | null; openAccount: () => void }) {
+export function WindowTitleBar({ account, openAccount, children }: {
+  account: Account | null
+  openAccount: () => void
+  children: ReactNode
+}) {
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
     let current = true
@@ -27,6 +31,7 @@ export function WindowTitleBar({ account, openAccount }: { account: Account | nu
   const act = (action: WindowAction) => { void window.desktopWindow.perform(action).catch(() => {}) }
   const maximizeLabel = maximized ? '还原窗口' : '最大化'
   return <header className="titlebar">
+    {children}
     <button className={'account-button' + (account ? ' signed-in' : '')} onClick={openAccount}>
       {account ? <Cover url={account.avatar} /> : <UserRound size={15} />}
       <span className="account-name">{account ? account.name : '扫码登录'}</span>
