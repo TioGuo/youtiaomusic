@@ -380,10 +380,11 @@ function Lyrics({ player, lyrics, preference, translation, romanization }: {
     onKeyDown={event => {
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) takeOverScroll()
     }}>
-    <div className="lyric-lines">
+    <div className={'lyric-lines' + (lines.some(line => line.isDuet) ? ' has-duet' : '')}>
       {lines.map((line, index) =>
         <button key={index} ref={index === active ? activeRef : undefined}
-          className={index === active ? 'active' : ''} aria-current={index === active ? 'true' : undefined}
+          className={((index === active ? 'active ' : '') + (line.isDuet ? 'duet' : '')).trim()}
+          aria-current={index === active ? 'true' : undefined}
           onClick={() => {
             player.seek(line.timeMs / 1000 - offset)
             setLastManualScroll(null)

@@ -35,8 +35,19 @@ function ttmlTime(value: string | null): number | null {
   return Number(offset[1]) * factor
 }
 
-function role(element: Element) {
-  return element.getAttributeNS('http://www.w3.org/ns/ttml#metadata', 'role') ?? element.getAttribute('ttm:role')
+function ttmlMetadata(element: Element, key: string) {
+  return element.getAttributeNS('http://www.w3.org/ns/ttml#metadata', key) ?? element.getAttribute('ttm:' + key)
+}
+
+const role = (element: Element) => ttmlMetadata(element, 'role')
+
+function lineAgents(line: Element) {
+  // 行级演唱者可覆盖段落或正文上的演唱者标记。
+  for (let element: Element | null = line; element; element = element.parentElement) {
+    const agents = ttmlMetadata(element, 'agent')?.trim()
+    if (agents) return agents.split(/\s+/)
+  }
+  return []
 }
 
 const auxiliaryRoles = ['x-translation', 'x-roman']
@@ -85,9 +96,12 @@ export function parseCommunityLyrics(xml: string): LyricLine[] {
   if (!body) return []
   const translations = linkedAuxiliary(document, 'translation')
   const romanizations = linkedAuxiliary(document, 'transliteration')
+  const groups = new Set([...document.getElementsByTagNameNS('*', 'agent')]
+    .filter(agent => agent.getAttribute('type') === 'group')
+    .map(agent => agent.getAttribute('xml:id')))
 
   // AMLL 兼容行内附加歌词以及由 itunes:key 关联的头部轨道。
-  return [...body.getElementsByTagNameNS('*', 'p')].flatMap(line => {
+  const lines = [...body.getElementsByTagNameNS('*', 'p')].flatMap(line => {
     const timeMs = ttmlTime(line.getAttribute('begin'))
     const text = textOf(line)
     if (timeMs === null || !Number.isFinite(timeMs) || !text) return []
@@ -97,11 +111,19 @@ export function parseCommunityLyrics(xml: string): LyricLine[] {
     const inline = (kind: string) => preferredText(spans.filter(span => role(span) === kind
       && !backgrounds.some(background => background.contains(span))))
     return [{
-      timeMs, text,
+      timeMs, text, agents: lineAgents(line),
       translation: inline('x-translation') ?? translations.get(key)?.text,
       romanization: inline('x-roman') ?? romanizations.get(key)?.text,
     }]
   }).sort((a, b) => a.timeMs - b.timeMs)
+
+  // v1 是常见的主声部；自定义 ID 则以第一个独唱声部为主。
+  const voices = lines.flatMap(line => line.agents.length === 1 && !groups.has(line.agents[0]) ? line.agents : [])
+  const lead = voices.includes('v1') ? 'v1' : voices[0]
+  return lines.map(({ agents, ...line }) => ({
+    ...line,
+    isDuet: !!lead && agents.length === 1 && agents[0] !== lead && !groups.has(agents[0]),
+  }))
 }
 
 function comparable(text: string) {

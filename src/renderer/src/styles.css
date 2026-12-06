@@ -996,6 +996,7 @@
   .lyric-scroll { mask-image: linear-gradient(transparent, #000 13%, #000 82%, transparent); }
   .lyric-lines {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: clamp(3px, .6vh, 7px);
     padding: calc(var(--lyric-room) * .35) 12px calc(var(--lyric-room) * .57) 4px;
   }
@@ -1017,6 +1018,8 @@
     transform: translateX(0);
     transition: opacity 420ms ease, color 420ms ease, text-shadow 420ms ease, transform 230ms cubic-bezier(.2, .75, .3, 1);
   }
+  .lyric-lines.has-duet button { justify-self: start; max-inline-size: 86%; }
+  .lyric-lines.has-duet button.duet { justify-self: end; text-align: right; }
   .lyric-lines button:hover, .lyric-lines button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .lyric-lines button.active > span {
     opacity: 1;
@@ -1024,6 +1027,7 @@
     text-shadow: 0 4px 24px color-mix(in srgb, var(--accent) 24%, transparent);
     transform: translateX(5px);
   }
+  .lyric-lines button.active.duet > span { transform: translateX(-5px); }
   .lyric-original, .lyric-roman, .lyric-translation { display: block; }
   .lyric-roman, .lyric-translation {
     margin-top: .22em;

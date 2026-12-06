@@ -123,6 +123,7 @@ export interface LyricLine {
   text: string
   translation?: string
   romanization?: string
+  isDuet?: boolean
 }
 
 export function parseLyrics(source: string): LyricLine[] {
