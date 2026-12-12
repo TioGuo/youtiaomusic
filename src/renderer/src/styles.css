@@ -374,16 +374,16 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 7px;
+    gap: 8px;
     flex: 0 0 auto;
-    min-height: 28px;
-    max-width: 190px;
-    padding: 0 10px;
-    border-radius: 8px;
+    min-height: 36px;
+    max-width: 224px;
+    padding: 0 13px;
+    border-radius: 10px;
     border: 1px solid var(--line-strong);
     color: var(--accent-light);
     background: var(--surface);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 700;
     white-space: nowrap;
   }
@@ -391,17 +391,29 @@
   .account-name { min-width: 0; text-overflow: ellipsis; overflow: hidden; }
   .account-vip {
     flex: 0 0 auto;
-    padding: 2px 5px;
+    padding: 2px 6px;
     border-radius: 4px;
     background: var(--accent);
     color: var(--ink);
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 800;
     line-height: 1.1;
   }
-  .account-button.signed-in { padding-inline: 6px 10px; }
-  .account-button .cover { width: 20px; height: 20px; border-radius: 50%; }
-  .account-button .cover svg { width: 14px; }
+  .account-button.signed-in { padding-inline: 7px 13px; }
+  .account-button .cover { width: 24px; height: 24px; border-radius: 50%; }
+  .account-button .cover svg { width: 15px; }
+  .settings-toggle {
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .settings-toggle:enabled:hover { background: var(--selected); }
+  .lyrics-open .account-button { min-height: 30px; font-size: 12px; border-radius: 8px; }
+  .lyrics-open .account-button.signed-in { padding-inline: 6px 10px; }
+  .lyrics-open .account-button .cover { width: 20px; height: 20px; }
+  .lyrics-open .settings-toggle { width: 30px; height: 30px; border-color: transparent; background: transparent; border-radius: 8px; }
 
   .workspace-body { display: flex; position: relative; min-height: 0; }
   .main-content {
@@ -1364,6 +1376,70 @@
     border-top: 1px solid var(--line);
   }
   .recognize-item .queued-main { flex: 1; }
+  .settings-dialog { width: min(460px, calc(100vw - 30px)); }
+  .settings-body { justify-items: stretch; gap: 13px; max-height: min(640px, 86dvh); overflow-y: auto; }
+  .settings-body > h2 { text-align: left; }
+  .settings-group { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .settings-group h3 { color: var(--muted); font-size: 12px; font-weight: 680; }
+  .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+  .settings-row.settings-stack { flex-direction: column; align-items: stretch; gap: 8px; }
+  .settings-row.is-disabled { opacity: .48; }
+  .settings-copy { display: grid; gap: 2px; min-width: 0; }
+  .settings-copy strong { font-size: 13px; font-weight: 620; }
+  .settings-copy span { color: var(--muted); font-size: 12px; }
+  .settings-switch {
+    position: relative;
+    flex: 0 0 auto;
+    width: 42px;
+    height: 24px;
+    padding: 2px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--surface-raised);
+    transition: background 160ms ease, border-color 160ms ease;
+  }
+  .settings-switch > span {
+    display: block;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: transform 160ms ease, background 160ms ease;
+  }
+  .settings-switch.is-on { background: var(--accent); border-color: var(--accent); }
+  .settings-switch.is-on > span { transform: translateX(18px); background: var(--ink); }
+  .settings-slider { display: flex; align-items: center; gap: 10px; width: 170px; flex: 0 0 auto; }
+  .settings-slider output { min-width: 42px; text-align: right; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .settings-segment {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface-raised);
+  }
+  .settings-segment button {
+    min-height: 30px;
+    padding: 0 6px;
+    border-radius: 7px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 620;
+    white-space: nowrap;
+  }
+  .settings-segment button:hover { color: var(--text); }
+  .settings-segment button[aria-pressed="true"] { color: var(--accent-light); background: var(--selected); }
+  .settings-shortcuts { display: flex; flex-wrap: wrap; gap: 8px 14px; color: var(--muted); font-size: 12px; }
+  .settings-shortcuts kbd {
+    display: inline-block;
+    padding: 2px 5px;
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--surface-raised);
+    color: var(--text);
+    font: 600 11px/1.2 inherit;
+  }
 }
 
 @layer responsive {
@@ -1399,7 +1475,8 @@
     .playlist-link { gap: 6px; padding-inline: 5px; }
     .playlist-link .cover { width: 26px; height: 26px; }
     .titlebar, .navigation-tools { gap: 7px; }
-    .account-button { max-width: 132px; }
+    .account-button { max-width: 146px; min-height: 34px; }
+    .settings-toggle { width: 34px; height: 34px; }
     .window-controls button { width: 37px; }
     .main-content { padding-top: 16px; }
     .lyrics-stage { gap: 20px; padding-inline: 24px; }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, Captions, CaseSensitive, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Languages, ListMusic, LoaderCircle,
-  ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
+  ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Settings, Shuffle, SkipBack, SkipForward,
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
 import { audioQualities, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
@@ -12,9 +12,11 @@ import { lyricSources, useLyricHighlight, useLyrics, type LyricSource } from './
 import type { Player } from './player'
 import { clockTime } from './view-helpers'
 
-export function WindowTitleBar({ account, openAccount, children }: {
+export function WindowTitleBar({ account, openAccount, openSettings, settingsOpen, children }: {
   account: Account | null
   openAccount: () => void
+  openSettings: () => void
+  settingsOpen: boolean
   children: ReactNode
 }) {
   const [maximized, setMaximized] = useState(false)
@@ -36,9 +38,13 @@ export function WindowTitleBar({ account, openAccount, children }: {
   return <header className="titlebar">
     {children}
     <button className={'account-button' + (account ? ' signed-in' : '')} onClick={openAccount}>
-      {account ? <Cover url={account.avatar} /> : <UserRound size={15} />}
+      {account ? <Cover url={account.avatar} /> : <UserRound size={17} />}
       <span className="account-name">{account ? account.name : '扫码登录'}</span>
       {account?.isVip && <span className="account-vip">VIP</span>}
+    </button>
+    <button type="button" className={'icon-button settings-toggle' + (settingsOpen ? ' is-active' : '')}
+      title="设置" aria-label="设置" onClick={openSettings}>
+      <Settings size={18} />
     </button>
     <div className="window-controls" role="group" aria-label="窗口控制">
       <button aria-label="最小化" title="最小化" onClick={() => act('minimize')}><Minus size={17} /></button>

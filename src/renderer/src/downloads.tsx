@@ -30,13 +30,17 @@ export function useDownloads(
   const [preferredQuality, setPreferredQuality] = useState<AudioQuality | null>(readDownloadQuality)
   const quality = preferredQuality ?? fallbackQuality
 
+  function setQuality(next: AudioQuality) {
+    setPreferredQuality(next)
+    try { localStorage.setItem(downloadQualityKey, next) } catch { /* 无法持久化时仍继续使用当前选择。 */ }
+  }
+
   async function add(tracks: Track[], selectedQuality: AudioQuality = quality) {
     if (!accountId) {
       openLogin()
       return
     }
-    setPreferredQuality(selectedQuality)
-    try { localStorage.setItem(downloadQualityKey, selectedQuality) } catch { /* 无法持久化时仍继续下载。 */ }
+    setQuality(selectedQuality)
     const pending: Track[] = []
     for (const track of tracks) {
       if (active.current.has(track.id)) continue
@@ -82,7 +86,7 @@ export function useDownloads(
         : lastError || '下载失败')
   }
 
-  return { jobs, revision, quality, add }
+  return { jobs, revision, quality, setQuality, add }
 }
 
 export function DownloadSongButton({ track, signedIn, openLogin, downloads }: {

@@ -1,0 +1,111 @@
+import { FolderOpen, X } from 'lucide-react'
+import { audioQualities, type AudioQuality } from '../../shared/music'
+import type { useDownloads } from './downloads'
+import { ModalDialog } from './modal-dialog'
+import type { Player } from './player'
+import { MAX_FADE_SECONDS, MIN_FADE_SECONDS } from './player-logic'
+import { errorText } from './view-helpers'
+
+const qualityOrder = Object.keys(audioQualities) as AudioQuality[]
+
+function QualitySegment({ label, value, onChange }: {
+  label: string
+  value: AudioQuality
+  onChange: (next: AudioQuality) => void
+}) {
+  return (
+    <div className="settings-segment" role="group" aria-label={label}>
+      {qualityOrder.map(option => (
+        <button key={option} type="button" aria-pressed={option === value} onClick={() => onChange(option)}>
+          {audioQualities[option]}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function SettingsDialog({ player, downloads, notify, close }: {
+  player: Player
+  downloads: ReturnType<typeof useDownloads>
+  notify: (message: string) => void
+  close: () => void
+}) {
+  const percentage = ((player.fadeSeconds - MIN_FADE_SECONDS) / (MAX_FADE_SECONDS - MIN_FADE_SECONDS)) * 100
+
+  return (
+    <ModalDialog heading="settings-heading" className="settings-dialog" close={close}>
+      <div className="dialog-content settings-body">
+        <button type="button" className="icon-button modal-close" onClick={close} aria-label="关闭窗口">
+          <X size={20} />
+        </button>
+        <h2 id="settings-heading">设置</h2>
+
+        <section className="settings-group" aria-labelledby="settings-playback">
+          <h3 id="settings-playback">播放</h3>
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong>淡入淡出</strong>
+              <span>切歌、暂停与继续播放时平滑过渡音量</span>
+            </div>
+            <button type="button" role="switch" className={'settings-switch' + (player.fadeEnabled ? ' is-on' : '')}
+              aria-label="淡入淡出" aria-checked={player.fadeEnabled}
+              onClick={() => player.setFadeEnabled(!player.fadeEnabled)}>
+              <span />
+            </button>
+          </div>
+          <div className={'settings-row settings-slider-row' + (player.fadeEnabled ? '' : ' is-disabled')}>
+            <div className="settings-copy">
+              <strong>淡入淡出时长</strong>
+              <span>切歌渐入与曲尾渐出的持续时间</span>
+            </div>
+            <div className="settings-slider">
+              <input type="range" className="range" aria-label="淡入淡出时长"
+                min={MIN_FADE_SECONDS} max={MAX_FADE_SECONDS} step={0.5}
+                value={player.fadeSeconds} disabled={!player.fadeEnabled}
+                onChange={event => player.setFadeSeconds(Number(event.currentTarget.value))}
+                style={{ background: 'linear-gradient(to right, var(--accent) ' + percentage + '%, var(--range) ' + percentage + '%)' }} />
+              <output>{player.fadeSeconds.toFixed(1)} 秒</output>
+            </div>
+          </div>
+          <div className="settings-row settings-stack">
+            <div className="settings-copy">
+              <strong>播放音质</strong>
+              <span>实际返回音质取决于账号与曲目授权</span>
+            </div>
+            <QualitySegment label="播放音质" value={player.quality} onChange={player.changeQuality} />
+          </div>
+        </section>
+
+        <section className="settings-group" aria-labelledby="settings-download">
+          <h3 id="settings-download">下载</h3>
+          <div className="settings-row settings-stack">
+            <div className="settings-copy">
+              <strong>默认下载音质</strong>
+              <span>下载歌曲时默认高亮此音质</span>
+            </div>
+            <QualitySegment label="默认下载音质" value={downloads.quality} onChange={downloads.setQuality} />
+          </div>
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong>下载目录</strong>
+              <span>系统「下载 › 油条音乐」文件夹</span>
+            </div>
+            <button type="button" className="button secondary small"
+              onClick={() => void window.music.openDownloads().catch(reason => notify(errorText(reason)))}>
+              <FolderOpen size={15} /> 打开目录
+            </button>
+          </div>
+        </section>
+
+        <section className="settings-group" aria-labelledby="settings-shortcuts">
+          <h3 id="settings-shortcuts">快捷键</h3>
+          <div className="settings-shortcuts">
+            <span><kbd>Ctrl</kbd> + <kbd>K</kbd> 搜索</span>
+            <span><kbd>Space</kbd> 播放 / 暂停</span>
+            <span><kbd>Esc</kbd> 关闭歌词或弹窗</span>
+          </div>
+        </section>
+      </div>
+    </ModalDialog>
+  )
+}

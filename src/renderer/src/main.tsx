@@ -9,6 +9,7 @@ import { DownloadSongButton, DownloadsPage, useDownloads } from './downloads'
 import { usePreloadLyrics } from './lyrics'
 import { usePlayer } from './player'
 import { RecognizeDialog } from './recognize-dialog'
+import { SettingsDialog } from './settings-dialog'
 import { LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
 import { type Route, useNavigation } from './navigation'
@@ -41,6 +42,7 @@ function App() {
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false)
   const [recognizeOpen, setRecognizeOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [playlistRevision, setPlaylistRevision] = useState({ id: '', version: 0 })
 
   function libraryChanged(id: string, nextGroup?: Playlist['group']) {
@@ -149,7 +151,8 @@ function App() {
   const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
   const viewClass = 'application' + (lyricsOpen ? ' lyrics-open' : '') + (sidebarCollapsed ? ' sidebar-collapsed' : '')
   return <div className={viewClass} style={themeStyle}>
-    <WindowTitleBar account={account} openAccount={openLogin}>
+    <WindowTitleBar account={account} openAccount={openLogin}
+      openSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen}>
       <div className="navigation-tools">
         <button className="icon-button sidebar-toggle" title={sidebarLabel} aria-label={sidebarLabel}
           aria-expanded={!sidebarCollapsed} aria-controls="app-sidebar" onClick={() => setSidebarCollapsed(value => !value)}>
@@ -229,6 +232,7 @@ function App() {
         go({ kind: 'playlist', id: created.id, summary: created }, { fromHome: true })
       }} />}
     {recognizeOpen && <RecognizeDialog player={player} notify={notify} close={() => setRecognizeOpen(false)} />}
+    {settingsOpen && <SettingsDialog player={player} downloads={downloads} notify={notify} close={() => setSettingsOpen(false)} />}
   </div>
 }
 
