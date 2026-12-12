@@ -104,7 +104,7 @@ export function playlistOf(value: unknown, accountId?: string, inLibrary = false
   const id = upstreamId(playlist.id)
   if (!id) return null
   const trackCount = playlist.trackCount ?? playlist.trackNumber
-  const ownerId = upstreamId(record(playlist.creator).userId)
+  const ownerId = upstreamId(record(playlist.creator).userId) || upstreamId(playlist.userId)
   return {
     id,
     title: string(playlist.name) || '未命名歌单',

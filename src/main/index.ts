@@ -213,8 +213,15 @@ const endpoints: MusicApi = {
       name: title, privacy: isPrivate === true ? '10' : '0',
     }, auth)
     const body = bodyOf(response, '创建歌单失败，请稍后重试。')
+    const raw = record(body.playlist)
     const created = playlistOf(
-      body.playlist ?? { id: body.id, name: title, trackCount: 0, creator: { userId: account.id } },
+      {
+        ...raw,
+        id: raw.id ?? body.id,
+        name: string(raw.name) || title,
+        trackCount: raw.trackCount ?? 0,
+        userId: raw.userId ?? account.id,
+      },
       account.id,
     )
     if (!created) throw new Error('创建歌单失败，请稍后重试。')
