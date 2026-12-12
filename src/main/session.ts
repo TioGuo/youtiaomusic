@@ -3,7 +3,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, safeStorage } from 'electron'
 import type { Account, LoginCheck } from '../shared/music'
-import { accountOf, bodyOf, callNetease, list, record, string } from './netease'
+import { accountOf, bodyOf, callNetease, list, neteaseMedia, record, string, upstreamId } from './netease'
 
 let cookie: string | undefined
 let account: Account | null = null
@@ -19,6 +19,51 @@ function writeSession<Result>(write: () => Promise<Result>): Promise<Result> {
 }
 
 const sessionPath = () => join(app.getPath('userData'), 'netease-session.bin')
+
+function parseStoredSession(raw: string): { cookie?: string; account: Account | null } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { account: null }
+  if (!trimmed.startsWith('{')) return { cookie: trimmed, account: null }
+  try {
+    const parsed = record(JSON.parse(trimmed))
+    const savedCookie = string(parsed.cookie).trim()
+    const savedAccount = record(parsed.account)
+    const id = upstreamId(savedAccount.id)
+    const name = string(savedAccount.name)
+    return {
+      cookie: savedCookie || undefined,
+      account: id && name ? {
+        id,
+        name,
+        avatar: neteaseMedia(savedAccount.avatar),
+        isVip: savedAccount.isVip === true,
+      } : null,
+    }
+  } catch {
+    return { account: null }
+  }
+}
+
+async function saveStoredSession(nextCookie: string, nextAccount: Account, isValid: () => boolean): Promise<boolean> {
+  if (!await safeStorage.isAsyncEncryptionAvailable()) return false
+  const encrypted = await safeStorage.encryptStringAsync(JSON.stringify({ cookie: nextCookie, account: nextAccount }))
+  const target = sessionPath()
+  const pending = target + '.' + randomUUID() + '.tmp'
+  try {
+    await writeFile(pending, encrypted)
+    return await writeSession(async () => {
+      if (!isValid()) return false
+      await rename(pending, target)
+      if (!isValid()) {
+        await rm(target, { force: true })
+        return false
+      }
+      return true
+    })
+  } finally {
+    await rm(pending, { force: true }).catch(() => {})
+  }
+}
 
 function cookieFrom(response: Record<string, unknown>): string {
   const fromHeaders = list(response.cookie).map(value => string(value).split(';', 1)[0])
@@ -45,6 +90,7 @@ export function currentAccount(): Account | null {
 
 export async function session(): Promise<Account | null> {
   const generation = loginGeneration
+  let hasSavedProfile = Boolean(account)
   if (!cookie) {
     let encrypted: Buffer
     try {
@@ -55,20 +101,57 @@ export async function session(): Promise<Account | null> {
     }
     const decrypted = await safeStorage.decryptStringAsync(encrypted)
     if (generation !== loginGeneration) return account
-    cookie = decrypted.result || undefined
+    const stored = parseStoredSession(decrypted.result)
+    cookie = stored.cookie
+    if (stored.account) {
+      account = stored.account
+      hasSavedProfile = true
+    }
   }
   if (!cookie) return null
 
-  const response = await callNetease('user_account', {}, cookie)
+  let response: Record<string, unknown>
+  try {
+    response = await callNetease('user_account', {}, cookie)
+    if (Number(record(response.body).code ?? response.status) >= 500) {
+      await new Promise(resolve => setTimeout(resolve, 800))
+      response = await callNetease('user_account', {}, cookie)
+    }
+  } catch {
+    // 启动时若遇到瞬时断连或代理抖动，自动重试一次并保留本地登录态。
+    await new Promise(resolve => setTimeout(resolve, 800))
+    try {
+      response = await callNetease('user_account', {}, cookie)
+    } catch (retryError) {
+      if (generation !== loginGeneration) return account
+      if (account) return account
+      throw retryError
+    }
+  }
   if (generation !== loginGeneration) return account
   const body = record(response.body)
-  if ([301, 302, 401, 403].includes(Number(body.code ?? response.status))) {
+  const code = Number(body.code ?? response.status)
+  if ([301, 302, 401, 403].includes(code)) {
     await logout()
     return null
   }
+  if (response.status !== 200 || (body.code !== undefined && body.code !== 200)) {
+    if (account) return account
+    bodyOf(response)
+  }
 
-  account = accountOf(bodyOf(response))
-  if (!account) await logout()
+  const verified = accountOf(bodyOf(response))
+  if (!verified) {
+    await logout()
+    return null
+  }
+  const activeCookie = cookie
+  const changed = !hasSavedProfile || account?.id !== verified.id || account.name !== verified.name
+    || account.avatar !== verified.avatar || account.isVip !== verified.isVip
+  account = verified
+  if (changed && activeCookie) {
+    void saveStoredSession(activeCookie, verified, () => generation === loginGeneration && cookie === activeCookie).catch(() => {})
+  }
   return account
 }
 
@@ -114,26 +197,12 @@ export async function checkLogin(id: string): Promise<LoginCheck> {
   if (!await safeStorage.isAsyncEncryptionAvailable()) {
     throw new Error('本机加密存储暂不可用，请重试。')
   }
-  const encrypted = await safeStorage.encryptStringAsync(nextCookie)
-  const target = sessionPath()
-  const pending = target + '.' + issued.id + '.tmp'
-  try {
-    await writeFile(pending, encrypted)
-    return await writeSession(async () => {
-      if (login !== issued) return { status: 'expired' }
-      await rename(pending, target)
-      if (login !== issued) {
-        await rm(target, { force: true })
-        return { status: 'expired' }
-      }
-      cookie = nextCookie
-      account = nextAccount
-      login = null
-      return { status: 'authorized', account: nextAccount }
-    })
-  } finally {
-    await rm(pending, { force: true })
-  }
+  const saved = await saveStoredSession(nextCookie, nextAccount, () => login === issued)
+  if (!saved) return { status: 'expired' }
+  cookie = nextCookie
+  account = nextAccount
+  login = null
+  return { status: 'authorized', account: nextAccount }
 }
 
 export async function cancelLogin(id: string): Promise<void> {
