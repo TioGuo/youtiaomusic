@@ -890,22 +890,12 @@ function App() {
 
   useEffect(() => {
     let current = true
-    let retryTimer: ReturnType<typeof setTimeout> | undefined
     setSessionError('')
     void window.music.session().then(
       next => { if (current && next) setAccount(next) },
-      reason => {
-        if (!current) return
-        setSessionError(errorText(reason))
-        if (sessionAttempt < 2) {
-          retryTimer = setTimeout(() => setSessionAttempt(attempt => attempt + 1), 2500)
-        }
-      },
+      reason => { if (current) setSessionError(errorText(reason)) },
     )
-    return () => {
-      current = false
-      clearTimeout(retryTimer)
-    }
+    return () => { current = false }
   }, [sessionAttempt])
 
   useLayoutEffect(() => {

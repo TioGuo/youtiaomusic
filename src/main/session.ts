@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, safeStorage } from 'electron'
+import { restoreAccount } from './restore-account'
 import type { Account, LoginCheck } from '../shared/music'
 import { accountOf, bodyOf, callNetease, list, neteaseMedia, record, string, upstreamId } from './netease'
 
@@ -90,7 +91,6 @@ export function currentAccount(): Account | null {
 
 export async function session(): Promise<Account | null> {
   const generation = loginGeneration
-  let hasSavedProfile = Boolean(account)
   if (!cookie) {
     let encrypted: Buffer
     try {
@@ -103,54 +103,29 @@ export async function session(): Promise<Account | null> {
     if (generation !== loginGeneration) return account
     const stored = parseStoredSession(decrypted.result)
     cookie = stored.cookie
-    if (stored.account) {
-      account = stored.account
-      hasSavedProfile = true
-    }
+    if (cookie && stored.account) account = stored.account
   }
   if (!cookie) return null
 
-  let response: Record<string, unknown>
-  try {
-    response = await callNetease('user_account', {}, cookie)
-    if (Number(record(response.body).code ?? response.status) >= 500) {
-      await new Promise(resolve => setTimeout(resolve, 800))
-      response = await callNetease('user_account', {}, cookie)
-    }
-  } catch {
-    // 启动时若遇到瞬时断连或代理抖动，自动重试一次并保留本地登录态。
-    await new Promise(resolve => setTimeout(resolve, 800))
-    try {
-      response = await callNetease('user_account', {}, cookie)
-    } catch (retryError) {
-      if (generation !== loginGeneration) return account
-      if (account) return account
-      throw retryError
-    }
-  }
-  if (generation !== loginGeneration) return account
-  const body = record(response.body)
-  const code = Number(body.code ?? response.status)
-  if ([301, 302, 401, 403].includes(code)) {
-    await logout()
-    return null
-  }
-  if (response.status !== 200 || (body.code !== undefined && body.code !== 200)) {
-    if (account) return account
-    bodyOf(response)
-  }
-
-  const verified = accountOf(bodyOf(response))
+  const activeCookie = cookie
+  const isCurrent = () => generation === loginGeneration && cookie === activeCookie
+  const verified = await restoreAccount(async () => {
+    const response = await callNetease('user_account', {}, activeCookie)
+    const body = record(response.body)
+    const code = Number(body.code ?? response.status)
+    const profile = response.status === 200 && code === 200 ? accountOf(body) : null
+    return { code: code === 200 ? Number(response.status) : code, profile }
+  }, account, isCurrent)
+  if (!isCurrent()) return account
   if (!verified) {
     await logout()
     return null
   }
-  const activeCookie = cookie
-  const changed = !hasSavedProfile || account?.id !== verified.id || account.name !== verified.name
+  const changed = account?.id !== verified.id || account.name !== verified.name
     || account.avatar !== verified.avatar || account.isVip !== verified.isVip
   account = verified
-  if (changed && activeCookie) {
-    void saveStoredSession(activeCookie, verified, () => generation === loginGeneration && cookie === activeCookie).catch(() => {})
+  if (changed) {
+    void saveStoredSession(activeCookie, verified, isCurrent).catch(() => {})
   }
   return account
 }
