@@ -10,6 +10,7 @@ import {
   AccountDialog, BrandMark, Cover, LyricsView, PlayerBar, PlaylistGrid, StatusView, TrackList, WindowTitleBar,
 } from './components'
 import { DownloadSongButton, DownloadsPage, useDownloads } from './downloads'
+import { usePreloadLyrics } from './lyrics'
 import { usePlayer, type Player } from './player'
 import { LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
@@ -361,6 +362,7 @@ function App() {
   const [account, setAccount] = useState<Account | null>(null)
   const accountId = account?.id
   const player = usePlayer(accountId)
+  usePreloadLyrics(player.selected?.id, player.upNext?.id)
   const cover = player.selected?.cover
   const [theme, setTheme] = useState<string | null>(null)
   const [navigation, setNavigation] = useState<Navigation>({ routes: [{ kind: 'home' }], index: 0 })

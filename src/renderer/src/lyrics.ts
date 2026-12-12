@@ -236,6 +236,24 @@ function fillCommunityLyrics(community: SongLyrics, netease: SongLyrics): SongLy
 
 type Result = { data?: SongLyrics; error?: string }
 
+// 让主进程提前取回并缓存歌词，打开歌词页时复用同一个请求。
+export function usePreloadLyrics(current: string | undefined, next: string | undefined) {
+  useEffect(() => {
+    if (!current) return
+    void window.music.lyrics(current).catch(() => {})
+    void window.music.ttmlLyrics(current).catch(() => {})
+  }, [current])
+  useEffect(() => {
+    if (!next || next === current) return
+    // 稍后再取下一首，不和当前歌曲的播放地址抢网络。
+    const timer = setTimeout(() => {
+      void window.music.lyrics(next).catch(() => {})
+      void window.music.ttmlLyrics(next).catch(() => {})
+    }, 4000)
+    return () => clearTimeout(timer)
+  }, [current, next])
+}
+
 export function useLyrics(id: string | undefined, preference: LyricSource) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ id: string; attempt: number; netease?: Result; amll?: Result }>()
@@ -277,7 +295,8 @@ export function useLyrics(id: string | undefined, preference: LyricSource) {
   const amll = active?.amll
   const data = useMemo(() => {
     if (preference === 'netease') return netease?.data
-    if (!amll?.data) return preference === 'auto' && amll ? netease?.data : undefined
+    // 自动模式先显示网易云歌词，AMLL 到达后再替换。
+    if (!amll?.data) return preference === 'auto' ? netease?.data : undefined
     return netease?.data ? fillCommunityLyrics(amll.data, netease.data) : amll.data
   }, [amll, netease, preference])
   const loading = preference === 'auto' ? !amll || !netease : !(preference === 'amll' ? amll : netease)

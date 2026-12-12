@@ -359,6 +359,7 @@ export function usePlayer(accountId?: string) {
     queueError,
     retryQueue: () => { void completePlaylist() },
     selected: queue.entries[queue.index]?.track,
+    upNext: queue.entries[adjacentTrack(queue, mode, order, 1, true)]?.track,
     playlistTitle: queue.entries[queue.index]?.fromHistory ? '最近播放'
       : queue.index >= 0 && queue.index < queue.sourceEnd ? playlistTitle : undefined,
     status,
