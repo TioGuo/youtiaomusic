@@ -4,9 +4,11 @@ import type { useDownloads } from './downloads'
 import { ModalDialog } from './modal-dialog'
 import type { Player } from './player'
 import { MAX_FADE_SECONDS, MIN_FADE_SECONDS } from './player-logic'
+import { themePreferences, type ThemePreference } from './theme'
 import { errorText } from './view-helpers'
 
 const qualityOrder = Object.keys(audioQualities) as AudioQuality[]
+const themeOrder = Object.keys(themePreferences) as ThemePreference[]
 
 function QualitySegment({ label, value, onChange }: {
   label: string
@@ -24,9 +26,11 @@ function QualitySegment({ label, value, onChange }: {
   )
 }
 
-export function SettingsDialog({ player, downloads, notify, close }: {
+export function SettingsDialog({ player, downloads, theme, setTheme, notify, close }: {
   player: Player
   downloads: ReturnType<typeof useDownloads>
+  theme: ThemePreference
+  setTheme: (next: ThemePreference) => void
   notify: (message: string) => void
   close: () => void
 }) {
@@ -39,6 +43,23 @@ export function SettingsDialog({ player, downloads, notify, close }: {
           <X size={20} />
         </button>
         <h2 id="settings-heading">设置</h2>
+
+        <section className="settings-group" aria-labelledby="settings-appearance">
+          <h3 id="settings-appearance">外观</h3>
+          <div className="settings-row settings-stack">
+            <div className="settings-copy">
+              <strong>主题模式</strong>
+              <span>默认跟随 Windows 系统浅色 / 深色自动切换</span>
+            </div>
+            <div className="settings-segment settings-segment-3" role="group" aria-label="主题模式">
+              {themeOrder.map(option => (
+                <button key={option} type="button" aria-pressed={option === theme} onClick={() => setTheme(option)}>
+                  {themePreferences[option]}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
 
         <section className="settings-group" aria-labelledby="settings-playback">
           <h3 id="settings-playback">播放</h3>

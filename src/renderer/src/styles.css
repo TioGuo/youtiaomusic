@@ -27,6 +27,14 @@
     font-synthesis: none;
     -webkit-font-smoothing: antialiased;
   }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    color: #16161a;
+    background: #f6f6f7;
+    --text: #16161a;
+    --muted: #5c5c66;
+    --ink: #ffffff;
+  }
 
   *, *::before, *::after { box-sizing: border-box; }
   body { margin: 0; }
@@ -75,6 +83,7 @@
   .button.secondary:enabled:hover { background: var(--hover); }
   .button.secondary.is-saved { color: var(--accent-light); border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); }
   .button.secondary.danger-outline:enabled:hover { color: #ffb4ac; border-color: #c42b1c88; background: #c42b1c24; }
+  :root[data-theme="light"] .button.secondary.danger-outline:enabled:hover { color: #c42b1c; border-color: #c42b1c66; background: #c42b1c14; }
   .button.danger { background: #c42b1c; color: #fff; }
   .button.danger:enabled:hover { background: #dc3827; }
   .button.small { min-height: 34px; padding-inline: 12px; font-size: 12px; }
@@ -139,6 +148,21 @@
     grid-template: var(--titlebar-height) minmax(0, 1fr) var(--bar-height) / var(--sidebar-width) minmax(0, 1fr);
     height: 100dvh;
     overflow: hidden;
+  }
+  :root[data-theme="light"] .application {
+    --theme-tone: #e8e8ee;
+    --theme-seed: #16161a;
+    --background: color-mix(in srgb, var(--theme-tone) 6%, #f6f6f7);
+    --sidebar: color-mix(in srgb, var(--theme-tone) 9%, #ededf0);
+    --surface: color-mix(in srgb, var(--theme-tone) 5%, #ffffff);
+    --surface-raised: color-mix(in srgb, var(--theme-tone) 10%, #f3f3f6);
+    --hover: color-mix(in srgb, var(--theme-tone) 15%, #e5e5eb);
+    --selected: color-mix(in srgb, var(--theme-tone) 22%, #dedee7);
+    --line: color-mix(in srgb, var(--theme-tone) 14%, #dcdce3);
+    --line-strong: color-mix(in srgb, var(--theme-tone) 20%, #c0c0cb);
+    --range: color-mix(in srgb, var(--theme-tone) 18%, #c6c6d0);
+    --accent: color-mix(in srgb, var(--theme-seed) 54%, #141418);
+    --accent-light: color-mix(in srgb, var(--theme-seed) 42%, #141418);
   }
   .application.sidebar-collapsed { --sidebar-width: 0px; }
   .titlebar {
@@ -550,6 +574,21 @@
     content: "";
   }
   .hero-sleeve > svg { width: 36%; height: 36%; opacity: .65; }
+  :root[data-theme="light"] .hero {
+    background:
+      radial-gradient(ellipse at 82% 104%, color-mix(in srgb, var(--theme-tone) 26%, #d6d6df), transparent 56%),
+      linear-gradient(115deg, var(--surface), var(--surface-raised));
+  }
+  :root[data-theme="light"] .hero::after {
+    background: repeating-linear-gradient(135deg, #00000009 0 1px, transparent 1px 8px);
+  }
+  :root[data-theme="light"] .hero h1 { text-shadow: none; }
+  :root[data-theme="light"] .hero-sleeve,
+  :root[data-theme="light"] .hero-sleeve-back,
+  :root[data-theme="light"] .hero-record { box-shadow: 6px 12px 26px #00000024; }
+  :root[data-theme="light"] .hero-sleeve-back { border-color: #00000018; }
+  :root[data-theme="light"] .playlist-card .cover { box-shadow: 0 3px 11px #0000001c; }
+  :root[data-theme="light"] .playlist-heading > .cover { box-shadow: 0 9px 19px #0000001f; }
 
   .recommendations { margin-top: 27px; scroll-margin-top: 12px; }
   .section-title { display: flex; align-items: center; min-height: 36px; margin-bottom: 11px; }
@@ -807,6 +846,28 @@
   .now-title strong { font-size: 13px; }
   .now-playing-info > span { color: var(--muted); font-size: 11px; }
   .now-playing-info .play-error { color: #ffb4ac; }
+  :root[data-theme="light"] .now-playing-info .play-error { color: #c42b1c; }
+  :root[data-theme="light"] .song-notice { box-shadow: 0 10px 30px #0000001c; }
+  :root[data-theme="light"] .lyrics-toggle > .cover { border-color: var(--line); }
+  :root[data-theme="light"] .queue-popover,
+  :root[data-theme="light"] .player-options { box-shadow: 0 14px 40px #00000024; }
+  :root[data-theme="light"] .account-dialog { box-shadow: 0 20px 64px #0000002b; }
+  :root[data-theme="light"] .account-dialog::backdrop { background: #0000004d; }
+  :root[data-theme="light"] .lyrics-backdrop::after {
+    background: linear-gradient(110deg, #ffffffbf 0%, #f6f6f7de 70%, #f6f6f7f2);
+  }
+  :root[data-theme="light"] .lyrics-album > .cover {
+    border-color: var(--line-strong);
+    box-shadow: 0 20px 48px #00000026;
+  }
+  :root[data-theme="light"] .lyrics-options {
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    border: 1px solid var(--line);
+  }
+  :root[data-theme="light"] .lyrics-options > button { color: var(--muted); }
+  :root[data-theme="light"] .lyrics-options > button:enabled:hover { background: var(--hover); color: var(--text); }
+  :root[data-theme="light"] .lyrics-options > button[aria-pressed="true"] { background: var(--selected); color: var(--accent-light); }
+  :root[data-theme="light"] .lyrics-options > button[aria-pressed="true"]:hover { background: var(--hover); }
   .trial { flex: 0 0 auto; padding: 2px 4px; border-radius: 4px; background: var(--selected); color: var(--accent-light); font-size: 10px; }
   .transport { grid-column: 2; display: grid; gap: 7px; width: 100%; max-width: 540px; justify-self: center; }
   .transport-buttons {
@@ -1419,6 +1480,7 @@
     border-radius: 10px;
     background: var(--surface-raised);
   }
+  .settings-segment-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .settings-segment button {
     min-height: 30px;
     padding: 0 6px;

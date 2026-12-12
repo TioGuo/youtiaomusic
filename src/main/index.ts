@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, ipcMain, session as electronSession, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, session as electronSession, type IpcMainInvokeEvent } from 'electron'
 import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
 import { windowChannels } from '../shared/window'
 import { recognizeAudio } from './audio-match'
@@ -428,7 +428,7 @@ function openWindow() {
     height: 920,
     minWidth: 700,
     minHeight: 560,
-    backgroundColor: '#080808',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#080808' : '#f6f6f7',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

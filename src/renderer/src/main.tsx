@@ -10,6 +10,7 @@ import { usePreloadLyrics } from './lyrics'
 import { usePlayer } from './player'
 import { RecognizeDialog } from './recognize-dialog'
 import { SettingsDialog } from './settings-dialog'
+import { useColorScheme } from './theme'
 import { LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
 import { type Route, useNavigation } from './navigation'
@@ -33,6 +34,7 @@ function App() {
     keyword, setKeyword, searchInput, main, clearSearch, submitSearch,
   } = useNavigation()
   const [lyricsOpen, setLyricsOpen] = useState(false)
+  const colorScheme = useColorScheme()
   const theme = useCoverTheme(cover, nextCover, lyricsOpen)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const requestedLyrics = useRef(false)
@@ -232,7 +234,9 @@ function App() {
         go({ kind: 'playlist', id: created.id, summary: created }, { fromHome: true })
       }} />}
     {recognizeOpen && <RecognizeDialog player={player} notify={notify} close={() => setRecognizeOpen(false)} />}
-    {settingsOpen && <SettingsDialog player={player} downloads={downloads} notify={notify} close={() => setSettingsOpen(false)} />}
+    {settingsOpen && <SettingsDialog player={player} downloads={downloads}
+      theme={colorScheme.preference} setTheme={colorScheme.setPreference}
+      notify={notify} close={() => setSettingsOpen(false)} />}
   </div>
 }
 
