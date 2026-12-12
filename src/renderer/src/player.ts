@@ -7,7 +7,8 @@ import { errorText } from './view-helpers'
 import {
   adjacentTrack, appendQueue, clampFadeSeconds, createLatestRequest, DEFAULT_FADE_SECONDS, easeFade,
   effectivePlaybackMode, emptyQueue, endFadeFactor, extendQueue, moveQueue, pauseFadeDurationMs, playbackModes,
-  queueOrder, queueSections, reconcileShuffle, removeUpcoming, replaceQueue, replayQueue, type PlaybackMode, type Queue,
+  queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue, shuffleItems,
+  startTrackIndex, type PlaybackMode, type Queue,
 } from './player-logic'
 
 function readVolume(): number {
@@ -570,18 +571,23 @@ export function usePlayer(accountId?: string) {
     canPrevious,
     next: () => move(1),
     previous: () => move(-1),
-    playList(tracks: Track[], index: number, remainingIds: string[] = [], title?: string) {
-      if (!tracks[index]) return
+    playList(tracks: Track[], index: number | undefined, remainingIds: string[] = [], title?: string) {
+      const currentTrackId = currentQueue.current.entries[currentQueue.current.index]?.track.id
+      const avoidIndex = index === undefined && currentTrackId
+        ? tracks.findIndex(track => track.id === currentTrackId)
+        : -1
+      const startIndex = index ?? startTrackIndex(tracks.length, currentMode.current, Math.random, avoidIndex)
+      if (!tracks[startIndex]) return
       heartbeatRequests.invalidate()
       setHeartbeatLoading(false)
       playlistRequests.invalidate()
-      pendingTracks.current = remainingIds
+      pendingTracks.current = currentMode.current === 'shuffle' ? shuffleItems(remainingIds) : remainingIds
       setPlaylistTitle(title)
       setQueueError('')
       setHeartbeatMode(false)
-      updateQueue(replaceQueue(currentQueue.current, tracks, index))
-      void load(tracks[index])
-      if (remainingIds.length) void completePlaylist()
+      updateQueue(replaceQueue(currentQueue.current, tracks, startIndex))
+      void load(tracks[startIndex])
+      if (pendingTracks.current.length) void completePlaylist()
     },
     enqueue: (track: Track | Track[]) => updateQueue(appendQueue(currentQueue.current, track)),
     remove: (key: number) => {

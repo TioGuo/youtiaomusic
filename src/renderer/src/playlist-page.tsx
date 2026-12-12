@@ -5,6 +5,7 @@ import { Cover, StatusView, TrackList } from './components'
 import { DownloadQualityDialog, type useDownloads } from './downloads'
 import { resolveSelection } from './playlist-selection'
 import type { Player } from './player'
+import { startTrackIndex } from './player-logic'
 import { errorText } from './view-helpers'
 import { usePages, PageFooter } from './pagination'
 import type { Route } from './navigation'
@@ -27,14 +28,45 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
   const state = usePages(fetch)
   const playlist = state.pages[0]?.playlist ?? route.summary
   const tracks = useMemo(() => state.pages.flatMap(page => page.items), [state.pages])
-  const [busyAction, setBusyAction] = useState<'subscribe' | 'delete' | 'batch-save' | 'batch-remove' | 'resolve' | null>(null)
+  const [busyAction, setBusyAction] = useState<'play' | 'subscribe' | 'delete' | 'batch-save' | 'batch-remove' | 'resolve' | null>(null)
   const [dialog, setDialog] = useState<'create' | 'save' | 'download' | 'remove' | 'delete' | null>(null)
   const closeDialog = () => setDialog(null)
 
-  const play = (index: number) => player.playList(
-    tracks, index, state.pages[0]?.trackIds.slice(state.pages.length * PAGE_SIZE),
-    playlist?.group === 'liked' ? '我喜欢的音乐' : playlist?.title,
-  )
+  const remainingIds = state.pages[0]?.trackIds.slice(state.pages.length * PAGE_SIZE) ?? []
+  const playlistName = playlist?.group === 'liked' ? '我喜欢的音乐' : playlist?.title
+  const play = (index: number) => player.playList(tracks, index, remainingIds, playlistName)
+
+  async function playAll() {
+    if (!tracks.length || busyAction) return
+    if (player.mode !== 'shuffle' || !remainingIds.length) {
+      player.playList(tracks, undefined, remainingIds, playlistName)
+      return
+    }
+    const allIds = [...tracks.map(track => track.id), ...remainingIds]
+    const avoidIndex = player.selected ? allIds.indexOf(player.selected.id) : -1
+    const pick = startTrackIndex(allIds.length, 'shuffle', Math.random, avoidIndex)
+    if (pick < tracks.length) {
+      player.playList(tracks, pick, remainingIds, playlistName)
+      return
+    }
+    const offset = pick - tracks.length
+    const pickedId = remainingIds[offset]
+    setBusyAction('play')
+    try {
+      const [picked] = await window.music.playlistTracks([pickedId])
+      if (!mounted.current) return
+      if (picked) {
+        const rest = remainingIds.filter((_, index) => index !== offset)
+        player.playList([picked, ...tracks], 0, rest, playlistName)
+      } else {
+        player.playList(tracks, undefined, remainingIds, playlistName)
+      }
+    } catch {
+      if (mounted.current) player.playList(tracks, undefined, remainingIds, playlistName)
+    } finally {
+      if (mounted.current) setBusyAction(null)
+    }
+  }
   const canSubscribe = !!playlist && playlist.group !== 'liked' && playlist.group !== 'created'
   const editable = playlist?.group === 'created' || playlist?.group === 'liked'
   const saved = playlist?.group === 'saved'
@@ -183,8 +215,8 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
       </div>
     ) : (
       <div className="playlist-toolbar">
-        <button className="button primary" disabled={!tracks.length} onClick={() => play(0)}>
-          <Play size={17} fill="currentColor" /> 播放歌单
+        <button className="button primary" disabled={!tracks.length || busyAction !== null} onClick={() => { void playAll() }}>
+          {busyAction === 'play' ? <LoaderCircle size={17} className="spin" /> : <Play size={17} fill="currentColor" />} 播放歌单
         </button>
         {canSubscribe && <button className={'button secondary' + (saved ? ' is-saved' : '')}
           disabled={busyAction !== null} onClick={() => { void toggleSubscribe() }}>

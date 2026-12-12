@@ -4,7 +4,8 @@ import type { Track } from '../src/shared/music.ts'
 import {
   activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, clampFadeSeconds, createLatestRequest,
   easeFade, effectivePlaybackMode, emptyQueue, endFadeFactor, extendQueue, lyricWordProgress, moveQueue, parseLyrics,
-  pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue,
+  pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue,
+  replayQueue, shuffleItems, startTrackIndex,
 } from '../src/renderer/src/player-logic.ts'
 
 function song(id: string): Track {
@@ -66,6 +67,18 @@ test('playback modes handle the end of a list and keep manual next available on 
   assert.equal(effectivePlaybackMode('repeat', true), 'loop')
   assert.equal(effectivePlaybackMode('shuffle', true), 'loop')
   assert.equal(effectivePlaybackMode('sequential', false), 'sequential')
+})
+
+test('shuffle start index picks randomly and avoids immediate repeat while non-shuffle starts at zero', () => {
+  assert.equal(startTrackIndex(0, 'shuffle'), -1)
+  assert.equal(startTrackIndex(1, 'shuffle'), 0)
+  assert.equal(startTrackIndex(10, 'sequential', () => 0.9), 0)
+  assert.equal(startTrackIndex(10, 'loop', () => 0.9), 0)
+  assert.equal(startTrackIndex(10, 'repeat', () => 0.9), 0)
+  assert.equal(startTrackIndex(10, 'shuffle', () => 0.5), 5)
+  assert.equal(startTrackIndex(3, 'shuffle', () => 0, 0), 1)
+  assert.equal(startTrackIndex(3, 'shuffle', () => 0.99, 2), 1)
+  assert.deepEqual(shuffleItems(['a', 'b', 'c'], () => 0), ['b', 'c', 'a'])
 })
 
 test('audio fade helpers clamp duration and compute smooth ramp factors', () => {

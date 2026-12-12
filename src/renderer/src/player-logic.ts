@@ -49,6 +49,32 @@ export function effectivePlaybackMode(mode: PlaybackMode, heartbeat: boolean): P
   return heartbeat ? 'loop' : mode
 }
 
+export function startTrackIndex(
+  count: number,
+  mode: PlaybackMode,
+  random = Math.random,
+  avoidIndex = -1,
+): number {
+  if (count <= 0) return -1
+  if (mode !== 'shuffle' || count === 1) return 0
+  if (avoidIndex >= 0 && avoidIndex < count) {
+    const pick = Math.floor(random() * (count - 1))
+    return pick >= avoidIndex ? pick + 1 : pick
+  }
+  return Math.floor(random() * count)
+}
+
+export function shuffleItems<Item>(items: readonly Item[], random = Math.random): Item[] {
+  const result = [...items]
+  for (let index = result.length - 1; index > 0; index--) {
+    const other = Math.floor(random() * (index + 1))
+    const current = result[index]
+    result[index] = result[other]
+    result[other] = current
+  }
+  return result
+}
+
 export const DEFAULT_FADE_SECONDS = 1.5
 export const MIN_FADE_SECONDS = 0.5
 export const MAX_FADE_SECONDS = 6

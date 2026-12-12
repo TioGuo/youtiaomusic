@@ -134,7 +134,7 @@ export function DailyPage({ daily, signedIn, player, retry, back, openLogin }: {
       : daily.loading ? <StatusView text="正在加载每日推荐" loading />
         : daily.error ? <StatusView text={daily.error} retry={retry} />
           : daily.tracks.length ? <>
-            <button className="button primary playlist-play" onClick={() => play(0)}>
+            <button className="button primary playlist-play" onClick={() => player.playList(daily.tracks, undefined, [], '每日推荐')}>
               <Play size={17} fill="currentColor" /> 播放全部
             </button>
             <TrackList tracks={daily.tracks} player={player} onPlay={play} />
