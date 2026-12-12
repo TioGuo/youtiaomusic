@@ -28,10 +28,8 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
   const playlist = state.pages[0]?.playlist ?? route.summary
   const tracks = useMemo(() => state.pages.flatMap(page => page.items), [state.pages])
   const [busyAction, setBusyAction] = useState<'subscribe' | 'delete' | 'batch-save' | 'batch-remove' | 'resolve' | null>(null)
-  const [creatingTarget, setCreatingTarget] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [batchSaveOpen, setBatchSaveOpen] = useState(false)
-  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false)
+  const [dialog, setDialog] = useState<'create' | 'save' | 'remove' | 'delete' | null>(null)
+  const closeDialog = () => setDialog(null)
 
   const play = (index: number) => player.playList(
     tracks, index, state.pages[0]?.trackIds.slice(state.pages.length * PAGE_SIZE),
@@ -44,6 +42,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
   const {
     selecting, startSelection, exitSelection, selected, selectedIds, allSelected, toggleTrack, toggleAll,
   } = usePlaylistSelection(tracks, trackIds, !!busyAction)
+  const selectionDisabled = !selected.length || busyAction !== null
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -90,7 +89,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
     } catch (reason) {
       notify(errorText(reason))
     } finally {
-      setBatchSaveOpen(false)
+      closeDialog()
       onLibraryChanged(target.id)
       setBusyAction(null)
     }
@@ -106,7 +105,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
     } catch (reason) {
       notify(errorText(reason))
     } finally {
-      setConfirmRemoveOpen(false)
+      closeDialog()
       if (playlist.group === 'liked') onLikesChanged()
       onLibraryChanged(playlist.id)
       setBusyAction(null)
@@ -137,7 +136,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
     setBusyAction('delete')
     try {
       await window.music.deletePlaylist(playlist.id)
-      setConfirmDelete(false)
+      closeDialog()
       onDeleted(playlist)
     } catch (reason) {
       notify(errorText(reason))
@@ -162,20 +161,20 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
           <Check size={15} /> {allSelected ? '取消全选' : state.hasMore && !trackIds?.length ? '全选已加载' : '全选'}
         </button>
         <span className="batch-count" role="status">{busyAction === 'resolve' ? '正在加载歌曲…' : '已选 ' + selected.length + ' 首'}</span>
-        <button type="button" className="button secondary small" disabled={!selected.length || busyAction !== null}
+        <button type="button" className="button secondary small" disabled={selectionDisabled}
           onClick={() => void processSelection('enqueue')}>
           <Plus size={15} /> 加入队列
         </button>
-        <button type="button" className="button secondary small" disabled={!selected.length || busyAction !== null}
-          onClick={() => signedIn ? setBatchSaveOpen(true) : openLogin()}>
+        <button type="button" className="button secondary small" disabled={selectionDisabled}
+          onClick={() => signedIn ? setDialog('save') : openLogin()}>
           <ListPlus size={15} /> 收藏到歌单
         </button>
-        <button type="button" className="button secondary small" disabled={!selected.length || busyAction !== null}
+        <button type="button" className="button secondary small" disabled={selectionDisabled}
           onClick={() => void processSelection('download')}>
           <Download size={15} /> 下载
         </button>
         {editable && <button type="button" className="button secondary small danger-outline"
-          disabled={!selected.length || busyAction !== null} onClick={() => setConfirmRemoveOpen(true)}>
+          disabled={selectionDisabled} onClick={() => setDialog('remove')}>
           <Trash2 size={14} /> 从歌单移除
         </button>}
         <button type="button" className="button secondary small batch-done" disabled={busyAction !== null} onClick={exitSelection}>
@@ -199,7 +198,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
           <ListChecks size={16} /> 批量管理
         </button>}
         {playlist.group === 'created' && <button className="button secondary danger-outline"
-          disabled={busyAction !== null} onClick={() => setConfirmDelete(true)}>
+          disabled={busyAction !== null} onClick={() => setDialog('delete')}>
           <Trash2 size={15} /> 删除歌单
         </button>}
       </div>
@@ -209,21 +208,20 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
           selection={selecting ? { selected: selectedIds, onToggle: toggleTrack } : undefined} />
       : !state.error && !state.loading && !state.hasMore && <StatusView text="这个歌单里还没有歌曲" icon={<ListMusic size={24} />} />}
     <PageFooter {...state} />
-    {batchSaveOpen && <BatchSaveDialog count={selected.length} busy={busyAction === 'batch-save'}
-      openCreate={() => setCreatingTarget(true)} choose={target => { void batchSaveTo(target) }} close={() => setBatchSaveOpen(false)} />}
-    {creatingTarget && <CreatePlaylistDialog close={() => setCreatingTarget(false)}
+    {dialog === 'save' && <BatchSaveDialog count={selected.length} busy={busyAction === 'batch-save'}
+      openCreate={() => setDialog('create')} choose={target => { void batchSaveTo(target) }} close={closeDialog} />}
+    {dialog === 'create' && <CreatePlaylistDialog close={closeDialog}
       onCreated={created => {
-        setCreatingTarget(false)
-        setBatchSaveOpen(true)
+        setDialog('save')
         void batchSaveTo(created)
       }} />}
-    {confirmRemoveOpen && playlist && <ConfirmDialog title="从歌单移除歌曲"
+    {dialog === 'remove' && playlist && <ConfirmDialog title="从歌单移除歌曲"
       description={'确定从「' + (playlist.group === 'liked' ? '我喜欢的音乐' : playlist.title) + '」移除选中的 ' + selected.length + ' 首歌曲吗？'}
       confirmLabel="移除" danger busy={busyAction === 'batch-remove'}
-      onConfirm={() => { void removeSelectedTracks() }} onClose={() => setConfirmRemoveOpen(false)} />}
-    {confirmDelete && playlist && <ConfirmDialog title="删除歌单"
+      onConfirm={() => { void removeSelectedTracks() }} onClose={closeDialog} />}
+    {dialog === 'delete' && playlist && <ConfirmDialog title="删除歌单"
       description={'确定删除歌单「' + playlist.title + '」吗？删除后无法恢复。'}
       confirmLabel="删除歌单" danger busy={busyAction === 'delete'}
-      onConfirm={() => { void removePlaylist() }} onClose={() => setConfirmDelete(false)} />}
+      onConfirm={() => { void removePlaylist() }} onClose={closeDialog} />}
   </section>
 }
