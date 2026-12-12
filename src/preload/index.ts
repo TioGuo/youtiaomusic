@@ -18,6 +18,7 @@ const music: MusicApi = {
   logout: () => ipcRenderer.invoke(channels.logout),
   likedIds: () => ipcRenderer.invoke(channels.likedIds),
   setLiked: (id, liked) => ipcRenderer.invoke(channels.setLiked, id, liked),
+  addToPlaylist: (playlistId, trackId) => ipcRenderer.invoke(channels.addToPlaylist, playlistId, trackId),
   downloadSong: (id, quality) => ipcRenderer.invoke(channels.downloadSong, id, quality),
   downloads: () => ipcRenderer.invoke(channels.downloads),
   openDownloads: () => ipcRenderer.invoke(channels.openDownloads),

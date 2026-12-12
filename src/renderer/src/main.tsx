@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDown, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Download, Heart, House,
-  ListMusic, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, UserRound, X,
+  ListMusic, ListPlus, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, UserRound, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type ArtistCredit, type Playlist, type SearchKind, type Track } from '../../shared/music'
 import {
@@ -302,6 +302,25 @@ function SidebarPlaylists({ activeId, open, shortcut }: {
   </>
 }
 
+function PlaylistChoices({ choose }: { choose: (playlist: Playlist) => void }) {
+  const library = usePages(window.music.library)
+  const created = library.pages.flatMap(page => page.items).filter(playlist => playlist.group === 'created')
+  return <div className="queue-body">
+    {created.map(playlist => <div className="queued-track" key={playlist.id}>
+      <button className="queued-main" title={playlist.title} popoverTarget="save-playlist" popoverTargetAction="hide"
+        onClick={() => choose(playlist)}>
+        <Cover url={playlist.cover} />
+        <span><strong>{playlist.title}</strong>
+          {playlist.trackCount !== null && <small>{playlist.trackCount} 首歌曲</small>}
+        </span>
+      </button>
+    </div>)}
+    {!created.length && !library.loading && !library.error && !library.hasMore &&
+      <p className="queue-empty">请先在网易云音乐创建歌单</p>}
+    <PageFooter {...library} />
+  </div>
+}
+
 function App() {
   const [account, setAccount] = useState<Account | null>(null)
   const accountId = account?.id
@@ -317,6 +336,21 @@ function App() {
   const requestedLyrics = useRef(false)
   const { notice, notify } = useNotice()
   const likes = useLikedSongs(accountId, openLogin, notify)
+  const [saving, setSaving] = useState(false)
+  const [playlistRevision, setPlaylistRevision] = useState({ id: '', version: 0 })
+  async function saveSong(playlist: Playlist, track: Track) {
+    if (saving) return
+    setSaving(true)
+    try {
+      const result = await window.music.addToPlaylist(playlist.id, track.id)
+      notify(result === 'exists' ? '歌曲已在「' + playlist.title + '」中' : '已收藏到「' + playlist.title + '」')
+      setPlaylistRevision(previous => ({ id: playlist.id, version: previous.version + 1 }))
+    } catch (reason) {
+      notify(errorText(reason))
+    } finally {
+      setSaving(false)
+    }
+  }
   const downloads = useDownloads(!!accountId, openLogin, notify)
   const [dailyResult, setDailyResult] = useState<(DailyRecommendations & { accountId: string }) | null>(null)
   const [dailyAttempt, setDailyAttempt] = useState(0)
@@ -557,7 +591,8 @@ function App() {
               back={() => moveHistory(-1)} retry={() => setDailyAttempt(attempt => attempt + 1)} />}
             {route.kind === 'search' && <SearchPage query={route.query} kind={route.type} setKind={setSearchKind}
               player={player} open={open} openArtist={openArtist} />}
-            {route.kind === 'playlist' && <PlaylistPage key={route.summary?.group === 'liked' ? likes.revision : undefined}
+            {route.kind === 'playlist' && <PlaylistPage key={route.summary?.group === 'liked' ? likes.revision
+              : route.id === playlistRevision.id ? playlistRevision.version : undefined}
               route={route} player={player} back={() => moveHistory(-1)} />}
             {route.kind === 'artist' && <ArtistPage route={route} player={player} back={() => moveHistory(-1)} />}
             {route.kind === 'downloads' && <DownloadsPage downloads={downloads} notify={notify} />}
@@ -572,11 +607,41 @@ function App() {
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist}
       songActions={<>
         <LikeSongButton track={player.selected} likes={likes} />
+        {player.selected && <SaveSongButton key={accountId} track={player.selected} signedIn={!!accountId}
+          openLogin={openLogin} saving={saving} save={saveSong} />}
         <DownloadSongButton track={player.selected} quality={player.quality} downloads={downloads} />
       </>} />
     <div className="song-notice" role="status" hidden={!notice}>{notice}</div>
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
   </div>
+}
+
+function SaveSongButton({ track, signedIn, openLogin, saving, save }: {
+  track: Track
+  signedIn: boolean
+  openLogin: () => void
+  saving: boolean
+  save: (playlist: Playlist, track: Track) => void
+}) {
+  // 打开时固定要收藏的歌曲，选歌单途中自动切歌也不改变收藏目标。
+  const [target, setTarget] = useState<Track>()
+  return <>
+    <button className="icon-button" title="收藏到歌单" aria-label="收藏到歌单" disabled={saving}
+      popoverTarget={signedIn ? 'save-playlist' : undefined} onClick={signedIn ? undefined : openLogin}>
+      {saving ? <LoaderCircle size={17} className="spin" /> : <ListPlus size={18} />}
+    </button>
+    {signedIn && <section id="save-playlist" className="queue-popover" popover="auto" role="dialog" aria-label="收藏到歌单"
+      onBeforeToggle={event => { if (event.newState === 'open') setTarget(track) }}
+      onToggle={event => { if (!event.currentTarget.matches(':popover-open')) setTarget(undefined) }}>
+      <header className="queue-header">
+        <h2>收藏到歌单</h2><span title={target?.title}>{target?.title}</span>
+        <button className="icon-button" aria-label="关闭歌单选择" popoverTarget="save-playlist" popoverTargetAction="hide">
+          <X size={18} />
+        </button>
+      </header>
+      {target && <PlaylistChoices choose={playlist => save(playlist, target)} />}
+    </section>}
+  </>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

@@ -136,6 +136,31 @@ const endpoints: MusicApi = {
     const response = await callNetease('like', { id: idOf(id), like: String(liked) }, auth)
     bodyOf(response, '更新喜欢状态失败，请稍后重试。')
   },
+  async addToPlaylist(playlistId, trackId) {
+    const auth = currentCookie()
+    const account = currentAccount()
+    if (!account || !auth) throw new Error('请先登录网易云音乐。')
+    const pid = idOf(playlistId)
+    const songId = idOf(trackId)
+    // 写入前重新核对归属及完整曲目列表，避免把收藏他人的歌单当作可编辑歌单。
+    const info = await callNetease('playlist_detail', { id: pid, timestamp: Date.now() }, auth)
+    const raw = record(bodyOf(info).playlist)
+    const playlist = playlistOf(raw, account.id)
+    if (playlist?.id !== pid || playlist.group !== 'created') throw new Error('只能添加到自己创建的歌单。')
+    if (list(raw.trackIds ?? raw.tracks).some(item => upstreamId(record(item).id) === songId)) return 'exists'
+    if (auth !== currentCookie()) throw new Error('登录状态已变化，请重新选择歌单。')
+    const response = await callNetease('playlist_tracks', {
+      op: 'add', pid, tracks: songId, timestamp: Date.now(),
+    }, auth)
+    // API Enhanced 成功时可能在 body 中再包装一层请求结果。
+    const outer = record(response.body)
+    const body = record(outer.body ?? outer)
+    if (response.status !== 200 || body.code !== 200) {
+      if (body.code === 502 && /已存在|已经在/.test(string(body.message ?? body.msg))) return 'exists'
+      throw new Error('收藏到歌单失败，请稍后重试。')
+    }
+    return 'added'
+  },
   downloads,
   openDownloads,
   revealDownload,
