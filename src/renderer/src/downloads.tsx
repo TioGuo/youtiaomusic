@@ -1,21 +1,42 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Download, FolderOpen, LoaderCircle, Tags } from 'lucide-react'
-import type { AudioQuality, DownloadedSong, Track } from '../../shared/music'
+import { Check, Download, FolderOpen, LoaderCircle, Tags, X } from 'lucide-react'
+import { audioQualities, type AudioQuality, type DownloadedSong, type Track } from '../../shared/music'
 import { StatusView } from './components'
+import { ModalDialog } from './modal-dialog'
 import { errorText } from './view-helpers'
 
-export function useDownloads(accountId: string | undefined, openLogin: () => void, notify: (message: string) => void) {
+const downloadQualityKey = 'youtiao-download-quality'
+const qualityOrder = Object.keys(audioQualities) as AudioQuality[]
+
+function readDownloadQuality(): AudioQuality | null {
+  try {
+    const value = localStorage.getItem(downloadQualityKey)
+    if (value && Object.hasOwn(audioQualities, value)) return value as AudioQuality
+  } catch { /* 无法读取存储时沿用当前播放音质。 */ }
+  return null
+}
+
+export function useDownloads(
+  accountId: string | undefined,
+  openLogin: () => void,
+  notify: (message: string) => void,
+  fallbackQuality: AudioQuality,
+) {
   const active = useRef(new Set<string>())
   const currentAccount = useRef(accountId)
   useLayoutEffect(() => { currentAccount.current = accountId }, [accountId])
   const [jobs, setJobs] = useState<Track[]>([])
   const [revision, setRevision] = useState(0)
+  const [preferredQuality, setPreferredQuality] = useState<AudioQuality | null>(readDownloadQuality)
+  const quality = preferredQuality ?? fallbackQuality
 
-  async function add(tracks: Track[], quality: AudioQuality) {
+  async function add(tracks: Track[], selectedQuality: AudioQuality = quality) {
     if (!accountId) {
       openLogin()
       return
     }
+    setPreferredQuality(selectedQuality)
+    try { localStorage.setItem(downloadQualityKey, selectedQuality) } catch { /* 无法持久化时仍继续下载。 */ }
     const pending: Track[] = []
     for (const track of tracks) {
       if (active.current.has(track.id)) continue
@@ -26,8 +47,9 @@ export function useDownloads(accountId: string | undefined, openLogin: () => voi
       notify('所选歌曲已在下载队列中')
       return
     }
+    const qualityLabel = audioQualities[selectedQuality]
     setJobs(current => [...current, ...pending])
-    if (tracks.length > 1) notify('已开始下载 ' + pending.length + ' 首歌曲')
+    if (tracks.length > 1) notify('已开始以「' + qualityLabel + '」下载 ' + pending.length + ' 首歌曲')
     let succeeded = 0
     let lastError = ''
     for (const [index, track] of pending.entries()) {
@@ -39,7 +61,7 @@ export function useDownloads(accountId: string | undefined, openLogin: () => voi
         return
       }
       try {
-        await window.music.downloadSong(track.id, quality)
+        await window.music.downloadSong(track.id, selectedQuality)
         succeeded++
         setRevision(value => value + 1)
       } catch (reason) {
@@ -50,30 +72,73 @@ export function useDownloads(accountId: string | undefined, openLogin: () => voi
       }
     }
     if (tracks.length === 1) {
-      notify(succeeded ? '已保存到「下载 › 油条音乐」' : lastError)
+      notify(succeeded ? '已按「' + qualityLabel + '」保存到「下载 › 油条音乐」' : lastError)
       return
     }
     notify(succeeded === pending.length
-      ? '已下载 ' + succeeded + ' 首歌曲到「下载 › 油条音乐」'
+      ? '已按「' + qualityLabel + '」下载 ' + succeeded + ' 首歌曲到「下载 › 油条音乐」'
       : succeeded > 0
         ? '已下载 ' + succeeded + '/' + pending.length + ' 首（' + lastError + '）'
         : lastError || '下载失败')
   }
 
-  return { jobs, revision, add }
+  return { jobs, revision, quality, add }
 }
 
-export function DownloadSongButton({ track, quality, downloads }: {
+export function DownloadSongButton({ track, signedIn, openLogin, downloads }: {
   track: Track | undefined
-  quality: AudioQuality
+  signedIn: boolean
+  openLogin: () => void
   downloads: ReturnType<typeof useDownloads>
 }) {
+  // 打开时固定要下载的歌曲，选音质途中切歌不改变下载目标。
+  const [target, setTarget] = useState<Track>()
   const pending = !!track && downloads.jobs.some(job => job.id === track.id)
-  const label = pending ? '正在下载' : '下载这首歌'
-  return <button className="icon-button download-song" title={label} aria-label={label} disabled={!track || pending}
-    onClick={() => track && void downloads.add([track], quality)}>
-    {pending ? <LoaderCircle size={17} className="spin" /> : <Download size={17} />}
-  </button>
+  const label = pending ? '正在下载' : '下载这首歌（选择音质）'
+  return <>
+    <button className="icon-button download-song" title={label} aria-label={label} disabled={!track || pending}
+      popoverTarget={signedIn && track ? 'download-quality' : undefined}
+      onClick={signedIn ? undefined : openLogin}>
+      {pending ? <LoaderCircle size={17} className="spin" /> : <Download size={17} />}
+    </button>
+    {signedIn && <section id="download-quality" className="player-options" popover="auto" aria-label="下载音质" role="group"
+      onBeforeToggle={event => { if (event.newState === 'open') setTarget(track) }}
+      onToggle={event => { if (!event.currentTarget.matches(':popover-open')) setTarget(undefined) }}>
+      <h2>下载音质</h2>
+      {qualityOrder.map(option => <button key={option} aria-pressed={option === downloads.quality}
+        popoverTarget="download-quality" popoverTargetAction="hide"
+        onClick={() => target && void downloads.add([target], option)}>
+        {audioQualities[option]}{option === downloads.quality && <Check size={15} aria-hidden="true" />}
+      </button>)}
+    </section>}
+  </>
+}
+
+export function DownloadQualityDialog({ count, quality, busy, choose, close }: {
+  count: number
+  quality: AudioQuality
+  busy: boolean
+  choose: (quality: AudioQuality) => void
+  close: () => void
+}) {
+  return (
+    <ModalDialog heading="download-quality-heading" className="download-quality-dialog" close={close} busy={busy}>
+      <div className="dialog-content dialog-form">
+        <button type="button" className="icon-button modal-close" disabled={busy} onClick={close} aria-label="关闭窗口">
+          <X size={20} />
+        </button>
+        <h2 id="download-quality-heading">选择下载音质</h2>
+        <p>将为选中的 {count} 首歌曲下载所选音质</p>
+        <div className="download-quality-choices" role="group" aria-label="下载音质">
+          {qualityOrder.map(option => <button key={option} type="button" disabled={busy}
+            aria-pressed={option === quality} onClick={() => choose(option)}>
+            <span>{audioQualities[option]}</span>
+            {option === quality && <Check size={15} aria-hidden="true" />}
+          </button>)}
+        </div>
+      </div>
+    </ModalDialog>
+  )
 }
 
 function fileSize(bytes: number) {

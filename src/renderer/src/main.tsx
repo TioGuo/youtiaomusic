@@ -60,7 +60,7 @@ function App() {
       setSaving(false)
     }
   }
-  const downloads = useDownloads(accountId, openLogin, notify)
+  const downloads = useDownloads(accountId, openLogin, notify, player.quality)
   const { daily, discovery, retryDaily, retryDiscovery } = useRecommendations(accountId, route.kind)
   const [accountOpen, setAccountOpen] = useState(false)
   const [sessionError, setSessionError] = useState('')
@@ -191,7 +191,7 @@ function App() {
         <LikeSongButton track={player.selected} likes={likes} />
         {player.selected && <SaveSongButton key={accountId + ':' + libraryRevision} track={player.selected} signedIn={!!accountId}
           openLogin={openLogin} openCreate={() => setCreatePlaylistOpen(true)} saving={saving} save={saveSong} />}
-        <DownloadSongButton track={player.selected} quality={player.quality} downloads={downloads} />
+        <DownloadSongButton track={player.selected} signedIn={!!accountId} openLogin={openLogin} downloads={downloads} />
       </>} />
     <div className="song-notice" role="status" hidden={!notice}>{notice}</div>
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}

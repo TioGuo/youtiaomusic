@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, Download, Heart, ListChecks, ListMusic, ListPlus, LoaderCircle, Play, Plus, Trash2 } from 'lucide-react'
-import { PAGE_SIZE, type Playlist } from '../../shared/music'
+import { PAGE_SIZE, type AudioQuality, type Playlist } from '../../shared/music'
 import { Cover, StatusView, TrackList } from './components'
-import type { useDownloads } from './downloads'
+import { DownloadQualityDialog, type useDownloads } from './downloads'
 import { resolveSelection } from './playlist-selection'
 import type { Player } from './player'
 import { errorText } from './view-helpers'
@@ -28,7 +28,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
   const playlist = state.pages[0]?.playlist ?? route.summary
   const tracks = useMemo(() => state.pages.flatMap(page => page.items), [state.pages])
   const [busyAction, setBusyAction] = useState<'subscribe' | 'delete' | 'batch-save' | 'batch-remove' | 'resolve' | null>(null)
-  const [dialog, setDialog] = useState<'create' | 'save' | 'remove' | 'delete' | null>(null)
+  const [dialog, setDialog] = useState<'create' | 'save' | 'download' | 'remove' | 'delete' | null>(null)
   const closeDialog = () => setDialog(null)
 
   const play = (index: number) => player.playList(
@@ -49,7 +49,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
     return () => { mounted.current = false }
   }, [])
 
-  async function processSelection(action: 'enqueue' | 'download') {
+  async function processSelection(action: 'enqueue' | 'download', downloadQuality?: AudioQuality) {
     if (!selected.length || busyAction) return
     if (action === 'download' && !signedIn) {
       openLogin()
@@ -67,7 +67,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
         player.enqueue(songs)
         notify('已将 ' + songs.length + ' 首歌曲加入队列')
       } else {
-        void downloads.add(songs, player.quality)
+        void downloads.add(songs, downloadQuality ?? downloads.quality)
       }
       exitSelection()
     } catch (reason) {
@@ -170,7 +170,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
           <ListPlus size={15} /> 收藏到歌单
         </button>
         <button type="button" className="button secondary small" disabled={selectionDisabled}
-          onClick={() => void processSelection('download')}>
+          onClick={() => signedIn ? setDialog('download') : openLogin()}>
           <Download size={15} /> 下载
         </button>
         {editable && <button type="button" className="button secondary small danger-outline"
@@ -215,6 +215,12 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
         setDialog('save')
         void batchSaveTo(created)
       }} />}
+    {dialog === 'download' && <DownloadQualityDialog count={selected.length} quality={downloads.quality}
+      busy={busyAction === 'resolve'}
+      choose={quality => {
+        closeDialog()
+        void processSelection('download', quality)
+      }} close={closeDialog} />}
     {dialog === 'remove' && playlist && <ConfirmDialog title="从歌单移除歌曲"
       description={'确定从「' + (playlist.group === 'liked' ? '我喜欢的音乐' : playlist.title) + '」移除选中的 ' + selected.length + ' 首歌曲吗？'}
       confirmLabel="移除" danger busy={busyAction === 'batch-remove'}
