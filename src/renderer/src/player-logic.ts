@@ -3,6 +3,7 @@ import type { Track } from '../../shared/music'
 export interface QueueEntry {
   key: number
   track: Track
+  fromHistory?: boolean
 }
 
 export interface Queue {
@@ -13,6 +14,26 @@ export interface Queue {
 }
 
 export const emptyQueue: Queue = { entries: [], index: -1, nextKey: 1, sourceEnd: 0 }
+
+export function recordPlay(recent: Track[], track: Track): Track[] {
+  if (recent[0] === track) return recent
+  return [track, ...recent.filter(item => item.id !== track.id)].slice(0, 100)
+}
+
+export function replayQueue(queue: Queue, track: Track): Queue {
+  const existing = queue.entries.findIndex(entry => entry.track.id === track.id)
+  if (existing >= 0) return moveQueue(queue, existing)
+
+  // 跨歌单重听时插入当前曲目之后，保留原本的待播歌曲和尚未加载的分页。
+  const index = queue.index + 1
+  const entry = { key: queue.nextKey, track, fromHistory: true }
+  return {
+    entries: [...queue.entries.slice(0, index), entry, ...queue.entries.slice(index)],
+    index,
+    nextKey: queue.nextKey + 1,
+    sourceEnd: index <= queue.sourceEnd ? queue.sourceEnd + 1 : queue.sourceEnd,
+  }
+}
 
 export const playbackModes = {
   sequential: '列表顺序',

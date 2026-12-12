@@ -303,7 +303,9 @@ function SidebarPlaylists({ activeId, open, shortcut }: {
 }
 
 function App() {
-  const player = usePlayer()
+  const [account, setAccount] = useState<Account | null>(null)
+  const accountId = account?.id
+  const player = usePlayer(accountId)
   const cover = player.selected?.cover
   const [theme, setTheme] = useState<string | null>(null)
   const [navigation, setNavigation] = useState<Navigation>({ routes: [{ kind: 'home' }], index: 0 })
@@ -313,8 +315,6 @@ function App() {
   const [lyricsOpen, setLyricsOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const requestedLyrics = useRef(false)
-  const [account, setAccount] = useState<Account | null>(null)
-  const accountId = account?.id
   const { notice, notify } = useNotice()
   const likes = useLikedSongs(accountId, openLogin, notify)
   const downloads = useDownloads(!!accountId, openLogin, notify)

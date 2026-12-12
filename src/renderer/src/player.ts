@@ -3,7 +3,7 @@ import { audioQualities, type AudioQuality, type Stream, type Track } from '../.
 import { errorText } from './view-helpers'
 import {
   adjacentTrack, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, playbackModes,
-  queueOrder, reconcileShuffle, removeUpcoming, replaceQueue, type PlaybackMode, type Queue,
+  queueOrder, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue, type PlaybackMode, type Queue,
 } from './player-logic'
 
 type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
@@ -47,7 +47,19 @@ function bounds(audio: HTMLAudioElement, stream: Stream | null, fallback: number
   return { start, end: Math.max(start, Math.min(duration || stream.trial.endSeconds, stream.trial.endSeconds)) }
 }
 
-export function usePlayer() {
+function readRecent(key: string): Track[] {
+  try {
+    const items = JSON.parse(localStorage.getItem(key) ?? '[]')
+    if (!Array.isArray(items)) return []
+    return items.slice(0, 100).filter(track => typeof track?.id === 'string' && typeof track.title === 'string'
+      && typeof track.album === 'string' && Number.isFinite(track.durationMs)
+      && (track.cover === null || typeof track.cover === 'string') && Array.isArray(track.artists)
+      && track.artists.every((artist: unknown) => !!artist && typeof artist === 'object'
+        && 'name' in artist && typeof artist.name === 'string'))
+  } catch { return [] }
+}
+
+export function usePlayer(accountId?: string) {
   const [audio] = useState(() => new Audio())
   const [requests] = useState(createLatestRequest)
   const [playlistRequests] = useState(createLatestRequest)
@@ -56,6 +68,8 @@ export function usePlayer() {
   const [queue, setQueue] = useState(emptyQueue)
   const [playlistTitle, setPlaylistTitle] = useState<string>()
   const currentQueue = useRef(queue)
+  const historyKey = 'youtiao-recent-' + (accountId ?? 'guest')
+  const [history, setHistory] = useState(() => ({ key: historyKey, tracks: readRecent(historyKey) }))
   const currentStream = useRef<Stream | null>(null)
   const shouldPlay = useRef(false)
   const retryAvailable = useRef(false)
@@ -75,6 +89,13 @@ export function usePlayer() {
   const currentMode = useRef(mode)
   const shuffle = useRef<number[]>([])
   const order = useMemo(() => queueOrder(queue, mode === 'shuffle' ? shuffle.current : null), [queue, mode])
+  useEffect(() => {
+    if (history.key !== historyKey) {
+      setHistory({ key: historyKey, tracks: readRecent(historyKey) })
+      return
+    }
+    try { localStorage.setItem(historyKey, JSON.stringify(history.tracks)) } catch { /* 存储不可用时保留本次记录。 */ }
+  }, [history, historyKey])
   const readLyricTime = useCallback(() => {
     const stream = currentStream.current
     if (!stream || !audio.readyState || audio.currentSrc !== stream.url) return null
@@ -232,7 +253,15 @@ export function usePlayer() {
     const onPlaying = () => {
       if (!currentMedia()) return
       if (!shouldPlay.current) audio.pause()
-      else setStatus('playing')
+      else {
+        setStatus('playing')
+        // 仅在媒体真正开始播放后记录，跳过请求失败或快速切走的曲目。
+        const track = activeTrack()
+        if (track) setHistory(previous => {
+          const tracks = recordPlay(previous.tracks, track)
+          return tracks === previous.tracks ? previous : { ...previous, tracks }
+        })
+      }
     }
     const onWaiting = () => {
       if (currentMedia() && shouldPlay.current) setStatus('loading')
@@ -309,13 +338,28 @@ export function usePlayer() {
 
   return {
     queue,
+    recent: history.key === historyKey ? history.tracks : [],
+    forget(id: string) {
+      setHistory(previous => ({ ...previous, tracks: previous.tracks.filter(track => track.id !== id) }))
+    },
+    replay(track: Track) {
+      const active = currentQueue.current
+      const next = replayQueue(active, track)
+      if (currentMode.current === 'shuffle' && next.nextKey !== active.nextKey) {
+        const currentKey = active.entries[active.index]?.key
+        shuffle.current.splice(shuffle.current.indexOf(currentKey) + 1, 0, active.nextKey)
+      }
+      updateQueue(next)
+      void load(next.entries[next.index].track)
+    },
     upcoming: order.slice(order.indexOf(queue.index) + 1),
     mode,
     changeMode,
     queueError,
     retryQueue: () => { void completePlaylist() },
     selected: queue.entries[queue.index]?.track,
-    playlistTitle: queue.index >= 0 && queue.index < queue.sourceEnd ? playlistTitle : undefined,
+    playlistTitle: queue.entries[queue.index]?.fromHistory ? '最近播放'
+      : queue.index >= 0 && queue.index < queue.sourceEnd ? playlistTitle : undefined,
     status,
     error,
     trial,

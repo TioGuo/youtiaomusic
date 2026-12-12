@@ -457,12 +457,29 @@ export function LyricsView({ player, close, openArtist }: {
   </section>
 }
 
+function QueueItem({ track, play, remove, removeLabel }: {
+  track: Track
+  play: () => void
+  remove: () => void
+  removeLabel: string
+}) {
+  return <div className="queued-track">
+    <button className="queued-main" onClick={play} aria-label={'播放 ' + track.title}>
+      <Cover url={track.cover} />
+      <span><strong>{track.title}</strong><small>{artistNames(track)}</small></span>
+    </button>
+    <button className="icon-button" title={removeLabel} aria-label={removeLabel + ' ' + track.title}
+      onClick={remove}><X size={15} /></button>
+  </div>
+}
+
 function QueuePopover({ player, open, onOpenChange }: {
   player: Player
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const { entries, index } = player.queue
+  const [showRecent, setShowRecent] = useState(false)
   const [renderBody, setRenderBody] = useState(false)
   useEffect(() => {
     if (open) return
@@ -471,15 +488,29 @@ function QueuePopover({ player, open, onOpenChange }: {
     return () => clearTimeout(id)
   }, [open])
   return (
-    <section id="playback-queue" className="queue-popover" popover="auto" role="dialog" aria-labelledby="queue-title"
-      onBeforeToggle={event => { if (event.newState === 'open') setRenderBody(true) }}
+    <section id="playback-queue" className="queue-popover" popover="auto" role="dialog" aria-label="播放队列与最近播放"
+      onBeforeToggle={event => {
+        if (event.newState === 'open') {
+          setShowRecent(false)
+          setRenderBody(true)
+        }
+      }}
       onToggle={event => onOpenChange(event.currentTarget.matches(':popover-open'))}>
       <header className="queue-header">
-        <h2 id="queue-title">播放队列</h2>
+        <div className="queue-tabs" role="group" aria-label="播放列表视图">
+          <button aria-pressed={!showRecent} onClick={() => setShowRecent(false)}>播放队列</button>
+          <button aria-pressed={showRecent} onClick={() => setShowRecent(true)}>最近播放</button>
+        </div>
         <button className="icon-button" title="关闭播放队列" aria-label="关闭播放队列"
           popoverTarget="playback-queue" popoverTargetAction="hide"><X size={19} /></button>
       </header>
-      {renderBody && <div className="queue-body">
+      {renderBody && showRecent && <div className="queue-body">
+        {player.recent.length ? player.recent.map(track =>
+          <QueueItem key={track.id} track={track} play={() => player.replay(track)}
+            remove={() => player.forget(track.id)} removeLabel="从最近播放移除" />,
+        ) : <p className="queue-empty">还没有播放记录</p>}
+      </div>}
+      {renderBody && !showRecent && <div className="queue-body">
         {entries.length ? <>
           {index >= 0 && <><h3>正在播放</h3>
             <div className="queued-track current"><Cover url={entries[index].track.cover} />
@@ -489,14 +520,8 @@ function QueuePopover({ player, open, onOpenChange }: {
           {player.queueError && <StatusView text={player.queueError} retry={player.retryQueue} />}
           {player.upcoming.map(position => {
             const { key, track } = entries[position]
-            return <div className="queued-track" key={key}>
-              <button className="queued-main" onClick={() => player.select(position)} aria-label={'播放 ' + track.title}>
-                <Cover url={track.cover} />
-                <span><strong>{track.title}</strong><small>{artistNames(track)}</small></span>
-              </button>
-              <button className="icon-button" title="从队列移除" aria-label={'从队列移除 ' + track.title}
-                onClick={() => player.remove(key)}><X size={15} /></button>
-            </div>
+            return <QueueItem key={key} track={track} play={() => player.select(position)}
+              remove={() => player.remove(key)} removeLabel="从队列移除" />
           })}
           {!player.upcoming.length && <p className="queue-empty">本轮没有其他曲目</p>}
         </> : <StatusView text="从搜索结果或歌单添加歌曲" icon={<ListMusic size={24} />} />}

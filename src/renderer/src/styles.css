@@ -824,7 +824,17 @@
   .player-options button:hover { background: var(--hover); }
   .player-options button[aria-pressed="true"] { color: var(--accent-light); background: var(--selected); }
   .queue-header { display: flex; align-items: center; justify-content: space-between; padding: 0 13px; border-bottom: 1px solid var(--line); }
-  .queue-header h2 { font-size: 16px; }
+  .queue-tabs { display: flex; align-self: stretch; gap: 18px; }
+  .queue-tabs button {
+    padding: 0 2px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--muted);
+    border-bottom: 2px solid transparent;
+    transition: color 160ms, border-color 160ms;
+  }
+  .queue-tabs button:hover { color: var(--text); }
+  .queue-tabs button[aria-pressed="true"] { color: var(--accent-light); border-color: var(--accent); }
   .queue-body { overflow-y: auto; overscroll-behavior: contain; padding: 9px 11px; }
   .queue-body h3 { padding: 12px 4px 8px; font-size: 12px; color: var(--muted); }
   .queued-track, .queued-main { display: flex; align-items: center; min-width: 0; text-align: left; gap: 8px; }

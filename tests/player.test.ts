@@ -4,7 +4,7 @@ import type { Track } from '../src/shared/music.ts'
 import {
   activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, createLatestRequest, emptyQueue, extendQueue,
   lyricWordProgress, moveQueue, parseLyrics,
-  queueOrder, reconcileShuffle, removeUpcoming, replaceQueue,
+  queueOrder, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue,
 } from '../src/renderer/src/player-logic.ts'
 
 function song(id: string): Track {
@@ -21,6 +21,28 @@ test('the queue starts at the chosen row, preserves order and removes only pendi
   const removed = removeUpcoming(added, added.entries[2].key)
   assert.equal(moveQueue(removed, removed.index + 1).entries[2].track.id, '2')
   assert.equal(moveQueue(removed, 99), removed)
+})
+
+test('recent plays are unique, newest first and bounded', () => {
+  let recent: Track[] = []
+  for (let i = 1; i <= 101; i++) recent = recordPlay(recent, song(String(i)))
+  recent = recordPlay(recent, song('4'))
+  assert.equal(recent.length, 100)
+  assert.deepEqual(recent.slice(0, 3).map(track => track.id), ['4', '101', '100'])
+  assert.equal(recent.at(-1)?.id, '2')
+  assert.equal(recent.filter(track => track.id === '4').length, 1)
+})
+
+test('history reuses a queued track or inserts it before upcoming tracks without losing pagination', () => {
+  const queue = replaceQueue(emptyQueue, [song('1'), song('2'), song('3')], 1)
+  const previous = replayQueue(queue, song('1'))
+  assert.equal(previous.index, 0)
+  assert.equal(previous.entries, queue.entries)
+  const replay = replayQueue(appendQueue(queue, song('manual')), song('other'))
+  const extended = extendQueue(replay, [song('4')])
+  assert.equal(extended.entries[extended.index].track.id, 'other')
+  assert.deepEqual(extended.entries.map(entry => entry.track.id), ['1', '2', 'other', '3', '4', 'manual'])
+  assert.equal(replayQueue(emptyQueue, song('1')).index, 0)
 })
 
 test('late playlist pages keep manual additions at the end and preserve the selected entry', () => {
