@@ -2,9 +2,9 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import type { Track } from '../src/shared/music.ts'
 import {
-  activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, createLatestRequest, effectivePlaybackMode,
-  emptyQueue, extendQueue, lyricWordProgress, moveQueue, parseLyrics,
-  queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue,
+  activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, clampFadeSeconds, createLatestRequest,
+  easeFade, effectivePlaybackMode, emptyQueue, endFadeFactor, extendQueue, lyricWordProgress, moveQueue, parseLyrics,
+  pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue,
 } from '../src/renderer/src/player-logic.ts'
 
 function song(id: string): Track {
@@ -66,6 +66,21 @@ test('playback modes handle the end of a list and keep manual next available on 
   assert.equal(effectivePlaybackMode('repeat', true), 'loop')
   assert.equal(effectivePlaybackMode('shuffle', true), 'loop')
   assert.equal(effectivePlaybackMode('sequential', false), 'sequential')
+})
+
+test('audio fade helpers clamp duration and compute smooth ramp factors', () => {
+  assert.equal(clampFadeSeconds(Number.NaN), 1.5)
+  assert.equal(clampFadeSeconds(0.1), 0.5)
+  assert.equal(clampFadeSeconds(9), 6)
+  assert.equal(clampFadeSeconds(2.3), 2.5)
+  assert.equal(easeFade(0), 0)
+  assert.equal(easeFade(0.5), 0.5)
+  assert.equal(easeFade(1), 1)
+  assert.equal(endFadeFactor(5, 2), 1)
+  assert.equal(endFadeFactor(1, 2), 0.5)
+  assert.equal(endFadeFactor(0, 2), 0)
+  assert.equal(endFadeFactor(0.5, 0), 1)
+  assert.ok(pauseFadeDurationMs(0.5) >= 180 && pauseFadeDurationMs(6) <= 350)
 })
 
 test('queue sections follow playback order even when shuffled or not started', () => {

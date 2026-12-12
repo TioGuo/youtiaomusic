@@ -49,6 +49,31 @@ export function effectivePlaybackMode(mode: PlaybackMode, heartbeat: boolean): P
   return heartbeat ? 'loop' : mode
 }
 
+export const DEFAULT_FADE_SECONDS = 1.5
+export const MIN_FADE_SECONDS = 0.5
+export const MAX_FADE_SECONDS = 6
+
+export function clampFadeSeconds(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_FADE_SECONDS
+  const clamped = Math.max(MIN_FADE_SECONDS, Math.min(MAX_FADE_SECONDS, value))
+  return Math.round(clamped * 2) / 2
+}
+
+export function easeFade(progress: number): number {
+  const t = Math.max(0, Math.min(1, progress))
+  return t * t * (3 - 2 * t)
+}
+
+export function endFadeFactor(remainingSeconds: number, fadeSeconds: number): number {
+  if (fadeSeconds <= 0 || remainingSeconds >= fadeSeconds) return 1
+  if (remainingSeconds <= 0) return 0
+  return easeFade(remainingSeconds / fadeSeconds)
+}
+
+export function pauseFadeDurationMs(fadeSeconds: number): number {
+  return Math.round(Math.min(0.35, Math.max(0.18, fadeSeconds * 0.25)) * 1000)
+}
+
 export function reconcileShuffle(queue: Queue, previous: number[], random = Math.random): number[] {
   // 使用队列项的稳定键，分页插入或删除歌曲后，已经确定的随机顺序依旧有效。
   const remaining = new Set(queue.entries.map(entry => entry.key))
