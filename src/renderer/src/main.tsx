@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDown, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Download, Heart, House,
+  ArrowDown, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Download, Heart, History, House,
   ListMusic, ListPlus, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, UserRound, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type ArtistCredit, type Playlist, type SearchKind, type Track } from '../../shared/music'
@@ -18,6 +18,7 @@ import './styles.css'
 type Route =
   | { kind: 'home' }
   | { kind: 'daily' }
+  | { kind: 'recent' }
   | { kind: 'downloads' }
   | { kind: 'search'; query: string; type: SearchKind }
   | { kind: 'playlist'; id: string; summary?: Playlist }
@@ -262,6 +263,19 @@ function PlaylistPage({ route, player, back }: {
   </section>
 }
 
+function RecentPage({ player }: { player: Player }) {
+  const tracks = player.recent
+  return <section className="inner-page recent-page" aria-labelledby="recent-heading">
+    <header className="page-heading">
+      <h1 id="recent-heading">最近播放</h1>
+      {tracks.length > 0 && <p>{tracks.length} 首歌曲 · 按最近播放时间排序</p>}
+    </header>
+    {tracks.length
+      ? <TrackList tracks={tracks} player={player} onPlay={index => player.replay(tracks[index])} onForget={player.forget} />
+      : <StatusView text="还没有播放记录" icon={<History size={24} />} />}
+  </section>
+}
+
 function SidebarPlaylists({ activeId, open, shortcut }: {
   activeId: string | undefined
   open: (playlist: Playlist) => void
@@ -485,7 +499,7 @@ function App() {
 
   function go(next: Route, { animate = true, fromHome = false } = {}) {
     if (route.kind === next.kind && (
-      (route.kind === 'home' || route.kind === 'daily' || route.kind === 'downloads')
+      (route.kind === 'home' || route.kind === 'daily' || route.kind === 'downloads' || route.kind === 'recent')
       || (route.kind === 'search' && next.kind === 'search' && route.query === next.query)
       || (route.kind === 'playlist' && next.kind === 'playlist' && route.id === next.id)
       || (route.kind === 'artist' && next.kind === 'artist' && route.id === next.id)
@@ -535,10 +549,16 @@ function App() {
     })
   }
   function openLogin() { setAccountOpen(true) }
-  const downloadShortcut = <button className={route.kind === 'downloads' ? 'active' : ''}
-    aria-current={route.kind === 'downloads' ? 'page' : undefined} onClick={() => go({ kind: 'downloads' })}>
-    <Download size={19} aria-hidden="true" /><span>下载</span>
-  </button>
+  const shortcuts = <>
+    <button className={route.kind === 'recent' ? 'active' : ''}
+      aria-current={route.kind === 'recent' ? 'page' : undefined} onClick={() => go({ kind: 'recent' }, { fromHome: true })}>
+      <History size={19} aria-hidden="true" /><span>最近播放</span>
+    </button>
+    <button className={route.kind === 'downloads' ? 'active' : ''}
+      aria-current={route.kind === 'downloads' ? 'page' : undefined} onClick={() => go({ kind: 'downloads' })}>
+      <Download size={19} aria-hidden="true" /><span>下载</span>
+    </button>
+  </>
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
   const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
@@ -574,8 +594,8 @@ function App() {
       </nav>
       {account ? <SidebarPlaylists key={account.id} activeId={route.kind === 'playlist' ? route.id : undefined}
         open={playlist => go({ kind: 'playlist', id: playlist.id, summary: playlist }, { fromHome: true })}
-        shortcut={downloadShortcut} />
-        : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{downloadShortcut}</nav>
+        shortcut={shortcuts} />
+        : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{shortcuts}</nav>
         <section className="sidebar-library" aria-labelledby="sidebar-library-title">
           <h2 id="sidebar-library-title">个人歌单</h2>
           {sessionError ? <div className="sidebar-note" role="alert">
@@ -599,6 +619,7 @@ function App() {
               : route.id === playlistRevision.id ? playlistRevision.version : undefined}
               route={route} player={player} back={() => moveHistory(-1)} />}
             {route.kind === 'artist' && <ArtistPage route={route} player={player} back={() => moveHistory(-1)} />}
+            {route.kind === 'recent' && <RecentPage player={player} />}
             {route.kind === 'downloads' && <DownloadsPage downloads={downloads} notify={notify} />}
           </div>
         </main>
