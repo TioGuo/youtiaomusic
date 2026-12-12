@@ -483,15 +483,18 @@ function App() {
       .finished.catch(() => {})
   }
 
-  function go(next: Route, animate = true) {
+  function go(next: Route, { animate = true, fromHome = false } = {}) {
     if (route.kind === next.kind && (
       (route.kind === 'home' || route.kind === 'daily' || route.kind === 'downloads')
       || (route.kind === 'search' && next.kind === 'search' && route.query === next.query)
       || (route.kind === 'playlist' && next.kind === 'playlist' && route.id === next.id)
       || (route.kind === 'artist' && next.kind === 'artist' && route.id === next.id)
     )) return
-    navigate({ routes: [...navigation.routes.slice(0, navigation.index + 1), next], index: navigation.index + 1 },
-      next.kind === 'home', animate)
+    // 侧栏歌单都是首页下的同级入口，搜索结果和艺人详情仍保留实际来路。
+    const routes = fromHome
+      ? navigation.routes.slice(0, 1)
+      : navigation.routes.slice(0, navigation.index + 1)
+    navigate({ routes: [...routes, next], index: routes.length }, next.kind === 'home', animate)
   }
 
   function moveHistory(offset: number) {
@@ -519,7 +522,7 @@ function App() {
   function openArtist(artist: ArtistCredit) {
     if (!artist.id) return
     const next: Route = { kind: 'artist', id: artist.id, name: artist.name }
-    if (requestedLyrics.current) changeLyrics(false, () => go(next, false))
+    if (requestedLyrics.current) changeLyrics(false, () => go(next, { animate: false }))
     else go(next)
   }
   function setSearchKind(type: SearchKind) {
@@ -570,7 +573,8 @@ function App() {
           onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
       </nav>
       {account ? <SidebarPlaylists key={account.id} activeId={route.kind === 'playlist' ? route.id : undefined}
-        open={open} shortcut={downloadShortcut} />
+        open={playlist => go({ kind: 'playlist', id: playlist.id, summary: playlist }, { fromHome: true })}
+        shortcut={downloadShortcut} />
         : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{downloadShortcut}</nav>
         <section className="sidebar-library" aria-labelledby="sidebar-library-title">
           <h2 id="sidebar-library-title">个人歌单</h2>
@@ -584,7 +588,7 @@ function App() {
     <div className="workspace" inert={lyricsOpen}>
       <div className="workspace-body">
         <main ref={main} className="main-content">
-          <div className="page-view" data-route={route.kind} key={navigation.index}>
+          <div className="page-view" data-route={route.kind} key={route.kind === 'playlist' ? 'playlist-' + route.id : navigation.index}>
             {route.kind === 'home' && <Home {...discovery} open={open} retry={() => setDiscoverAttempt(attempt => attempt + 1)}
               daily={daily} signedIn={!!account} openDaily={() => go({ kind: 'daily' })} openLogin={openLogin} />}
             {route.kind === 'daily' && <DailyPage daily={daily} signedIn={!!account} player={player} openLogin={openLogin}
