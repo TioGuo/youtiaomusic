@@ -16,13 +16,12 @@ interface Options {
   next: Stream | null
   duration: number
   nextDuration: number
-  playing: boolean
   fade: number
   accountId?: string
   advance: (stream: Stream, position: number) => boolean
 }
 
-export function useAutoMix({ enabled, audio, current, next, duration, nextDuration, playing, fade, accountId, advance }: Options) {
+export function useAutoMix({ enabled, audio, current, next, duration, nextDuration, fade, accountId, advance }: Options) {
   const [message, setMessage] = useState('')
   const engine = useRef<MixEngine | null>(null)
   const onAdvance = useRef(advance)
@@ -46,8 +45,10 @@ export function useAutoMix({ enabled, audio, current, next, duration, nextDurati
       setMessage('当前设备无法启用混音')
       return
     }
-    if (!enabled || !mixer || !playing || !current || current.trial || !next || next.trial
-      || duration < 50 || nextDuration < 50 || audio.currentSrc !== current.url) return
+    // The prepared buffers belong to the stream pair. Waiting, seeking and pausing
+    // only interrupt the live schedule, and must not restart model inference.
+    if (!enabled || !mixer || !current || current.trial || !next || next.trial
+      || duration < 50 || nextDuration < 50) return
     const controller = new AbortController()
     const { signal } = controller
     let timer: ReturnType<typeof setInterval> | undefined
@@ -59,7 +60,7 @@ export function useAutoMix({ enabled, audio, current, next, duration, nextDurati
       if (signal.aborted) return
       setMessage((mix.ai ? 'Beat This! · ' : '本地分析 · ') + labels[mix.plan.kind])
       timer = setInterval(() => {
-        if (audio.currentSrc !== current.url || mixer.active) return
+        if (audio.currentSrc !== current.url || audio.paused || mixer.active) return
         mixer.schedule(mix, seconds => !signal.aborted && onAdvance.current(next, seconds))
       }, 200)
     }
@@ -72,7 +73,7 @@ export function useAutoMix({ enabled, audio, current, next, duration, nextDurati
       // An accepted transition owns the buffers after the queue has advanced.
       if (engine.current?.position === undefined) engine.current?.cancel()
     }
-  }, [audio, enabled, current, next, duration, nextDuration, playing, fade, accountId])
+  }, [audio, enabled, current, next, duration, nextDuration, fade, accountId])
 
   return { engine, mixMessage: message }
 }

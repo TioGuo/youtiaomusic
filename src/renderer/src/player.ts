@@ -514,7 +514,7 @@ export function usePlayer(accountId?: string) {
     enabled: autoMix, audio, current: currentStream.current, duration, accountId,
     next: autoNext && autoNext.id !== selected?.id ? nextStream : null,
     nextDuration: (autoNext?.durationMs ?? 0) / 1000,
-    playing: status === 'playing', fade: fadeSeconds,
+    fade: fadeSeconds,
     advance(stream, seconds) {
       const active = currentQueue.current
       const index = adjacentTrack(active, currentEffectiveMode(), ordered(active), 1, true)

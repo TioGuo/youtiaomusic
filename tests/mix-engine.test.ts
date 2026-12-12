@@ -80,3 +80,42 @@ test('seeking, a stale queue, and manual cancellation cannot leave a second deck
   assert.equal(calls, 1)
   assert.equal(engine.position, undefined)
 })
+
+test('a prepared mix can be scheduled again after a seek or buffering interruption', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { engine, audio, context, starts } = fixture()
+  const advance = t.mock.fn(() => true)
+  assert.ok(engine.schedule(mix, advance))
+  Object.assign(audio, { seeking: true, readyState: 2, currentTime: 36 })
+  t.mock.timers.tick(40)
+  assert.equal(engine.active, false)
+  assert.equal(engine.schedule(mix, advance), false)
+  Object.assign(audio, { seeking: false, readyState: 4, currentTime: 41, paused: true })
+  assert.equal(engine.schedule(mix, advance), false)
+  Object.assign(audio, { paused: false })
+  context.currentTime = 16
+  assert.ok(engine.schedule(mix, advance))
+  assert.equal(starts[3][0], 17)
+  context.currentTime = 17
+  t.mock.timers.tick(40)
+  assert.equal(advance.mock.callCount(), 1)
+  engine.cancel()
+})
+
+test('the muted stream converges without overshooting on one-second background ticks', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { engine, audio, context } = fixture()
+  assert.ok(engine.schedule(mix, () => true))
+  context.currentTime = 11
+  t.mock.timers.tick(40)
+  audio.currentTime = 0.85
+  for (let second = 0; second < 8; second++) {
+    t.mock.timers.tick(40)
+    assert.ok(audio.playbackRate >= 1)
+    audio.currentTime += audio.playbackRate
+    context.currentTime++
+  }
+  assert.ok(Math.abs(engine.position! - audio.currentTime) < 0.008)
+  assert.equal(audio.playbackRate, 1)
+  engine.cancel()
+})

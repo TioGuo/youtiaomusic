@@ -121,7 +121,9 @@ export class MixEngine {
         return
       }
       const ready = Math.abs(drift) < 0.008
-      audio.playbackRate = ready ? 1 : 1 + Math.max(-0.12, Math.min(0.12, drift * 2))
+      // A hidden Electron window can get just one timer tick per second.
+      // Correct less than one second of drift per second to avoid overshooting.
+      audio.playbackRate = ready ? 1 : 1 + Math.max(-0.12, Math.min(0.12, drift * 0.75))
       if (now < end || (!ready && position() < mix.incoming.duration - 0.6)) return
       releasing = true
       audio.playbackRate = 1
