@@ -60,6 +60,11 @@ export interface DownloadedSong {
   size: number
 }
 
+export interface RecognizedTrack {
+  track: Track
+  startTimeMs: number
+}
+
 export interface SearchPage {
   tracks: Track[]
   artists: Artist[]
@@ -119,6 +124,7 @@ export interface MusicApi {
   lyrics(id: string, refresh?: boolean): Promise<NeteaseLyrics>
   ttmlLyrics(id: string, refresh?: boolean): Promise<string | null>
   coverTheme(cover: string): Promise<string | null>
+  recognizeAudio(samples: Float32Array, durationSeconds: number): Promise<RecognizedTrack[]>
 }
 
 export const channels = {
@@ -152,4 +158,5 @@ export const channels = {
   lyrics: 'music:lyrics',
   ttmlLyrics: 'music:ttml-lyrics',
   coverTheme: 'music:cover-theme',
+  recognizeAudio: 'music:recognize-audio',
 } satisfies Record<keyof MusicApi, string>

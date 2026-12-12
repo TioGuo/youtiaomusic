@@ -33,6 +33,7 @@ const music: MusicApi = {
   lyrics: (id, refresh) => ipcRenderer.invoke(channels.lyrics, id, refresh),
   ttmlLyrics: (id, refresh) => ipcRenderer.invoke(channels.ttmlLyrics, id, refresh),
   coverTheme: cover => ipcRenderer.invoke(channels.coverTheme, cover),
+  recognizeAudio: (samples, durationSeconds) => ipcRenderer.invoke(channels.recognizeAudio, samples, durationSeconds),
 }
 contextBridge.exposeInMainWorld('music', music)
 

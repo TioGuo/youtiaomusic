@@ -342,6 +342,14 @@
   }
   .search-bar:focus-within { border-color: var(--accent); }
   .search-bar .icon-button { width: 32px; height: 32px; }
+  .recognize-toggle {
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface-raised);
+  }
+  .recognize-toggle:enabled:hover { border-color: var(--line-strong); }
   .search-bar input {
     width: 100%;
     min-width: 0;
@@ -1289,6 +1297,73 @@
     background: var(--selected);
     border-color: color-mix(in srgb, var(--accent) 42%, transparent);
   }
+  .recognize-dialog { width: min(440px, calc(100vw - 30px)); }
+  .recognize-body { gap: 14px; }
+  .recognize-sources {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    width: 100%;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface-raised);
+  }
+  .recognize-sources button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 8px;
+    border-radius: 7px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 620;
+    white-space: nowrap;
+  }
+  .recognize-sources button:hover { color: var(--text); }
+  .recognize-sources button[aria-selected="true"] {
+    color: var(--accent-light);
+    background: var(--selected);
+  }
+  .recognize-stage {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 12px 0 4px;
+  }
+  .recognize-orb {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 82px;
+    height: 82px;
+    border: 1px solid var(--line-strong);
+    border-radius: 50%;
+    color: var(--accent-light);
+    background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--accent) 28%, var(--surface-raised)), var(--surface-raised));
+    box-shadow: 0 0 0 calc(var(--audio-level, 0) * 18px) color-mix(in srgb, var(--accent) 18%, transparent);
+    transition: box-shadow 90ms linear, transform 160ms ease, border-color 160ms ease;
+  }
+  .recognize-orb:enabled:hover { transform: scale(1.04); border-color: var(--accent); }
+  .recognize-orb.is-active {
+    border-color: var(--accent);
+    color: var(--ink);
+    background: var(--accent);
+  }
+  .recognize-status { min-height: 20px; }
+  .recognize-results {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    max-height: min(230px, 38dvh);
+    overflow-y: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  .recognize-item .queued-main { flex: 1; }
 }
 
 @layer responsive {

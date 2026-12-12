@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
+import { AudioWaveform, ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
 import type { Account, ArtistCredit, Playlist, Track } from '../../shared/music'
 import { AccountDialog } from './account-dialog'
 import { Cover, LyricsView, PlayerBar, WindowTitleBar } from './components'
 import { DownloadSongButton, DownloadsPage, useDownloads } from './downloads'
 import { usePreloadLyrics } from './lyrics'
 import { usePlayer } from './player'
+import { RecognizeDialog } from './recognize-dialog'
 import { LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
 import { type Route, useNavigation } from './navigation'
@@ -39,6 +40,7 @@ function App() {
   const [saving, setSaving] = useState(false)
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false)
+  const [recognizeOpen, setRecognizeOpen] = useState(false)
   const [playlistRevision, setPlaylistRevision] = useState({ id: '', version: 0 })
 
   function libraryChanged(id: string, nextGroup?: Playlist['group']) {
@@ -165,6 +167,10 @@ function App() {
             maxLength={100} value={keyword} onChange={event => setKeyword(event.currentTarget.value)} />
           {keyword ? <button className="icon-button clear-search" type="button" aria-label="清空搜索" onClick={clearSearch}><X size={16} /></button> : <kbd>Ctrl K</kbd>}
         </form>
+        <button type="button" className={'icon-button recognize-toggle' + (recognizeOpen ? ' is-active' : '')}
+          title="听歌识曲" aria-label="听歌识曲" onClick={() => setRecognizeOpen(true)}>
+          <AudioWaveform size={19} />
+        </button>
       </div>
     </WindowTitleBar>
     <aside id="app-sidebar" className="sidebar" aria-label="主导航" inert={lyricsOpen} hidden={sidebarCollapsed}>
@@ -222,6 +228,7 @@ function App() {
         notify('已创建歌单「' + created.title + '」')
         go({ kind: 'playlist', id: created.id, summary: created }, { fromHome: true })
       }} />}
+    {recognizeOpen && <RecognizeDialog player={player} notify={notify} close={() => setRecognizeOpen(false)} />}
   </div>
 }
 

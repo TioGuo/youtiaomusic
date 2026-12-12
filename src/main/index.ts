@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, session as electronSession, type IpcMainInvokeEvent } from 'electron'
 import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
 import { windowChannels } from '../shared/window'
+import { recognizeAudio } from './audio-match'
 import { writePlaylistTracks } from './playlist-edits'
 import { catalogFor } from './catalog'
 import { coverTheme } from './cover-theme'
@@ -364,6 +365,11 @@ const endpoints: MusicApi = {
       return xml ?? ''
     }).then(xml => xml || null)
   },
+  recognizeAudio(samples, durationSeconds) {
+    const auth = currentCookie()
+    const cache = catalogFor(currentAccount())
+    return recognizeAudio(samples, durationSeconds, ids => tracksById(ids, auth, cache))
+  },
 }
 
 function isTrustedFrame(address: string): boolean {
@@ -449,8 +455,31 @@ if (!app.requestSingleInstanceLock()) {
   })
   void app.whenReady().then(() => {
     const browserSession = electronSession.defaultSession
-    browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-    browserSession.setPermissionCheckHandler(() => false)
+    browserSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      if (!isTrustedFrame(webContents.getURL())) {
+        callback(false)
+        return
+      }
+      if (permission === 'display-capture') {
+        callback(true)
+        return
+      }
+      const types = 'mediaTypes' in details && Array.isArray(details.mediaTypes) ? details.mediaTypes : []
+      callback(permission === 'media' && types.length > 0 && types.every(type => type === 'audio'))
+    })
+    browserSession.setPermissionCheckHandler((webContents, permission, _origin, details) => {
+      if (!webContents || !isTrustedFrame(webContents.getURL())) return false
+      if (permission === 'display-capture') return true
+      return permission === 'media' && (!details.mediaType || details.mediaType === 'audio')
+    })
+    browserSession.setDisplayMediaRequestHandler((request, callback) => {
+      if (!request.frame || !isTrustedFrame(request.frame.url)) {
+        callback({})
+        return
+      }
+      // 使用自身主框架作为占位视频源，仅配合 Windows WASAPI loopback 采集系统音频。
+      callback({ video: request.frame, audio: 'loopback' })
+    })
     for (const name of Object.keys(channels) as (keyof MusicApi)[]) register(name)
     registerWindowControls()
     openWindow()
