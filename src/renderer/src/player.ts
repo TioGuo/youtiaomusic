@@ -521,7 +521,7 @@ export function usePlayer(accountId?: string) {
       void load(tracks[index])
       if (remainingIds.length) void completePlaylist()
     },
-    enqueue: (track: Track) => updateQueue(appendQueue(currentQueue.current, track)),
+    enqueue: (track: Track | Track[]) => updateQueue(appendQueue(currentQueue.current, track)),
     remove: (key: number) => {
       const active = currentQueue.current
       updateQueue(removeUpcoming(active, key, ordered(active)))

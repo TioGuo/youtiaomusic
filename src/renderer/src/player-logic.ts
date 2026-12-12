@@ -99,11 +99,12 @@ export function replaceQueue(queue: Queue, tracks: Track[], index: number): Queu
   }
 }
 
-export function appendQueue(queue: Queue, track: Track): Queue {
+export function appendQueue(queue: Queue, selection: Track | Track[]): Queue {
+  const tracks = Array.isArray(selection) ? selection : [selection]
   return {
     ...queue,
-    entries: [...queue.entries, { key: queue.nextKey, track }],
-    nextKey: queue.nextKey + 1,
+    entries: [...queue.entries, ...tracks.map((track, index) => ({ key: queue.nextKey + index, track }))],
+    nextKey: queue.nextKey + tracks.length,
   }
 }
 

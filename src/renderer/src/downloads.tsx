@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Download, FolderOpen, LoaderCircle, Tags } from 'lucide-react'
 import type { AudioQuality, DownloadedSong, Track } from '../../shared/music'
 import { StatusView } from './components'
 import { errorText } from './view-helpers'
 
-export function useDownloads(signedIn: boolean, openLogin: () => void, notify: (message: string) => void) {
+export function useDownloads(accountId: string | undefined, openLogin: () => void, notify: (message: string) => void) {
   const active = useRef(new Set<string>())
+  const currentAccount = useRef(accountId)
+  useLayoutEffect(() => { currentAccount.current = accountId }, [accountId])
   const [jobs, setJobs] = useState<Track[]>([])
   const [revision, setRevision] = useState(0)
 
   async function add(track: Track, quality: AudioQuality) {
-    if (!signedIn) {
+    if (!accountId) {
       openLogin()
       return
     }
@@ -29,7 +31,48 @@ export function useDownloads(signedIn: boolean, openLogin: () => void, notify: (
     }
   }
 
-  return { jobs, revision, add }
+  async function addBatch(tracks: Track[], quality: AudioQuality) {
+    if (!accountId) {
+      openLogin()
+      return
+    }
+    const pending = tracks.filter(track => !active.current.has(track.id))
+    if (!pending.length) {
+      notify('所选歌曲已在下载队列中')
+      return
+    }
+    for (const track of pending) active.current.add(track.id)
+    setJobs(current => [...current, ...pending])
+    notify('已开始下载 ' + pending.length + ' 首歌曲')
+    let succeeded = 0
+    let lastError = ''
+    for (const [index, track] of pending.entries()) {
+      if (currentAccount.current !== accountId) {
+        const remaining = new Set(pending.slice(index).map(song => song.id))
+        for (const id of remaining) active.current.delete(id)
+        setJobs(current => current.filter(job => !remaining.has(job.id)))
+        notify('账号已切换，已停止批量下载')
+        return
+      }
+      try {
+        await window.music.downloadSong(track.id, quality)
+        succeeded++
+        setRevision(value => value + 1)
+      } catch (reason) {
+        lastError = errorText(reason)
+      } finally {
+        active.current.delete(track.id)
+        setJobs(current => current.filter(job => job.id !== track.id))
+      }
+    }
+    notify(succeeded === pending.length
+      ? '已下载 ' + succeeded + ' 首歌曲到「下载 › 油条音乐」'
+      : succeeded > 0
+        ? '已下载 ' + succeeded + '/' + pending.length + ' 首（' + lastError + '）'
+        : lastError || '下载失败')
+  }
+
+  return { jobs, revision, add, addBatch }
 }
 
 export function DownloadSongButton({ track, quality, downloads }: {

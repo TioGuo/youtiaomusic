@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, session as electronSession, type IpcMainInvokeEvent } from 'electron'
 import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
 import { windowChannels } from '../shared/window'
+import { writePlaylistTracks } from './playlist-edits'
 import { catalogFor } from './catalog'
 import { coverTheme } from './cover-theme'
 import { downloads, downloadSong, openDownloads, repairDownloadTags, revealDownload } from './downloads'
@@ -41,6 +42,45 @@ async function tracksById(ids: string[], auth = currentCookie(), cache = catalog
       return track ? [track] : []
     }))
   })
+}
+
+async function editPlaylist(pid: string, trackIds: string[], op: 'add' | 'del') {
+  const auth = currentCookie()
+  const account = currentAccount()
+  if (!account || !auth) throw new Error('请先登录网易云音乐。')
+  if (!Array.isArray(trackIds) || !trackIds.length || trackIds.length > 10000) {
+    throw new Error('每次请选择 1 至 10000 首歌曲。')
+  }
+  const ids = trackIds.map(idOf)
+  const cache = catalogFor(account)
+  const info = await callNetease('playlist_detail', { id: pid, timestamp: Date.now() }, auth)
+  const raw = record(bodyOf(info).playlist)
+  const playlist = playlistOf(raw, account.id)
+  if (playlist?.id !== pid || (playlist.group !== 'created' && !(op === 'del' && playlist.group === 'liked'))) {
+    throw new Error(op === 'add' ? '只能添加到自己创建的歌单。' : '只能从自己的歌单移除歌曲。')
+  }
+  const existing = new Set(list(raw.trackIds ?? raw.tracks).map(item => upstreamId(record(item).id)))
+  try {
+    return await writePlaylistTracks(ids, op, existing, async batch => {
+      if (auth !== currentCookie() || account.id !== currentAccount()?.id) {
+        throw new Error('登录状态已变化，请重新选择歌单。')
+      }
+      const response = await callNetease('playlist_tracks', {
+        op, pid, tracks: batch.join(','), timestamp: Date.now(),
+      }, auth)
+      // API Enhanced 成功时可能在 body 中再包装一层请求结果。
+      const outer = record(response.body)
+      const body = record(outer.body ?? outer)
+      if (response.status === 200 && body.code === 200) return 'ok'
+      if (op === 'add' && body.code === 502 && /已存在|已经在/.test(string(body.message ?? body.msg))) {
+        return 'exists'
+      }
+      throw new Error(op === 'add' ? '收藏到歌单失败，请稍后重试。' : '从歌单移除歌曲失败，请稍后重试。')
+    })
+  } finally {
+    // 即使后一批断网，之前提交的歌曲也可能已经生效。
+    cache.playlistsChanged()
+  }
 }
 
 const dayInChina = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })
@@ -213,34 +253,16 @@ const endpoints: MusicApi = {
     catalogFor(account).playlistsChanged()
   },
   async addToPlaylist(playlistId, trackId) {
-    const auth = currentCookie()
-    const account = currentAccount()
-    if (!account || !auth) throw new Error('请先登录网易云音乐。')
-    const pid = idOf(playlistId)
-    const songId = idOf(trackId)
-    const cache = catalogFor(account)
-    // 写入前重新核对归属及完整曲目列表，避免把收藏他人的歌单当作可编辑歌单。
-    const info = await callNetease('playlist_detail', { id: pid, timestamp: Date.now() }, auth)
-    const raw = record(bodyOf(info).playlist)
-    const playlist = playlistOf(raw, account.id)
-    if (playlist?.id !== pid || playlist.group !== 'created') throw new Error('只能添加到自己创建的歌单。')
-    if (list(raw.trackIds ?? raw.tracks).some(item => upstreamId(record(item).id) === songId)) {
-      cache.playlistsChanged()
-      return 'exists'
-    }
-    if (auth !== currentCookie()) throw new Error('登录状态已变化，请重新选择歌单。')
-    const response = await callNetease('playlist_tracks', {
-      op: 'add', pid, tracks: songId, timestamp: Date.now(),
-    }, auth)
-    // API Enhanced 成功时可能在 body 中再包装一层请求结果。
-    const outer = record(response.body)
-    const body = record(outer.body ?? outer)
-    cache.playlistsChanged()
-    if (response.status !== 200 || body.code !== 200) {
-      if (body.code === 502 && /已存在|已经在/.test(string(body.message ?? body.msg))) return 'exists'
-      throw new Error('收藏到歌单失败，请稍后重试。')
-    }
-    return 'added'
+    const result = await endpoints.addTracksToPlaylist(playlistId, [trackId])
+    return result.added > 0 ? 'added' : 'exists'
+  },
+  async addTracksToPlaylist(playlistId, trackIds) {
+    const { changed, skipped } = await editPlaylist(idOf(playlistId), trackIds, 'add')
+    return { added: changed, skipped }
+  },
+  async removeTracksFromPlaylist(playlistId, trackIds) {
+    const { changed } = await editPlaylist(idOf(playlistId), trackIds, 'del')
+    return changed
   },
   downloads,
   openDownloads,

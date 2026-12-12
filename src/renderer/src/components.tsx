@@ -117,43 +117,63 @@ function ArtistLinks({ track, openArtist }: { track: Track; openArtist: (artist:
   ) : '未知艺人'}</span>
 }
 
-export function TrackList({ tracks, player, onPlay, onForget }: {
+export interface TrackSelection {
+  selected: Set<string>
+  onToggle: (id: string, index: number, shiftKey: boolean) => void
+}
+
+export function TrackList({ tracks, player, onPlay, onForget, selection }: {
   tracks: Track[]
   player: Player
   onPlay?: (index: number) => void
   onForget?: (id: string) => void
+  selection?: TrackSelection
 }) {
   const playRow = onPlay ?? ((index: number) => player.playList(tracks, index))
   return (
     <div className="track-table" role="table" aria-label="歌曲列表">
       <div className="track-heading" role="row">
-        <span role="columnheader" aria-label="序号">#</span><span role="columnheader">歌曲</span>
+        <span role="columnheader" aria-label={selection ? '选择' : '序号'}>#</span><span role="columnheader">歌曲</span>
         <span role="columnheader" className="album-column">专辑</span>
         <span role="columnheader" aria-label="操作"></span><span role="columnheader">时长</span>
       </div>
       {tracks.map((track, index) => {
         const selected = player.selected?.id === track.id
         const recent = selected && player.status === 'playing'
+        const checked = !!selection?.selected.has(track.id)
         const play = () => selected && player.status !== 'error' ? player.toggle() : playRow(index)
         return (
-          <div role="row" className={'track-row' + (selected ? ' selected' : '')} key={track.id + ':' + index}>
+          <div role="row" className={'track-row' + (selected ? ' selected' : '') + (checked ? ' is-checked' : '')}
+            key={track.id + ':' + index}>
             <span role="cell" className="track-position">
-              <button className="icon-button track-play" onClick={play} aria-label={(recent ? '暂停 ' : '播放 ') + track.title}>
-                {!selected && <span className="track-number">{index + 1}</span>}
-                {recent ? <AudioLines size={15} /> : <Play size={14} fill="currentColor" className="track-play-icon" />}
-                {recent && <Pause size={14} fill="currentColor" className="track-hover-pause" />}
-              </button>
+              {selection ? (
+                <button type="button" className="icon-button track-select" role="checkbox" aria-checked={checked}
+                  aria-label={'选择 ' + track.title}
+                  onClick={event => selection.onToggle(track.id, index, event.shiftKey)}>
+                  <span className={'track-checkbox' + (checked ? ' checked' : '')}>
+                    {checked && <Check size={12} strokeWidth={3} />}
+                  </span>
+                </button>
+              ) : (
+                <button className="icon-button track-play" onClick={play} aria-label={(recent ? '暂停 ' : '播放 ') + track.title}>
+                  {!selected && <span className="track-number">{index + 1}</span>}
+                  {recent ? <AudioLines size={15} /> : <Play size={14} fill="currentColor" className="track-play-icon" />}
+                  {recent && <Pause size={14} fill="currentColor" className="track-hover-pause" />}
+                </button>
+              )}
             </span>
             <span role="cell" className="track-main-cell">
-              <button className="track-main" onClick={play} aria-label={(recent ? '暂停歌曲 ' : '播放歌曲 ') + track.title}>
+              <button type="button" className="track-main"
+                onClick={event => selection ? selection.onToggle(track.id, index, event.shiftKey) : play()}
+                aria-label={(selection ? (checked ? '取消选择歌曲 ' : '选择歌曲 ') : (recent ? '暂停歌曲 ' : '播放歌曲 ')) + track.title}>
                 <Cover url={track.cover} />
                 <span className="track-info"><strong>{track.title}</strong><small>{artistNames(track)}</small></span>
               </button>
             </span>
             <span role="cell" className="album-column" title={track.album}>{track.album || '—'}</span>
             <span role="cell" className="track-actions">
-              <button className="icon-button queue-add" title="添加到队列" aria-label={'添加到队列 ' + track.title}
-                onClick={() => player.enqueue(track)}><Plus size={17} /></button>
+              {!selection && <button className="icon-button queue-add" title="添加到队列" aria-label={'添加到队列 ' + track.title}
+                onClick={() => player.enqueue(track)}><Plus size={17} /></button>}
               {onForget && <button className="icon-button" title="从最近播放移除" aria-label={'从最近播放移除 ' + track.title}
                 onClick={() => onForget(track.id)}><X size={16} /></button>}
             </span>

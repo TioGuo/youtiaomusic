@@ -27,6 +27,7 @@ export function useLikedSongs(accountId: string | undefined, openLogin: () => vo
   const [snapshot, setSnapshot] = useState<{ accountId: string; ids: Set<string> }>()
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [refresh, setRefresh] = useState(0)
 
   useEffect(() => {
     if (!accountId) {
@@ -43,7 +44,7 @@ export function useLikedSongs(accountId: string | undefined, openLogin: () => vo
       setSnapshot({ accountId, ids })
     }).catch(() => { /* 用户下次点击红心时重试。 */ })
     return () => { active.current = null }
-  }, [accountId])
+  }, [accountId, refresh])
 
   async function toggle(id: string) {
     if (!accountId) {
@@ -73,11 +74,17 @@ export function useLikedSongs(accountId: string | undefined, openLogin: () => vo
     }
   }
 
+  function reload() {
+    setRevision(value => value + 1)
+    setRefresh(value => value + 1)
+  }
+
   return {
     isLiked: (id: string) => !!accountId && snapshot?.accountId === accountId && snapshot.ids.has(id),
     busy,
     revision,
     toggle,
+    reload,
   }
 }
 

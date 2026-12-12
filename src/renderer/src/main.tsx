@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Download, Heart, History, House,
-  ListMusic, ListPlus, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Plus, Search, Trash2, UserRound, X,
+  ArrowLeft, CalendarDays, Check, ChevronLeft, ChevronRight, Disc3, Download, Heart, History, House,
+  ListChecks, ListMusic, ListPlus, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Plus, Search, Trash2, UserRound, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type ArtistCredit, type Playlist, type SearchKind, type Track } from '../../shared/music'
 import { sizedCoverUrl } from '../../shared/cover-color'
@@ -12,6 +12,7 @@ import {
 } from './components'
 import { DownloadSongButton, DownloadsPage, useDownloads } from './downloads'
 import { usePreloadLyrics } from './lyrics'
+import { resolveSelection } from './playlist-selection'
 import { usePlayer, type Player } from './player'
 import { LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
@@ -345,11 +346,40 @@ function CreatePlaylistDialog({ close, onCreated }: {
   )
 }
 
-function PlaylistPage({ route, player, signedIn, openLogin, notify, onLibraryChanged, onDeleted, back }: {
+function BatchSaveDialog({ count, busy, openCreate, choose, close }: {
+  count: number
+  busy: boolean
+  openCreate: () => void
+  choose: (playlist: Playlist) => void
+  close: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+  return (
+    <dialog className="account-dialog playlist-picker-dialog" ref={dialog} aria-labelledby="batch-save-heading"
+      onCancel={event => { event.preventDefault(); if (!busy) close() }}
+      onClick={event => { if (!busy && event.target === event.currentTarget) close() }}>
+      <header className="queue-header">
+        <h2 id="batch-save-heading">收藏到歌单</h2>
+        <span role="status">{busy ? '正在收藏…' : '已选 ' + count + ' 首'}</span>
+        <button className="icon-button" disabled={busy} aria-label="关闭歌单选择" onClick={close}><X size={18} /></button>
+      </header>
+      <div inert={busy}><PlaylistChoices openCreate={() => { close(); openCreate() }} choose={choose} /></div>
+    </dialog>
+  )
+}
+
+function PlaylistPage({ route, player, signedIn, openLogin, downloads, onLikesChanged, notify, onLibraryChanged, onDeleted, back }: {
   route: Extract<Route, { kind: 'playlist' }>
   player: Player
   signedIn: boolean
   openLogin: () => void
+  downloads: ReturnType<typeof useDownloads>
+  onLikesChanged: () => void
   notify: (message: string) => void
   onLibraryChanged: (playlistId: string, nextGroup?: Playlist['group']) => void
   onDeleted: (playlist: Playlist) => void
@@ -358,15 +388,143 @@ function PlaylistPage({ route, player, signedIn, openLogin, notify, onLibraryCha
   const fetch = useCallback((offset: number) => window.music.playlist(route.id, offset), [route.id])
   const state = usePages(fetch)
   const playlist = state.pages[0]?.playlist ?? route.summary
-  const tracks = state.pages.flatMap(page => page.items)
-  const [busyAction, setBusyAction] = useState<'subscribe' | 'delete' | null>(null)
+  const tracks = useMemo(() => state.pages.flatMap(page => page.items), [state.pages])
+  const [busyAction, setBusyAction] = useState<'subscribe' | 'delete' | 'batch-save' | 'batch-remove' | 'resolve' | null>(null)
+  const [creatingTarget, setCreatingTarget] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [selecting, setSelecting] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [batchSaveOpen, setBatchSaveOpen] = useState(false)
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false)
+  const lastClickedIndex = useRef<number | null>(null)
+
   const play = (index: number) => player.playList(
     tracks, index, state.pages[0]?.trackIds.slice(state.pages.length * PAGE_SIZE),
     playlist?.group === 'liked' ? '我喜欢的音乐' : playlist?.title,
   )
   const canSubscribe = !!playlist && playlist.group !== 'liked' && playlist.group !== 'created'
+  const editable = playlist?.group === 'created' || playlist?.group === 'liked'
   const saved = playlist?.group === 'saved'
+  const trackIds = state.pages[0]?.trackIds
+  const allIds = useMemo(() => [...new Set(trackIds?.length ? trackIds : tracks.map(track => track.id))], [trackIds, tracks])
+  const selected = useMemo(() => allIds.filter(id => selectedIds.has(id)), [allIds, selectedIds])
+  const allSelected = allIds.length > 0 && selected.length === allIds.length
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  function exitSelection() {
+    setSelecting(false)
+    setSelectedIds(new Set())
+    lastClickedIndex.current = null
+  }
+
+  useEffect(() => {
+    if (!selecting || busyAction) return
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !document.querySelector('dialog[open], :popover-open')) {
+        event.preventDefault()
+        exitSelection()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selecting, busyAction])
+
+  function toggleTrack(id: string, index: number, shiftKey: boolean) {
+    if (busyAction) return
+    const anchor = lastClickedIndex.current
+    setSelectedIds(previous => {
+      const next = new Set(previous)
+      const shouldSelect = !previous.has(id)
+      if (shiftKey && anchor !== null) {
+        const start = Math.min(anchor, index)
+        const end = Math.max(anchor, index)
+        for (let row = start; row <= end; row++) {
+          const rowId = tracks[row]?.id
+          if (!rowId) continue
+          if (shouldSelect) next.add(rowId)
+          else next.delete(rowId)
+        }
+      } else if (shouldSelect) {
+        next.add(id)
+      } else {
+        next.delete(id)
+      }
+      return next
+    })
+    lastClickedIndex.current = index
+  }
+
+  function toggleAll() {
+    lastClickedIndex.current = null
+    setSelectedIds(new Set(allSelected ? [] : allIds))
+  }
+
+  async function processSelection(action: 'enqueue' | 'download') {
+    if (!selected.length || busyAction) return
+    if (action === 'download' && !signedIn) {
+      openLogin()
+      return
+    }
+    setBusyAction('resolve')
+    try {
+      const songs = await resolveSelection(selected, tracks, window.music.playlistTracks)
+      if (!mounted.current) return
+      if (!songs.length) {
+        notify('暂时无法读取所选歌曲。')
+        return
+      }
+      if (action === 'enqueue') {
+        player.enqueue(songs)
+        notify('已将 ' + songs.length + ' 首歌曲加入队列')
+      } else {
+        void downloads.addBatch(songs, player.quality)
+      }
+      exitSelection()
+    } catch (reason) {
+      notify(errorText(reason))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function batchSaveTo(target: Playlist) {
+    if (!selected.length || busyAction) return
+    setBusyAction('batch-save')
+    try {
+      const result = await window.music.addTracksToPlaylist(target.id, selected)
+      exitSelection()
+      notify(result.added === 0
+        ? '所选歌曲已在「' + target.title + '」中'
+        : '已收藏 ' + result.added + ' 首歌曲到「' + target.title + '」')
+    } catch (reason) {
+      notify(errorText(reason))
+    } finally {
+      setBatchSaveOpen(false)
+      onLibraryChanged(target.id)
+      setBusyAction(null)
+    }
+  }
+
+  async function removeSelectedTracks() {
+    if (!playlist || !selected.length || busyAction) return
+    setBusyAction('batch-remove')
+    try {
+      const count = await window.music.removeTracksFromPlaylist(playlist.id, selected)
+      exitSelection()
+      notify('已从歌单移除 ' + count + ' 首歌曲')
+    } catch (reason) {
+      notify(errorText(reason))
+    } finally {
+      setConfirmRemoveOpen(false)
+      if (playlist.group === 'liked') onLikesChanged()
+      onLibraryChanged(playlist.id)
+      setBusyAction(null)
+    }
+  }
 
   async function toggleSubscribe() {
     if (!playlist || busyAction) return
@@ -411,26 +569,71 @@ function PlaylistPage({ route, player, signedIn, openLogin, notify, onLibraryCha
         {playlist?.trackCount != null && <small>{playlist.trackCount} 首歌曲</small>}
       </div>
     </header>
-    {playlist && <div className="playlist-toolbar">
-      <button className="button primary" disabled={!tracks.length} onClick={() => play(0)}>
-        <Play size={17} fill="currentColor" /> 播放歌单
-      </button>
-      {canSubscribe && <button className={'button secondary' + (saved ? ' is-saved' : '')}
-        disabled={busyAction !== null} onClick={() => { void toggleSubscribe() }}>
-        {busyAction === 'subscribe'
-          ? <LoaderCircle size={16} className="spin" />
-          : <Heart size={16} fill={saved ? 'currentColor' : 'none'} />}
-        {saved ? '取消收藏' : '收藏歌单'}
-      </button>}
-      {playlist.group === 'created' && <button className="button secondary danger-outline"
-        disabled={busyAction !== null} onClick={() => setConfirmDelete(true)}>
-        <Trash2 size={15} /> 删除歌单
-      </button>}
-    </div>}
+    {playlist && (selecting ? (
+      <div className="playlist-toolbar batch-toolbar" role="toolbar" aria-label="歌曲批量管理">
+        <button type="button" className="button secondary small" disabled={!!busyAction} onClick={toggleAll}>
+          <Check size={15} /> {allSelected ? '取消全选' : state.hasMore && !trackIds?.length ? '全选已加载' : '全选'}
+        </button>
+        <span className="batch-count" role="status">{busyAction === 'resolve' ? '正在加载歌曲…' : '已选 ' + selected.length + ' 首'}</span>
+        <button type="button" className="button secondary small" disabled={!selected.length || busyAction !== null}
+          onClick={() => void processSelection('enqueue')}>
+          <Plus size={15} /> 加入队列
+        </button>
+        <button type="button" className="button secondary small" disabled={!selected.length || busyAction !== null}
+          onClick={() => signedIn ? setBatchSaveOpen(true) : openLogin()}>
+          <ListPlus size={15} /> 收藏到歌单
+        </button>
+        <button type="button" className="button secondary small" disabled={!selected.length || busyAction !== null}
+          onClick={() => void processSelection('download')}>
+          <Download size={15} /> 下载
+        </button>
+        {editable && <button type="button" className="button secondary small danger-outline"
+          disabled={!selected.length || busyAction !== null} onClick={() => setConfirmRemoveOpen(true)}>
+          <Trash2 size={14} /> 从歌单移除
+        </button>}
+        <button type="button" className="button secondary small batch-done" disabled={busyAction !== null} onClick={exitSelection}>
+          完成
+        </button>
+      </div>
+    ) : (
+      <div className="playlist-toolbar">
+        <button className="button primary" disabled={!tracks.length} onClick={() => play(0)}>
+          <Play size={17} fill="currentColor" /> 播放歌单
+        </button>
+        {canSubscribe && <button className={'button secondary' + (saved ? ' is-saved' : '')}
+          disabled={busyAction !== null} onClick={() => { void toggleSubscribe() }}>
+          {busyAction === 'subscribe'
+            ? <LoaderCircle size={16} className="spin" />
+            : <Heart size={16} fill={saved ? 'currentColor' : 'none'} />}
+          {saved ? '取消收藏' : '收藏歌单'}
+        </button>}
+        {tracks.length > 0 && <button className="button secondary" disabled={busyAction !== null}
+          onClick={() => setSelecting(true)}>
+          <ListChecks size={16} /> 批量管理
+        </button>}
+        {playlist.group === 'created' && <button className="button secondary danger-outline"
+          disabled={busyAction !== null} onClick={() => setConfirmDelete(true)}>
+          <Trash2 size={15} /> 删除歌单
+        </button>}
+      </div>
+    ))}
     {tracks.length > 0
-      ? <TrackList tracks={tracks} player={player} onPlay={play} />
+      ? <TrackList tracks={tracks} player={player} onPlay={play}
+          selection={selecting ? { selected: selectedIds, onToggle: toggleTrack } : undefined} />
       : !state.error && !state.loading && !state.hasMore && <StatusView text="这个歌单里还没有歌曲" icon={<ListMusic size={24} />} />}
     <PageFooter {...state} />
+    {batchSaveOpen && <BatchSaveDialog count={selected.length} busy={busyAction === 'batch-save'}
+      openCreate={() => setCreatingTarget(true)} choose={target => { void batchSaveTo(target) }} close={() => setBatchSaveOpen(false)} />}
+    {creatingTarget && <CreatePlaylistDialog close={() => setCreatingTarget(false)}
+      onCreated={created => {
+        setCreatingTarget(false)
+        setBatchSaveOpen(true)
+        void batchSaveTo(created)
+      }} />}
+    {confirmRemoveOpen && playlist && <ConfirmDialog title="从歌单移除歌曲"
+      description={'确定从「' + (playlist.group === 'liked' ? '我喜欢的音乐' : playlist.title) + '」移除选中的 ' + selected.length + ' 首歌曲吗？'}
+      confirmLabel="移除" danger busy={busyAction === 'batch-remove'}
+      onConfirm={() => { void removeSelectedTracks() }} onClose={() => setConfirmRemoveOpen(false)} />}
     {confirmDelete && playlist && <ConfirmDialog title="删除歌单"
       description={'确定删除歌单「' + playlist.title + '」吗？删除后无法恢复。'}
       confirmLabel="删除歌单" danger busy={busyAction === 'delete'}
@@ -509,20 +712,24 @@ function SidebarPlaylists({ activeId, open, openCreate, shortcut }: {
   </>
 }
 
-function PlaylistChoices({ choose, openCreate }: { choose: (playlist: Playlist) => void; openCreate?: () => void }) {
+function PlaylistChoices({ choose, openCreate, popoverId }: {
+  choose: (playlist: Playlist) => void
+  openCreate?: () => void
+  popoverId?: string
+}) {
   const library = usePages(window.music.library)
   const created = library.pages.flatMap(page => page.items).filter(playlist => playlist.group === 'created')
   return <div className="queue-body">
     {openCreate && <div className="queued-track">
-      <button className="queued-main create-playlist-choice" popoverTarget="save-playlist" popoverTargetAction="hide"
-        onClick={openCreate}>
+      <button className="queued-main create-playlist-choice" popoverTarget={popoverId}
+        popoverTargetAction={popoverId ? 'hide' : undefined} onClick={openCreate}>
         <span className="cover"><Plus size={17} /></span>
         <span><strong>新建歌单</strong><small>创建一张新的网易云歌单</small></span>
       </button>
     </div>}
     {created.map(playlist => <div className="queued-track" key={playlist.id}>
-      <button className="queued-main" title={playlist.title} popoverTarget="save-playlist" popoverTargetAction="hide"
-        onClick={() => choose(playlist)}>
+      <button className="queued-main" title={playlist.title} popoverTarget={popoverId}
+        popoverTargetAction={popoverId ? 'hide' : undefined} onClick={() => choose(playlist)}>
         <Cover url={playlist.cover} />
         <span><strong>{playlist.title}</strong>
           {playlist.trackCount !== null && <small>{playlist.trackCount} 首歌曲</small>}
@@ -577,7 +784,7 @@ function App() {
       setSaving(false)
     }
   }
-  const downloads = useDownloads(!!accountId, openLogin, notify)
+  const downloads = useDownloads(accountId, openLogin, notify)
   const [dailyResult, setDailyResult] = useState<(DailyRecommendations & { accountId: string }) | null>(null)
   const [dailyAttempt, setDailyAttempt] = useState(0)
   const [dailyDate, setDailyDate] = useState(() => recommendationDate.format())
@@ -862,7 +1069,8 @@ function App() {
               player={player} open={open} openArtist={openArtist} />}
             {route.kind === 'playlist' && <PlaylistPage key={route.summary?.group === 'liked' ? likes.revision
               : route.id === playlistRevision.id ? playlistRevision.version : undefined}
-              route={route} player={player} signedIn={!!account} openLogin={openLogin} notify={notify}
+              route={route} player={player} signedIn={!!account} openLogin={openLogin}
+              downloads={downloads} onLikesChanged={likes.reload} notify={notify}
               onLibraryChanged={(playlistId, nextGroup) => {
                 setLibraryRevision(value => value + 1)
                 setPlaylistRevision(previous => ({ id: playlistId, version: previous.version + 1 }))
@@ -935,7 +1143,7 @@ function SaveSongButton({ track, signedIn, openLogin, openCreate, saving, save }
           <X size={18} />
         </button>
       </header>
-      {target && <PlaylistChoices openCreate={openCreate} choose={playlist => save(playlist, target)} />}
+      {target && <PlaylistChoices popoverId="save-playlist" openCreate={openCreate} choose={playlist => save(playlist, target)} />}
     </section>}
   </>
 }
