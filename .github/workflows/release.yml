@@ -1,0 +1,69 @@
+name: Release Windows x64
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck and run tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build Windows x64 NSIS installer
+        run: npm run dist
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $exe = "release/youtiaomusic-$version-x64.exe"
+          $blockmap = "release/youtiaomusic-$version-x64.exe.blockmap"
+          $latest = "release/latest.yml"
+          if (-not (Test-Path $exe)) {
+            throw "Expected installer not found: $exe"
+          }
+          $tagNotes = (git tag -l --format="%(contents)" $env:TAG_NAME | Out-String).Trim()
+          $assets = @($exe)
+          if (Test-Path $blockmap) { $assets += $blockmap }
+          if (Test-Path $latest) { $assets += $latest }
+
+          $exists = $false
+          gh release view $env:TAG_NAME *> $null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+
+          if ($exists) {
+            gh release upload $env:TAG_NAME @assets --clobber
+          } elseif ($tagNotes) {
+            $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+            Set-Content -Path $notesFile -Value $tagNotes -Encoding UTF8
+            gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" --notes-file $notesFile
+          } else {
+            gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" --generate-notes
+          }
