@@ -1,0 +1,692 @@
+export const AUTOMIX_SAMPLE_RATE = 22050
+export const AUTOMIX_WINDOW_SECONDS = 40
+
+export type AutoMixKind = 'beatmatch' | 'bridge' | 'crossfade'
+
+export interface TrackSegmentAnalysis {
+  windowStartSec: number
+  windowDurationSec: number
+  trackDurationSec: number
+  bpm: number
+  beatPeriod: number
+  stability: number
+  beats: number[]
+  downbeats: number[]
+  refRms: number
+  rmsFrames: number[]
+  introStartSec: number
+  bodyEndSec: number
+  chromaFrames: Float32Array[]
+}
+
+export interface AutoMixPlan {
+  kind: AutoMixKind
+  outStartSec: number
+  inStartSec: number
+  durationSec: number
+  outPlaybackRate: number
+  bassSwapProgress: number
+  loudnessRatio: number
+  bpmOut: number
+  bpmIn: number
+  harmonicSim: number
+}
+
+const FFT_SIZE = 1024
+const HOP_SIZE = 441 // 20 ms at 22050 Hz (50 fps)
+const FPS = AUTOMIX_SAMPLE_RATE / HOP_SIZE
+const CHROMA_FFT_SIZE = 2048
+const CHROMA_HOP_SIZE = 2205 // 100 ms at 22050 Hz (10 fps)
+
+function buildHannWindow(size: number): Float32Array {
+  const win = new Float32Array(size)
+  for (let i = 0; i < size; i++) {
+    win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (size - 1)))
+  }
+  return win
+}
+
+const hann1024 = buildHannWindow(FFT_SIZE)
+const hann2048 = buildHannWindow(CHROMA_FFT_SIZE)
+
+function fftInPlace(real: Float32Array, imag: Float32Array): void {
+  const n = real.length
+  let j = 0
+  for (let i = 1; i < n; i++) {
+    let bit = n >> 1
+    while (j & bit) {
+      j ^= bit
+      bit >>= 1
+    }
+    j ^= bit
+    if (i < j) {
+      const tr = real[i]; real[i] = real[j]; real[j] = tr
+      const ti = imag[i]; imag[i] = imag[j]; imag[j] = ti
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const half = len >> 1
+    const angle = (-2 * Math.PI) / len
+    const wRealStep = Math.cos(angle)
+    const wImagStep = Math.sin(angle)
+    for (let start = 0; start < n; start += len) {
+      let wr = 1
+      let wi = 0
+      for (let k = 0; k < half; k++) {
+        const even = start + k
+        const odd = even + half
+        const or = real[odd] * wr - imag[odd] * wi
+        const oi = real[odd] * wi + imag[odd] * wr
+        real[odd] = real[even] - or
+        imag[odd] = imag[even] - oi
+        real[even] += or
+        imag[even] += oi
+        const nextWr = wr * wRealStep - wi * wImagStep
+        wi = wr * wImagStep + wi * wRealStep
+        wr = nextWr
+      }
+    }
+  }
+}
+
+function percentile(values: number[], p: number): number {
+  if (!values.length) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const index = Math.max(0, Math.min(sorted.length - 1, Math.floor(p * (sorted.length - 1))))
+  return sorted[index]
+}
+
+function median(values: number[]): number {
+  return percentile(values, 0.5)
+}
+
+function computeRmsFrames(samples: Float32Array, sampleRate: number): number[] {
+  const hop = Math.max(1, Math.round(sampleRate * 0.1))
+  const frames: number[] = []
+  for (let start = 0; start + hop <= samples.length; start += hop) {
+    let sum = 0
+    for (let i = 0; i < hop; i++) {
+      const v = samples[start + i]
+      sum += v * v
+    }
+    frames.push(Math.sqrt(sum / hop))
+  }
+  return frames
+}
+
+function computeChromaFrames(samples: Float32Array, sampleRate: number): Float32Array[] {
+  const frames: Float32Array[] = []
+  const real = new Float32Array(CHROMA_FFT_SIZE)
+  const imag = new Float32Array(CHROMA_FFT_SIZE)
+  const minBin = Math.max(1, Math.floor((55 * CHROMA_FFT_SIZE) / sampleRate))
+  const maxBin = Math.min(CHROMA_FFT_SIZE / 2 - 1, Math.ceil((4000 * CHROMA_FFT_SIZE) / sampleRate))
+  const binMidi = new Float32Array(maxBin + 1)
+  for (let b = minBin; b <= maxBin; b++) {
+    const freq = (b * sampleRate) / CHROMA_FFT_SIZE
+    binMidi[b] = 69 + 12 * Math.log2(freq / 440)
+  }
+
+  for (let start = 0; start + CHROMA_FFT_SIZE <= samples.length; start += CHROMA_HOP_SIZE) {
+    for (let i = 0; i < CHROMA_FFT_SIZE; i++) {
+      real[i] = samples[start + i] * hann2048[i]
+      imag[i] = 0
+    }
+    fftInPlace(real, imag)
+    const chroma = new Float32Array(12)
+    for (let b = minBin; b <= maxBin; b++) {
+      const mag = Math.hypot(real[b], imag[b])
+      if (mag <= 1e-6) continue
+      const midi = ((binMidi[b] % 12) + 12) % 12
+      const low = Math.floor(midi) % 12
+      const high = (low + 1) % 12
+      const frac = midi - Math.floor(midi)
+      chroma[low] += mag * (1 - frac)
+      chroma[high] += mag * frac
+    }
+    let norm = 0
+    for (let c = 0; c < 12; c++) norm += chroma[c] * chroma[c]
+    norm = Math.sqrt(norm)
+    if (norm > 1e-6) {
+      for (let c = 0; c < 12; c++) chroma[c] /= norm
+    }
+    frames.push(chroma)
+  }
+  return frames
+}
+
+function computeOnsetEnvelopes(samples: Float32Array, sampleRate: number) {
+  const numFrames = Math.max(0, Math.floor((samples.length - FFT_SIZE) / HOP_SIZE) + 1)
+  const onset = new Float32Array(numFrames)
+  const kickOnset = new Float32Array(numFrames)
+  if (!numFrames) return { onset, kickOnset }
+
+  const real = new Float32Array(FFT_SIZE)
+  const imag = new Float32Array(FFT_SIZE)
+  const prevMag = new Float32Array(FFT_SIZE / 2)
+
+  const lowMin = Math.max(1, Math.floor((30 * FFT_SIZE) / sampleRate))
+  const lowMax = Math.max(lowMin + 1, Math.ceil((180 * FFT_SIZE) / sampleRate))
+  const midMax = Math.min(FFT_SIZE / 2 - 1, Math.ceil((2500 * FFT_SIZE) / sampleRate))
+  const highMax = Math.min(FFT_SIZE / 2 - 1, Math.ceil((8500 * FFT_SIZE) / sampleRate))
+
+  for (let frame = 0; frame < numFrames; frame++) {
+    const start = frame * HOP_SIZE
+    for (let i = 0; i < FFT_SIZE; i++) {
+      real[i] = samples[start + i] * hann1024[i]
+      imag[i] = 0
+    }
+    fftInPlace(real, imag)
+
+    let lowFlux = 0
+    let midFlux = 0
+    let highFlux = 0
+    for (let b = lowMin; b <= highMax; b++) {
+      const mag = Math.log1p(100 * Math.hypot(real[b], imag[b]))
+      const diff = mag - prevMag[b]
+      prevMag[b] = mag
+      if (diff <= 0) continue
+      if (b <= lowMax) lowFlux += diff
+      else if (b <= midMax) midFlux += diff
+      else highFlux += diff
+    }
+    const lowNorm = lowFlux / Math.max(1, lowMax - lowMin + 1)
+    const midNorm = midFlux / Math.max(1, midMax - lowMax)
+    const highNorm = highFlux / Math.max(1, highMax - midMax)
+    kickOnset[frame] = lowNorm
+    onset[frame] = 1.6 * lowNorm + 1.0 * midNorm + 0.5 * highNorm
+  }
+
+  // Subtract local moving average (±200 ms) so sustained tones don't mask rhythmic transients.
+  const normalizeEnvelope = (src: Float32Array) => {
+    const out = new Float32Array(src.length)
+    const halfWin = 10
+    let maxVal = 0
+    for (let i = 0; i < src.length; i++) {
+      const from = Math.max(0, i - halfWin)
+      const to = Math.min(src.length - 1, i + halfWin)
+      let sum = 0
+      for (let k = from; k <= to; k++) sum += src[k]
+      const val = Math.max(0, src[i] - sum / (to - from + 1))
+      out[i] = val
+      if (val > maxVal) maxVal = val
+    }
+    if (maxVal > 1e-6) {
+      for (let i = 0; i < out.length; i++) out[i] /= maxVal
+    }
+    return out
+  }
+
+  return {
+    onset: normalizeEnvelope(onset),
+    kickOnset: normalizeEnvelope(kickOnset),
+  }
+}
+
+function estimateTempoPeriodFrames(onset: Float32Array): number {
+  const minLag = Math.max(12, Math.floor((60 / 185) * FPS)) // ~185 BPM
+  const maxLag = Math.min(Math.floor(onset.length / 3), Math.ceil((60 / 62) * FPS)) // ~62 BPM
+  if (maxLag <= minLag) return FPS * 0.5
+
+  const ac = new Float32Array(maxLag + 1)
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let sum = 0
+    const count = onset.length - lag
+    for (let i = 0; i < count; i++) sum += onset[i] * onset[i + lag]
+    ac[lag] = sum / count
+  }
+
+  let bestLag = Math.round(FPS * 0.5)
+  let bestScore = -1
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    const bpm = (60 * FPS) / lag
+    // Mild log-Gaussian prior centered at 118 BPM to favor natural dance/pop tempo.
+    const octaveDiff = Math.log2(bpm / 118)
+    const prior = Math.exp(-0.5 * (octaveDiff / 0.65) ** 2)
+    let score = ac[lag]
+    const doubleLag = lag * 2
+    if (doubleLag <= maxLag) score += 0.45 * ac[doubleLag]
+    const halfLag = Math.round(lag / 2)
+    if (halfLag >= minLag) score += 0.25 * ac[halfLag]
+    score *= prior
+    if (score > bestScore) {
+      bestScore = score
+      bestLag = lag
+    }
+  }
+
+  if (bestLag > minLag && bestLag < maxLag) {
+    const left = ac[bestLag - 1]
+    const center = ac[bestLag]
+    const right = ac[bestLag + 1]
+    const denom = left - 2 * center + right
+    if (Math.abs(denom) > 1e-9) {
+      const delta = Math.max(-0.5, Math.min(0.5, 0.5 * (left - right) / denom))
+      return bestLag + delta
+    }
+  }
+  return bestLag
+}
+
+function trackBeatsEllis(onset: Float32Array, periodFrames: number): number[] {
+  const n = onset.length
+  if (n < periodFrames * 4) return []
+
+  const scores = new Float32Array(n)
+  const backlink = new Int32Array(n).fill(-1)
+  const minDelta = Math.max(4, Math.round(periodFrames * 0.5))
+  const maxDelta = Math.min(n - 1, Math.round(periodFrames * 2.0))
+  const tightness = 95
+
+  for (let t = 0; t < n; t++) {
+    let bestPrev = -1
+    let bestVal = 0
+    const startPrev = Math.max(0, t - maxDelta)
+    const endPrev = t - minDelta
+    for (let prev = startPrev; prev <= endPrev; prev++) {
+      const delta = t - prev
+      const penalty = tightness * Math.log(delta / periodFrames) ** 2
+      const candidate = scores[prev] - penalty
+      if (bestPrev < 0 || candidate > bestVal) {
+        bestVal = candidate
+        bestPrev = prev
+      }
+    }
+    scores[t] = onset[t] + (bestPrev >= 0 ? bestVal : 0)
+    backlink[t] = bestPrev
+  }
+
+  let endFrame = n - 1
+  const tailStart = Math.max(0, n - Math.round(periodFrames * 2))
+  for (let t = tailStart; t < n; t++) {
+    if (scores[t] > scores[endFrame]) endFrame = t
+  }
+
+  const frames: number[] = []
+  let cursor = endFrame
+  while (cursor >= 0) {
+    frames.push(cursor)
+    cursor = backlink[cursor]
+  }
+  frames.reverse()
+  // Spectral flux peaks before the attack reaches the centre of the FFT window.
+  const supported = frames.filter(frame => onset[frame] >= 0.12)
+  if (supported.length < 8 || supported.length < frames.length * 0.4) return []
+  return frames.map(frame => (frame + 1.5) / FPS)
+}
+
+function fitStableBeatGrid(
+  rawBeats: number[],
+  preferLate: boolean,
+  minTimeSec: number,
+  maxTimeSec: number,
+) {
+  const clipped = rawBeats.filter(t => t >= minTimeSec && t <= maxTimeSec)
+  if (clipped.length < 8) return { beatPeriod: 0, bpm: 0, stability: 0, beats: [] as number[] }
+
+  const intervals: number[] = []
+  for (let i = 1; i < clipped.length; i++) intervals.push(clipped[i] - clipped[i - 1])
+  const medT = median(intervals)
+  if (medT <= 0.25 || medT >= 1.2) return { beatPeriod: 0, bpm: 0, stability: 0, beats: [] as number[] }
+
+  const tol = Math.max(0.04, 0.06 * medT)
+  let bestStart = 0
+  let bestLen = 1
+  let curStart = 0
+  let curLen = 1
+
+  for (let i = 1; i < clipped.length; i++) {
+    if (Math.abs(clipped[i] - clipped[i - 1] - medT) <= tol) {
+      curLen++
+    } else {
+      if (curLen > bestLen || (preferLate && curLen >= 8 && curLen >= bestLen - 2)) {
+        bestStart = curStart
+        bestLen = curLen
+      }
+      curStart = i
+      curLen = 1
+    }
+  }
+  if (curLen > bestLen || (preferLate && curLen >= 8 && curLen >= bestLen - 2)) {
+    bestStart = curStart
+    bestLen = curLen
+  }
+
+  const segment = clipped.slice(bestStart, bestStart + bestLen)
+  if (segment.length < 8 || segment[segment.length - 1] - segment[0] < 3.0) {
+    return { beatPeriod: 0, bpm: 0, stability: 0, beats: [] as number[] }
+  }
+
+  // Least-squares linear fit: t_k = t0 + k * T
+  const count = segment.length
+  const meanK = (count - 1) / 2
+  let meanT = 0
+  for (const t of segment) meanT += t
+  meanT /= count
+
+  let num = 0
+  let den = 0
+  for (let k = 0; k < count; k++) {
+    const dk = k - meanK
+    num += dk * (segment[k] - meanT)
+    den += dk * dk
+  }
+  const T = den > 0 ? num / den : medT
+  const t0 = meanT - meanK * T
+
+  let inliers = 0
+  for (let k = 0; k < count; k++) {
+    if (Math.abs(segment[k] - (t0 + k * T)) <= tol) inliers++
+  }
+  const stability = inliers / count
+  const snapped = Array.from({ length: count }, (_, k) => t0 + k * T)
+  return { beatPeriod: T, bpm: 60 / T, stability, beats: snapped }
+}
+
+function chromaDistance(a: Float32Array | undefined, b: Float32Array | undefined): number {
+  if (!a || !b) return 0
+  let dot = 0
+  for (let i = 0; i < 12; i++) dot += a[i] * b[i]
+  return 1 - Math.max(0, Math.min(1, dot))
+}
+
+function averageChroma(frames: Float32Array[], startSec: number, endSec: number): Float32Array {
+  const avg = new Float32Array(12)
+  const from = Math.max(0, Math.floor(startSec * 10))
+  const to = Math.min(frames.length, Math.ceil(endSec * 10))
+  if (to <= from) return avg
+  for (let i = from; i < to; i++) {
+    const frame = frames[i]
+    for (let c = 0; c < 12; c++) avg[c] += frame[c]
+  }
+  let norm = 0
+  for (let c = 0; c < 12; c++) norm += avg[c] * avg[c]
+  norm = Math.sqrt(norm)
+  if (norm > 1e-6) {
+    for (let c = 0; c < 12; c++) avg[c] /= norm
+  }
+  return avg
+}
+
+function detectDownbeats(
+  beats: number[],
+  kickOnset: Float32Array,
+  chromaFrames: Float32Array[],
+): number[] {
+  if (beats.length < 4) return []
+  const phaseScores = [0, 0, 0, 0]
+  const phaseCounts = [0, 0, 0, 0]
+
+  for (let k = 0; k < beats.length; k++) {
+    const t = beats[k]
+    const onsetFrame = Math.max(0, Math.min(kickOnset.length - 1, Math.round(t * FPS)))
+    let kickPeak = kickOnset[onsetFrame]
+    if (onsetFrame > 0) kickPeak = Math.max(kickPeak, kickOnset[onsetFrame - 1])
+    if (onsetFrame + 1 < kickOnset.length) kickPeak = Math.max(kickPeak, kickOnset[onsetFrame + 1])
+
+    const cIdx = Math.round(t * 10)
+    const before = averageChroma(chromaFrames, Math.max(0, (cIdx - 6) / 10), cIdx / 10)
+    const after = averageChroma(chromaFrames, cIdx / 10, (cIdx + 6) / 10)
+    const chordChange = chromaDistance(before, after)
+
+    const phase = k % 4
+    phaseScores[phase] += kickPeak * 1.4 + chordChange * 1.1
+    phaseCounts[phase]++
+  }
+
+  let bestPhase = 0
+  let bestAvg = -1
+  for (let p = 0; p < 4; p++) {
+    const avg = phaseCounts[p] ? phaseScores[p] / phaseCounts[p] : 0
+    if (avg > bestAvg) {
+      bestAvg = avg
+      bestPhase = p
+    }
+  }
+
+  const downbeats: number[] = []
+  for (let k = bestPhase; k < beats.length; k += 4) downbeats.push(beats[k])
+  return downbeats
+}
+
+export function analyzeTrackSegment(
+  samples22k: Float32Array,
+  options: {
+    prediction?: { beats: number[], downbeats: number[] }
+    windowStartSec: number
+    trackDurationSec: number
+    role: 'outgoing' | 'incoming'
+  },
+): TrackSegmentAnalysis {
+  const sampleRate = AUTOMIX_SAMPLE_RATE
+  const windowDurationSec = samples22k.length / sampleRate
+  const rmsFrames = computeRmsFrames(samples22k, sampleRate)
+  const activeRms = rmsFrames.filter(v => v > 1e-4)
+  const refRms = percentile(activeRms, 0.75)
+
+  // Detect intro start (skip dead air at start) and body end (before quiet tail).
+  let introStartSec = 0
+  if (refRms > 1e-4) {
+    const threshold = refRms * 0.18
+    for (let i = 0; i + 1 < rmsFrames.length; i++) {
+      if (rmsFrames[i] >= threshold && rmsFrames[i + 1] >= threshold) {
+        introStartSec = Math.max(0, i * 0.1)
+        break
+      }
+    }
+  }
+
+  let bodyEndLocal = windowDurationSec
+  if (refRms > 1e-4) {
+    const threshold = refRms * 0.22
+    for (let i = rmsFrames.length - 1; i >= 2; i--) {
+      if (rmsFrames[i] >= threshold && rmsFrames[i - 1] >= threshold) {
+        bodyEndLocal = Math.min(windowDurationSec, (i + 1) * 0.1)
+        break
+      }
+    }
+  }
+
+  const chromaFrames = computeChromaFrames(samples22k, sampleRate)
+  const prediction = options.prediction
+  const envelope = prediction ? null : computeOnsetEnvelopes(samples22k, sampleRate)
+  const rawBeats = envelope
+    ? trackBeatsEllis(envelope.onset, estimateTempoPeriodFrames(envelope.onset))
+    : prediction!.beats
+  const fitted = fitStableBeatGrid(
+    rawBeats,
+    options.role === 'outgoing',
+    introStartSec,
+    bodyEndLocal,
+  )
+  const localDownbeats = prediction
+    ? fitted.beats.filter(t => prediction.downbeats.some(d => Math.abs(t - d) <= 0.08))
+    : detectDownbeats(fitted.beats, envelope!.kickOnset, chromaFrames)
+
+  return {
+    windowStartSec: options.windowStartSec,
+    windowDurationSec,
+    trackDurationSec: options.trackDurationSec,
+    bpm: fitted.bpm,
+    beatPeriod: fitted.beatPeriod,
+    stability: fitted.stability,
+    beats: fitted.beats.map(t => options.windowStartSec + t),
+    downbeats: localDownbeats.map(t => options.windowStartSec + Math.max(0, t)),
+    refRms,
+    rmsFrames,
+    introStartSec: options.windowStartSec + introStartSec,
+    bodyEndSec: options.windowStartSec + bodyEndLocal,
+    chromaFrames,
+  }
+}
+
+export function foldTempoRatio(outPeriod: number, inPeriod: number): number {
+  if (outPeriod <= 0 || inPeriod <= 0) return 1
+  const rho = outPeriod / inPeriod
+  const candidates = [rho / 2, rho, rho * 2]
+  let best = rho
+  let bestDist = Infinity
+  for (const c of candidates) {
+    if (c <= 0) continue
+    const dist = Math.abs(Math.log(c))
+    if (dist < bestDist) {
+      bestDist = dist
+      best = c
+    }
+  }
+  return best
+}
+
+function windowLoudness(analysis: TrackSegmentAnalysis, startSec: number, endSec: number): number {
+  const from = Math.max(0, Math.floor((startSec - analysis.windowStartSec) * 10))
+  const to = Math.min(analysis.rmsFrames.length, Math.ceil((endSec - analysis.windowStartSec) * 10))
+  if (to <= from) return analysis.refRms
+  return percentile(analysis.rmsFrames.slice(from, to), 0.65)
+}
+
+function cosineSimilarity(a: Float32Array, b: Float32Array): number {
+  let dot = 0
+  for (let i = 0; i < 12; i++) dot += a[i] * b[i]
+  return Math.max(0, Math.min(1, dot))
+}
+
+export function planAutoMix(
+  outgoing: TrackSegmentAnalysis,
+  incoming: TrackSegmentAnalysis,
+  options?: { fallbackCrossfadeSec?: number },
+): AutoMixPlan {
+  const fallbackCrossfade = Math.max(2, Math.min(8, options?.fallbackCrossfadeSec ?? 4))
+  const loudnessRatio = outgoing.refRms > 1e-4 && incoming.refRms > 1e-4
+    ? Math.max(0.5, Math.min(2.0, incoming.refRms / outgoing.refRms))
+    : 1
+
+  const canUseGrid = outgoing.stability >= 0.78 && incoming.stability >= 0.78
+    && outgoing.beatPeriod > 0 && incoming.beatPeriod > 0
+    && outgoing.downbeats.length >= 2 && incoming.downbeats.length >= 2
+
+  const ratio = canUseGrid ? foldTempoRatio(outgoing.beatPeriod, incoming.beatPeriod) : 1
+  const speedDiff = Math.round(Math.abs(ratio - 1) * 1e6) / 1e6
+
+  // Tier 1: Beatmatched AutoMix (speed difference <= 8%, pitch-preserving tempo sync on outgoing)
+  if (canUseGrid && speedDiff <= 0.08) {
+    const inStart = incoming.downbeats.find(t => t >= Math.max(0, incoming.introStartSec - 0.15)) ?? incoming.downbeats[0]
+    const barIn = incoming.beatPeriod * 4
+    const inChroma = averageChroma(
+      incoming.chromaFrames,
+      inStart - incoming.windowStartSec,
+      inStart - incoming.windowStartSec + barIn * 4,
+    )
+
+    let bestPlan: AutoMixPlan | null = null
+    let bestCost = Infinity
+
+    for (const bars of [8, 4, 2]) {
+      const targetDur = bars * barIn
+      if (targetDur < 3.5 || targetDur > 18) continue
+      const outSpanSec = targetDur * ratio // Outgoing advances faster/slower at playbackRate = ratio
+      for (const outStart of outgoing.downbeats) {
+        const outEnd = outStart + outSpanSec
+        if (outEnd > outgoing.trackDurationSec - 0.25 || outEnd > outgoing.bodyEndSec + 0.5) continue
+        if (outStart < outgoing.windowStartSec + 0.5) continue
+        if (inStart + targetDur > incoming.windowStartSec + incoming.windowDurationSec - 2) continue
+        const swap = targetDur / 2
+        if (!outgoing.downbeats.some(t => Math.abs(t - outStart - swap * ratio) < 0.08)
+          || !incoming.downbeats.some(t => Math.abs(t - inStart - swap) < 0.08)) continue
+
+        const outChroma = averageChroma(
+          outgoing.chromaFrames,
+          outStart - outgoing.windowStartSec,
+          outEnd - outgoing.windowStartSec,
+        )
+        const harmonicSim = cosineSimilarity(outChroma, inChroma)
+        const preferredDur = harmonicSim >= 0.7 ? 14 : 7.5
+        const lOut = Math.max(1e-4, windowLoudness(outgoing, outStart, outEnd))
+        const lIn = Math.max(1e-4, windowLoudness(incoming, inStart, inStart + targetDur))
+
+        const cost =
+          Math.abs(targetDur - preferredDur) / preferredDur
+          + 0.22 * (Math.abs(outEnd - outgoing.bodyEndSec) / Math.max(1.5, barIn))
+          + 0.4 * (Math.max(0, Math.log((outgoing.refRms || lOut) / lOut)) + Math.max(0, Math.log((incoming.refRms || lIn) / lIn)))
+          + 0.1 * Math.abs(Math.log(lOut / lIn))
+          + (1 - harmonicSim) * (targetDur / 8)
+
+        if (cost < bestCost) {
+          bestCost = cost
+          bestPlan = {
+            kind: 'beatmatch',
+            outStartSec: outStart,
+            inStartSec: inStart,
+            durationSec: targetDur,
+            outPlaybackRate: ratio,
+            bassSwapProgress: 0.5,
+            loudnessRatio: Math.max(0.5, Math.min(2, lIn / lOut)),
+            bpmOut: outgoing.bpm,
+            bpmIn: incoming.bpm,
+            harmonicSim,
+          }
+        }
+      }
+    }
+    if (bestPlan) return bestPlan
+  }
+
+  // Tier 2: Original-tempo Downbeat Bridge (speed difference 8% - 25%, clean low-end swap on incoming downbeat)
+  if (canUseGrid && speedDiff > 0.08 && speedDiff <= 0.25) {
+    const inStart = incoming.downbeats.find(t => t >= Math.max(0, incoming.introStartSec - 0.15)) ?? incoming.downbeats[0]
+    const barIn = incoming.beatPeriod * 4
+    const bars = Math.max(2, Math.min(4, Math.round(6 / Math.max(1, barIn))))
+    const durationSec = Math.max(3.5, Math.min(10, bars * barIn))
+    const swap = incoming.downbeats.find(t => t >= inStart + 0.3 * durationSec && t <= inStart + 0.7 * durationSec)
+    const offset = (swap ?? inStart) - inStart
+    const lastEnd = Math.min(outgoing.bodyEndSec, outgoing.trackDurationSec - 0.3)
+    const anchor = outgoing.downbeats.findLast(t => t - offset + durationSec <= lastEnd)
+    const outStart = (anchor ?? 0) - offset
+    if (swap && anchor && outStart >= outgoing.windowStartSec + 0.5
+      && inStart + durationSec < incoming.windowStartSec + incoming.windowDurationSec - 2) {
+      return {
+        kind: 'bridge',
+        outStartSec: outStart,
+        inStartSec: inStart,
+        durationSec,
+        outPlaybackRate: 1,
+        bassSwapProgress: offset / durationSec,
+        loudnessRatio,
+        bpmOut: outgoing.bpm,
+        bpmIn: incoming.bpm,
+        harmonicSim: 0.5,
+      }
+    }
+  }
+
+  // Tier 3: Smart Equal-Power Crossfade fallback (skips dead silence at intro and tail)
+  const inStart = Math.max(0, incoming.introStartSec)
+  const safeDuration = Math.max(
+    2,
+    Math.min(fallbackCrossfade, outgoing.trackDurationSec * 0.25, Math.max(2, incoming.trackDurationSec - inStart - 2)),
+  )
+  const outStart = Math.max(
+    0,
+    Math.min(outgoing.trackDurationSec - safeDuration - 0.2, Math.max(outgoing.windowStartSec, outgoing.bodyEndSec - safeDuration)),
+  )
+
+  return {
+    kind: 'crossfade',
+    outStartSec: outStart,
+    inStartSec: inStart,
+    durationSec: safeDuration,
+    outPlaybackRate: 1,
+    bassSwapProgress: 0.5,
+    loudnessRatio,
+    bpmOut: outgoing.bpm,
+    bpmIn: incoming.bpm,
+    harmonicSim: 0,
+  }
+}
+
+export function mixLoudnessGains(loudnessRatio: number, progress: number) {
+  const p = Math.max(0, Math.min(1, progress))
+  const r = Math.max(0.5, Math.min(2, loudnessRatio))
+  const outGain = 1 + (Math.min(r, 1) - 1) * p
+  const rPrime = Math.max(r, 1)
+  const inGain = (1 / rPrime) + (1 - 1 / rPrime) * p
+  return { outGain, inGain }
+}

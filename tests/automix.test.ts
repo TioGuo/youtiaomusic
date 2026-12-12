@@ -1,0 +1,119 @@
+import { strict as assert } from 'node:assert'
+import { test } from 'node:test'
+import {
+  analyzeTrackSegment, AUTOMIX_SAMPLE_RATE, foldTempoRatio, mixLoudnessGains, planAutoMix,
+} from '../src/shared/automix.ts'
+
+function synthBeatTrack(options: {
+  bpm: number
+  durationSec: number
+  leadingSilenceSec?: number
+  trailingSilenceSec?: number
+  rootHz?: number
+}): Float32Array {
+  const sr = AUTOMIX_SAMPLE_RATE
+  const total = Math.round(options.durationSec * sr)
+  const out = new Float32Array(total)
+  const beatPeriod = 60 / options.bpm
+  const startSec = options.leadingSilenceSec ?? 0
+  const endSec = options.durationSec - (options.trailingSilenceSec ?? 0)
+  const rootHz = options.rootHz ?? 220
+
+  for (let beat = 0; ; beat++) {
+    const t0 = startSec + beat * beatPeriod
+    if (t0 >= endSec - 0.1) break
+    const isDownbeat = beat % 4 === 0
+    const startSample = Math.round(t0 * sr)
+    const kickLen = Math.round(0.11 * sr)
+    for (let i = 0; i < kickLen && startSample + i < total; i++) {
+      const dt = i / sr
+      const freq = 135 * Math.exp(-dt * 28) + 45
+      const env = Math.exp(-dt * 24) * (isDownbeat ? 0.95 : 0.62)
+      out[startSample + i] += Math.sin(2 * Math.PI * freq * dt) * env
+    }
+    // Chord stab changes on downbeats to simulate harmonic bar boundaries.
+    const chordHz = isDownbeat ? rootHz : rootHz * 1.25
+    const padLen = Math.round(beatPeriod * 0.85 * sr)
+    for (let i = 0; i < padLen && startSample + i < total; i++) {
+      const dt = i / sr
+      const env = Math.min(1, dt * 40) * Math.exp(-dt * 3.5) * 0.18
+      out[startSample + i] += (Math.sin(2 * Math.PI * chordHz * dt) + 0.5 * Math.sin(2 * Math.PI * chordHz * 1.5 * dt)) * env
+    }
+  }
+  return out
+}
+
+test('foldTempoRatio folds half-time and double-time tempos cleanly', () => {
+  assert.ok(Math.abs(foldTempoRatio(60 / 124, 60 / 120) - 120 / 124) < 1e-6)
+  assert.ok(Math.abs(foldTempoRatio(60 / 140, 60 / 70) - 1) < 1e-6)
+  assert.ok(Math.abs(foldTempoRatio(60 / 72, 60 / 140) - 140 / 144) < 1e-6)
+})
+
+test('analyzeTrackSegment recovers BPM, stable beat grid, intro skip and tail body end', () => {
+  const pcm = synthBeatTrack({ bpm: 120, durationSec: 20, leadingSilenceSec: 1.8, trailingSilenceSec: 2.5 })
+  const incoming = analyzeTrackSegment(pcm, { windowStartSec: 0, trackDurationSec: 180, role: 'incoming' })
+  assert.ok(Math.abs(incoming.bpm - 120) < 2.5, `expected ~120 BPM, got ${incoming.bpm}`)
+  assert.ok(incoming.stability >= 0.85, `expected high stability, got ${incoming.stability}`)
+  assert.ok(incoming.introStartSec >= 1.5 && incoming.introStartSec <= 2.2, `unexpected introStartSec ${incoming.introStartSec}`)
+  assert.ok(incoming.downbeats.length >= 2)
+
+  const outgoing = analyzeTrackSegment(pcm, { windowStartSec: 160, trackDurationSec: 180, role: 'outgoing' })
+  assert.ok(outgoing.bodyEndSec >= 176.5 && outgoing.bodyEndSec <= 178.5, `unexpected bodyEndSec ${outgoing.bodyEndSec}`)
+})
+
+test('planAutoMix selects beatmatch within ±8%, bridge for 8-25%, and crossfade when far apart', () => {
+  const track120 = synthBeatTrack({ bpm: 120, durationSec: 22, rootHz: 220 })
+  const track125 = synthBeatTrack({ bpm: 125, durationSec: 22, leadingSilenceSec: 1.0, rootHz: 220 })
+  const track142 = synthBeatTrack({ bpm: 142, durationSec: 22, rootHz: 261.6 })
+  const ambient = new Float32Array(22 * AUTOMIX_SAMPLE_RATE)
+  for (let i = 0; i < ambient.length; i++) ambient[i] = Math.sin(2 * Math.PI * 220 * i / AUTOMIX_SAMPLE_RATE) * 0.25
+
+  const out120 = analyzeTrackSegment(track120, { windowStartSec: 158, trackDurationSec: 180, role: 'outgoing' })
+  const in125 = analyzeTrackSegment(track125, { windowStartSec: 0, trackDurationSec: 180, role: 'incoming' })
+  const in142 = analyzeTrackSegment(track142, { windowStartSec: 0, trackDurationSec: 180, role: 'incoming' })
+  const inAmbient = analyzeTrackSegment(ambient, { windowStartSec: 0, trackDurationSec: 180, role: 'incoming' })
+
+  const beatPlan = planAutoMix(out120, in125)
+  assert.equal(beatPlan.kind, 'beatmatch')
+  assert.ok(Math.abs(beatPlan.outPlaybackRate - 125 / 120) < 0.03)
+  assert.ok(beatPlan.inStartSec >= 0.8, 'incoming should skip leading silence')
+  assert.ok(beatPlan.durationSec >= 3.5 && beatPlan.durationSec <= 18)
+
+  const bridgePlan = planAutoMix(out120, in142)
+  assert.equal(bridgePlan.kind, 'bridge')
+  assert.equal(bridgePlan.outPlaybackRate, 1)
+  const swap = bridgePlan.durationSec * bridgePlan.bassSwapProgress
+  assert.ok(out120.downbeats.some(t => Math.abs(t - bridgePlan.outStartSec - swap) < 0.001))
+  assert.ok(in142.downbeats.some(t => Math.abs(t - bridgePlan.inStartSec - swap) < 0.001))
+
+  const fadePlan = planAutoMix(out120, inAmbient)
+  assert.equal(fadePlan.kind, 'crossfade')
+  assert.equal(fadePlan.outPlaybackRate, 1)
+  assert.equal(inAmbient.stability, 0)
+})
+
+test('model peaks set bar phase and unreliable predictions disable beat matching', () => {
+  const pcm = synthBeatTrack({ bpm: 120, durationSec: 22 })
+  const beats = Array.from({ length: 42 }, (_, i) => i / 2)
+  const downbeats = beats.filter((_, i) => i % 4 === 2)
+  const opts = { windowStartSec: 0, trackDurationSec: 180, role: 'incoming' as const }
+  const result = analyzeTrackSegment(pcm, { ...opts, prediction: { beats, downbeats } })
+  assert.deepEqual(result.downbeats, downbeats)
+  const empty = analyzeTrackSegment(pcm, { ...opts, prediction: { beats: [], downbeats: [] } })
+  assert.equal(empty.stability, 0)
+  assert.equal(planAutoMix(result, empty).kind, 'crossfade')
+  assert.equal(analyzeTrackSegment(new Float32Array(pcm.length), opts).stability, 0)
+})
+
+test('mixLoudnessGains matches louder track down at start and restores smoothly', () => {
+  const louderIn = mixLoudnessGains(2, 0)
+  assert.equal(louderIn.outGain, 1)
+  assert.equal(louderIn.inGain, 0.5)
+  const louderInEnd = mixLoudnessGains(2, 1)
+  assert.equal(louderInEnd.outGain, 1)
+  assert.equal(louderInEnd.inGain, 1)
+
+  const louderOut = mixLoudnessGains(0.5, 1)
+  assert.equal(louderOut.outGain, 0.5)
+  assert.equal(louderOut.inGain, 1)
+})
