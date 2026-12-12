@@ -62,6 +62,21 @@ function readRecent(key: string): Track[] {
 
 export function usePlayer(accountId?: string) {
   const [audio] = useState(() => new Audio())
+  const [standby] = useState(() => {
+    const element = new Audio()
+    element.preload = 'auto'
+    element.muted = true
+    return element
+  })
+  const preloaded = useRef<{
+    trackId: string
+    quality: AudioQuality
+    accountId: string | undefined
+    stream: Stream
+    fetchedAt: number
+  } | null>(null)
+  const activeAccount = useRef(accountId)
+  activeAccount.current = accountId
   const [requests] = useState(createLatestRequest)
   const [playlistRequests] = useState(createLatestRequest)
   const [queueError, setQueueError] = useState('')
@@ -165,7 +180,18 @@ export function usePlayer(accountId?: string) {
     setDuration(track.durationMs / 1000)
     setStatus('loading')
     try {
-      const stream = await window.music.stream(track.id, requestedQuality.current)
+      const cached = !isRetry && preloaded.current
+        && preloaded.current.trackId === track.id
+        && preloaded.current.quality === requestedQuality.current
+        && preloaded.current.accountId === activeAccount.current
+        && Date.now() - preloaded.current.fetchedAt < 10 * 60_000
+        ? preloaded.current.stream : null
+      if (cached) {
+        preloaded.current = null
+        standby.removeAttribute('src')
+        standby.load()
+      }
+      const stream = cached ?? await window.music.stream(track.id, requestedQuality.current)
       if (!isCurrent()) return
       if (!stream) {
         stopWith('该曲目暂不可播放，可以切到下一首。')
@@ -280,8 +306,10 @@ export function usePlayer(accountId?: string) {
       requests.invalidate()
       playlistRequests.invalidate()
       audio.pause()
+      standby.removeAttribute('src')
+      standby.load()
     }
-  }, [audio, requests, playlistRequests])
+  }, [audio, standby, requests, playlistRequests])
 
   useEffect(() => {
     audio.volume = volume
@@ -341,8 +369,36 @@ export function usePlayer(accountId?: string) {
   const selected = queue.entries[queue.index]?.track
   const manualNextIndex = adjacentTrack(queue, mode, order, 1)
   const autoNextIndex = adjacentTrack(queue, mode, order, 1, true)
+  const autoNext = queue.entries[autoNextIndex]?.track
+  const manualNext = queue.entries[manualNextIndex]?.track
+  const upNext = autoNext && autoNext.id !== selected?.id ? autoNext
+    : manualNext && manualNext.id !== selected?.id ? manualNext : undefined
   const canNext = manualNextIndex >= 0
   const canPrevious = adjacentTrack(queue, mode, order, -1) >= 0
+
+  useEffect(() => {
+    const nextId = upNext?.id
+    if (status !== 'playing' || !nextId) return
+    const current = preloaded.current
+    if (current && current.trackId === nextId && current.quality === quality
+      && current.accountId === accountId && Date.now() - current.fetchedAt < 10 * 60_000) {
+      return
+    }
+    let active = true
+    // 当前歌曲稳定播放后再预取下一首音源并预热媒体缓冲，避免快速切歌时浪费请求。
+    const timer = setTimeout(() => {
+      void window.music.stream(nextId, quality).then(stream => {
+        if (!active || !stream) return
+        preloaded.current = { trackId: nextId, quality, accountId, stream, fetchedAt: Date.now() }
+        standby.src = stream.url
+        standby.load()
+      }).catch(() => {})
+    }, 3000)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [accountId, quality, standby, status, upNext?.id])
 
   useEffect(() => {
     if (typeof MediaMetadata === 'undefined' || !navigator.mediaSession) return
@@ -433,7 +489,7 @@ export function usePlayer(accountId?: string) {
     queueError,
     retryQueue: () => { void completePlaylist() },
     selected,
-    upNext: queue.entries[autoNextIndex]?.track,
+    upNext,
     playlistTitle: queue.entries[queue.index]?.fromHistory ? '最近播放'
       : queue.index >= 0 && queue.index < queue.sourceEnd ? playlistTitle : undefined,
     status,
