@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, Captions, CaseSensitive, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Headphones, Languages, ListMusic, LoaderCircle, LogOut,
   ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
@@ -460,16 +460,16 @@ export function LyricsView({ player, close, openArtist }: {
 function QueueItem({ track, play, remove, removeLabel }: {
   track: Track
   play: () => void
-  remove: () => void
-  removeLabel: string
+  remove?: () => void
+  removeLabel?: string
 }) {
   return <div className="queued-track">
     <button className="queued-main" onClick={play} aria-label={'播放 ' + track.title}>
       <Cover url={track.cover} />
       <span><strong>{track.title}</strong><small>{artistNames(track)}</small></span>
     </button>
-    <button className="icon-button" title={removeLabel} aria-label={removeLabel + ' ' + track.title}
-      onClick={remove}><X size={15} /></button>
+    {remove && <button className="icon-button" title={removeLabel} aria-label={removeLabel + ' ' + track.title}
+      onClick={remove}><X size={15} /></button>}
   </div>
 }
 
@@ -481,6 +481,14 @@ function QueuePopover({ player, open, onOpenChange }: {
   const { entries, index } = player.queue
   const [showRecent, setShowRecent] = useState(false)
   const [renderBody, setRenderBody] = useState(false)
+  const queueBody = useRef<HTMLDivElement>(null)
+  const earlier = useRef<HTMLDivElement>(null)
+  const currentKey = entries[index]?.key
+  useLayoutEffect(() => {
+    // 只在打开、切回队列或切歌时定位。播放进度更新不能打断手动上翻。
+    if (!open || !queueBody.current) return
+    queueBody.current.scrollTop = earlier.current?.offsetHeight ?? 0
+  }, [open, renderBody, showRecent, currentKey, player.mode])
   useEffect(() => {
     if (open) return
     // 保留队列内容直到浮层退场结束，关闭后再卸载长列表。
@@ -510,8 +518,15 @@ function QueuePopover({ player, open, onOpenChange }: {
             remove={() => player.forget(track.id)} removeLabel="从最近播放移除" />,
         ) : <p className="queue-empty">还没有播放记录</p>}
       </div>}
-      {renderBody && !showRecent && <div className="queue-body">
+      {renderBody && !showRecent && <div className="queue-body" ref={queueBody}>
         {entries.length ? <>
+          {player.earlier.length > 0 && <div className="queue-earlier" ref={earlier}>
+            <h3>之前的歌曲</h3>
+            {player.earlier.map(position => {
+              const { key, track } = entries[position]
+              return <QueueItem key={key} track={track} play={() => player.select(position)} />
+            })}
+          </div>}
           {index >= 0 && <><h3>正在播放</h3>
             <div className="queued-track current"><Cover url={entries[index].track.cover} />
               <div><strong>{entries[index].track.title}</strong><small>{artistNames(entries[index].track)}</small></div>

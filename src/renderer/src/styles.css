@@ -847,6 +847,7 @@
   .queue-tabs button:hover { color: var(--text); }
   .queue-tabs button[aria-pressed="true"] { color: var(--accent-light); border-color: var(--accent); }
   .queue-body { overflow-y: auto; overscroll-behavior: contain; padding: 9px 11px; }
+  .queue-earlier { padding-bottom: 9px; }
   .queue-body h3 { padding: 12px 4px 8px; font-size: 12px; color: var(--muted); }
   .queued-track, .queued-main { display: flex; align-items: center; min-width: 0; text-align: left; gap: 8px; }
   .queued-track { min-height: 45px; padding: 2px 3px; border-radius: 7px; }

@@ -3,7 +3,7 @@ import { audioQualities, type AudioQuality, type Stream, type Track } from '../.
 import { errorText } from './view-helpers'
 import {
   adjacentTrack, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, playbackModes,
-  queueOrder, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue, type PlaybackMode, type Queue,
+  queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue, type PlaybackMode, type Queue,
 } from './player-logic'
 
 type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
@@ -89,6 +89,7 @@ export function usePlayer(accountId?: string) {
   const currentMode = useRef(mode)
   const shuffle = useRef<number[]>([])
   const order = useMemo(() => queueOrder(queue, mode === 'shuffle' ? shuffle.current : null), [queue, mode])
+  const sections = useMemo(() => queueSections(order, queue.index), [order, queue.index])
   useEffect(() => {
     if (history.key !== historyKey) {
       setHistory({ key: historyKey, tracks: readRecent(historyKey) })
@@ -352,7 +353,7 @@ export function usePlayer(accountId?: string) {
       updateQueue(next)
       void load(next.entries[next.index].track)
     },
-    upcoming: order.slice(order.indexOf(queue.index) + 1),
+    ...sections,
     mode,
     changeMode,
     queueError,

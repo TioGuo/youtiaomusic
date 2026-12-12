@@ -69,6 +69,14 @@ export function queueOrder(queue: Queue, shuffle: number[] | null): number[] {
   })
 }
 
+export function queueSections(order: number[], current: number) {
+  const position = order.indexOf(current)
+  return {
+    earlier: order.slice(0, Math.max(0, position)),
+    upcoming: order.slice(position + 1),
+  }
+}
+
 export function adjacentTrack(queue: Queue, mode: PlaybackMode, order: number[], direction: -1 | 1, automatic = false): number {
   if (!order.length) return -1
   // 单曲循环只影响自然播完，手动切歌仍按列表前进。

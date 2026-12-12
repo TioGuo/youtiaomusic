@@ -4,7 +4,7 @@ import type { Track } from '../src/shared/music.ts'
 import {
   activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, createLatestRequest, emptyQueue, extendQueue,
   lyricWordProgress, moveQueue, parseLyrics,
-  queueOrder, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue,
+  queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue,
 } from '../src/renderer/src/player-logic.ts'
 
 function song(id: string): Track {
@@ -63,6 +63,12 @@ test('playback modes handle the end of a list and keep manual next available on 
   assert.equal(adjacentTrack(last, 'repeat', order, 1, true), 2)
   assert.equal(adjacentTrack(moveQueue(last, 1), 'repeat', order, 1), 2)
   assert.equal(adjacentTrack(moveQueue(last, 0), 'loop', order, -1), 2)
+})
+
+test('queue sections follow playback order even when shuffled or not started', () => {
+  assert.deepEqual(queueSections([0, 1, 2], -1), { earlier: [], upcoming: [0, 1, 2] })
+  assert.deepEqual(queueSections([2, 0, 1], 0), { earlier: [2], upcoming: [1] })
+  assert.deepEqual(queueSections([0, 1, 2], 2), { earlier: [0, 1], upcoming: [] })
 })
 
 test('shuffle keeps a stable order for navigation, late tracks and removals', () => {
