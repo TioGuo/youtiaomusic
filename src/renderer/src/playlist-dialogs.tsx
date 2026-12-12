@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { ListPlus, LoaderCircle, Plus, X } from 'lucide-react'
 import type { Playlist, Track } from '../../shared/music'
+import { ModalDialog } from './modal-dialog'
 import { Cover } from './components'
 import { errorText } from './view-helpers'
 import { usePages, PageFooter } from './pagination'
@@ -14,16 +15,8 @@ export function ConfirmDialog({ title, description, confirmLabel, danger = false
   onConfirm: () => void
   onClose: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
   return (
-    <dialog className="account-dialog" ref={dialog} aria-labelledby="confirm-heading"
-      onCancel={event => { event.preventDefault(); if (!busy) onClose() }}
-      onClick={event => { if (!busy && event.target === event.currentTarget) onClose() }}>
+    <ModalDialog heading="confirm-heading" close={onClose} busy={busy}>
       <div className="dialog-content">
         <button className="icon-button modal-close" disabled={busy} onClick={onClose} aria-label="关闭窗口"><X size={20} /></button>
         <h2 id="confirm-heading">{title}</h2>
@@ -36,7 +29,7 @@ export function ConfirmDialog({ title, description, confirmLabel, danger = false
           </button>
         </div>
       </div>
-    </dialog>
+    </ModalDialog>
   )
 }
 
@@ -44,16 +37,10 @@ export function CreatePlaylistDialog({ close, onCreated }: {
   close: () => void
   onCreated: (playlist: Playlist) => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const [name, setName] = useState('')
   const [isPrivate, setIsPrivate] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -70,9 +57,7 @@ export function CreatePlaylistDialog({ close, onCreated }: {
   }
 
   return (
-    <dialog className="account-dialog" ref={dialog} aria-labelledby="create-playlist-heading"
-      onCancel={event => { event.preventDefault(); if (!busy) close() }}
-      onClick={event => { if (!busy && event.target === event.currentTarget) close() }}>
+    <ModalDialog heading="create-playlist-heading" close={close} busy={busy}>
       <form className="dialog-content dialog-form" onSubmit={event => { void submit(event) }}>
         <button type="button" className="icon-button modal-close" disabled={busy} onClick={close} aria-label="关闭窗口"><X size={20} /></button>
         <h2 id="create-playlist-heading">新建歌单</h2>
@@ -91,7 +76,7 @@ export function CreatePlaylistDialog({ close, onCreated }: {
           </button>
         </div>
       </form>
-    </dialog>
+    </ModalDialog>
   )
 }
 
@@ -102,23 +87,15 @@ export function BatchSaveDialog({ count, busy, openCreate, choose, close }: {
   choose: (playlist: Playlist) => void
   close: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
   return (
-    <dialog className="account-dialog playlist-picker-dialog" ref={dialog} aria-labelledby="batch-save-heading"
-      onCancel={event => { event.preventDefault(); if (!busy) close() }}
-      onClick={event => { if (!busy && event.target === event.currentTarget) close() }}>
+    <ModalDialog heading="batch-save-heading" className="playlist-picker-dialog" close={close} busy={busy}>
       <header className="queue-header">
         <h2 id="batch-save-heading">收藏到歌单</h2>
         <span role="status">{busy ? '正在收藏…' : '已选 ' + count + ' 首'}</span>
         <button className="icon-button" disabled={busy} aria-label="关闭歌单选择" onClick={close}><X size={18} /></button>
       </header>
       <div inert={busy}><PlaylistChoices openCreate={() => { close(); openCreate() }} choose={choose} /></div>
-    </dialog>
+    </ModalDialog>
   )
 }
 
