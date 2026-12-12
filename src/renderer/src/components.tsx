@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  AudioLines, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Headphones, ListMusic, LoaderCircle, LogOut,
+  AudioLines, Captions, CaseSensitive, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Headphones, Languages, ListMusic, LoaderCircle, LogOut,
   ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
@@ -427,7 +427,7 @@ export function LyricsView({ player, close, openArtist }: {
         {track && <>
           <div className="lyrics-badges">
             <span>网易云音源</span>
-            {player.actualQuality && <span>{audioQualities[player.actualQuality]}</span>}
+            {player.actualQuality && <span><AudioLines size={14} aria-hidden="true" />{audioQualities[player.actualQuality]}</span>}
             {player.trial && <span>试听</span>}
             {lyrics.data?.lines.length ? <span>{lyrics.data.source === 'amll' ? 'AMLL TTML' : '网易云歌词'}</span> : null}
           </div>
@@ -436,13 +436,18 @@ export function LyricsView({ player, close, openArtist }: {
             {track.album && <p title={track.album}><Disc3 aria-hidden="true" size={15} /><span>{track.album}</span></p>}
             {player.playlistTitle && <p title={player.playlistTitle}><ListMusic aria-hidden="true" size={15} /><span>{player.playlistTitle}</span></p>}
           </div>
-          <div className="lyrics-options">
-            <select aria-label="歌词源" title="歌词源" value={preference}
-              onChange={event => setPreference(event.currentTarget.value as LyricSource)}>
-              {Object.entries(lyricSources).map(([source, label]) => <option key={source} value={source}>{label}</option>)}
-            </select>
-            <button aria-pressed={translation} onClick={() => setTranslation(value => !value)}>翻译</button>
-            <button aria-pressed={romanization} onClick={() => setRomanization(value => !value)}>罗马音</button>
+          <div className="lyrics-options" role="group" aria-label="歌词显示">
+            <PlayerOptions id="lyric-source" label="歌词源" options={lyricSources} value={preference} change={setPreference}>
+              <Captions size={16} aria-hidden="true" />
+              {{ auto: '自动', netease: '网易云', amll: 'AMLL' }[preference]}
+              <ChevronDown size={13} aria-hidden="true" />
+            </PlayerOptions>
+            <button aria-pressed={translation} onClick={() => setTranslation(value => !value)}>
+              <Languages size={15} aria-hidden="true" />翻译
+            </button>
+            <button aria-pressed={romanization} onClick={() => setRomanization(value => !value)}>
+              <CaseSensitive size={18} aria-hidden="true" />罗马音
+            </button>
           </div>
         </>}
       </div>
