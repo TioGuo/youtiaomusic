@@ -89,6 +89,23 @@ export function currentAccount(): Account | null {
   return account
 }
 
+export function requireSession(message = '请先登录网易云音乐。') {
+  if (!account || !cookie) throw new Error(message)
+  const generation = loginGeneration
+  const auth = cookie
+  const id = account.id
+  return {
+    auth,
+    account,
+    // 多步写入期间可能退出或更换账号，每次发起下一步前重新核对。
+    assertCurrent() {
+      if (generation !== loginGeneration || auth !== cookie || id !== account?.id) {
+        throw new Error('登录状态已变化，请重新选择歌单。')
+      }
+    },
+  }
+}
+
 export async function session(): Promise<Account | null> {
   const generation = loginGeneration
   if (!cookie) {

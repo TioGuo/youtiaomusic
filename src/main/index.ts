@@ -13,7 +13,7 @@ import { MemoryCache } from './memory-cache'
 import {
   artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, tracksOf, upstreamId,
 } from './netease'
-import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, logout, session } from './session'
+import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, logout, requireSession, session } from './session'
 
 const rendererFile = join(__dirname, '../renderer/index.html')
 const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
@@ -45,9 +45,7 @@ async function tracksById(ids: string[], auth = currentCookie(), cache = catalog
 }
 
 async function editPlaylist(pid: string, trackIds: string[], op: 'add' | 'del') {
-  const auth = currentCookie()
-  const account = currentAccount()
-  if (!account || !auth) throw new Error('请先登录网易云音乐。')
+  const { auth, account, assertCurrent } = requireSession()
   if (!Array.isArray(trackIds) || !trackIds.length || trackIds.length > 10000) {
     throw new Error('每次请选择 1 至 10000 首歌曲。')
   }
@@ -62,9 +60,7 @@ async function editPlaylist(pid: string, trackIds: string[], op: 'add' | 'del') 
   const existing = new Set(list(raw.trackIds ?? raw.tracks).map(item => upstreamId(record(item).id)))
   try {
     return await writePlaylistTracks(ids, op, existing, async batch => {
-      if (auth !== currentCookie() || account.id !== currentAccount()?.id) {
-        throw new Error('登录状态已变化，请重新选择歌单。')
-      }
+      assertCurrent()
       const response = await callNetease('playlist_tracks', {
         op, pid, tracks: batch.join(','), timestamp: Date.now(),
       }, auth)
@@ -97,9 +93,8 @@ const endpoints: MusicApi = {
     })
   },
   async dailyRecommendations() {
-    const auth = currentCookie()
-    if (!currentAccount() || !auth) throw new Error('请先登录网易云音乐。')
-    const cache = catalogFor(currentAccount())
+    const { auth, account } = requireSession()
+    const cache = catalogFor(account)
     return cache.daily.load(dayInChina.format(), async () => {
       const response = await callNetease('recommend_songs', {}, auth)
       const body = bodyOf(response, '暂时无法加载每日推荐，请重试。')
@@ -178,10 +173,9 @@ const endpoints: MusicApi = {
     return tracksById(ids.map(idOf))
   },
   async library(offset) {
-    const account = currentAccount()
-    if (!account) throw new Error('登录后即可查看音乐库。')
+    const { auth, account } = requireSession('登录后即可查看音乐库。')
     return catalogFor(account).library.load(String(offsetOf(offset)), async () => {
-      const response = await callNetease('user_playlist', { uid: account.id, limit: PAGE_SIZE, offset }, currentCookie())
+      const response = await callNetease('user_playlist', { uid: account.id, limit: PAGE_SIZE, offset }, auth)
       const body = bodyOf(response, '暂时无法加载音乐库，请重试或重新登录。')
       return { items: playlistsOf(body.playlist, account.id, true), hasMore: body.more === true && list(body.playlist).length > 0 }
     })
@@ -198,24 +192,21 @@ const endpoints: MusicApi = {
     catalogFor(null)
   },
   async likedIds() {
-    const account = currentAccount()
-    const auth = currentCookie()
-    if (!account || !auth) throw new Error('请先登录网易云音乐。')
+    const { auth, account } = requireSession()
     const response = await callNetease('likelist', { uid: account.id }, auth)
     return list(bodyOf(response, '暂时无法读取喜欢的歌曲。').ids).map(upstreamId).filter(Boolean)
   },
   async setLiked(id, liked) {
-    const auth = currentCookie()
-    if (!currentAccount() || !auth) throw new Error('请先登录网易云音乐。')
+    const { auth, account } = requireSession()
+    const cache = catalogFor(account)
     if (typeof liked !== 'boolean') throw new Error('无效的喜欢状态。')
     const response = await callNetease('like', { id: idOf(id), like: String(liked) }, auth)
     bodyOf(response, '更新喜欢状态失败，请稍后重试。')
-    catalogFor(currentAccount()).playlistsChanged()
+    cache.playlistsChanged()
   },
   async createPlaylist(name, isPrivate) {
-    const auth = currentCookie()
-    const account = currentAccount()
-    if (!account || !auth) throw new Error('请先登录网易云音乐。')
+    const { auth, account } = requireSession()
+    const cache = catalogFor(account)
     const title = typeof name === 'string' ? name.trim() : ''
     if (!title || title.length > 40) throw new Error('请输入 1 至 40 个字符的歌单名称。')
     const response = await callNetease('playlist_create', {
@@ -227,30 +218,29 @@ const endpoints: MusicApi = {
       account.id,
     )
     if (!created) throw new Error('创建歌单失败，请稍后重试。')
-    catalogFor(account).playlistsChanged()
+    cache.playlistsChanged()
     return created
   },
   async deletePlaylist(id) {
-    const auth = currentCookie()
-    const account = currentAccount()
-    if (!account || !auth) throw new Error('请先登录网易云音乐。')
+    const { auth, account, assertCurrent } = requireSession()
+    const cache = catalogFor(account)
     const pid = idOf(id)
     const info = await callNetease('playlist_detail', { id: pid, timestamp: Date.now() }, auth)
     const playlist = playlistOf(record(bodyOf(info).playlist), account.id)
     if (playlist?.id !== pid || playlist.group !== 'created') throw new Error('只能删除自己创建的歌单。')
+    assertCurrent()
     const response = await callNetease('playlist_delete', { id: pid }, auth)
     bodyOf(response, '删除歌单失败，请稍后重试。')
-    catalogFor(account).playlistsChanged()
+    cache.playlistsChanged()
   },
   async subscribePlaylist(id, subscribed) {
-    const auth = currentCookie()
-    const account = currentAccount()
-    if (!account || !auth) throw new Error('请先登录网易云音乐。')
+    const { auth, account } = requireSession()
+    const cache = catalogFor(account)
     if (typeof subscribed !== 'boolean') throw new Error('无效的收藏状态。')
     const pid = idOf(id)
     const response = await callNetease('playlist_subscribe', { id: pid, t: subscribed ? 1 : 2 }, auth)
     bodyOf(response, subscribed ? '收藏歌单失败，请稍后重试。' : '取消收藏失败，请稍后重试。')
-    catalogFor(account).playlistsChanged()
+    cache.playlistsChanged()
   },
   async addTracksToPlaylist(playlistId, trackIds) {
     const { changed, skipped } = await editPlaylist(idOf(playlistId), trackIds, 'add')
@@ -265,8 +255,7 @@ const endpoints: MusicApi = {
   revealDownload,
   repairDownloadTags: file => repairDownloadTags(file, currentCookie()),
   async downloadSong(id, quality) {
-    const auth = currentCookie()
-    if (!currentAccount() || !auth) throw new Error('请先登录网易云音乐。')
+    const { auth } = requireSession()
     if (!qualityOf(quality)) throw new Error('无效的下载音质。')
     return downloadSong(idOf(id), quality, auth)
   },
