@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Download, Heart, History, House,
-  ListMusic, ListPlus, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, UserRound, X,
+  ListMusic, ListPlus, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Plus, Search, Trash2, UserRound, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type ArtistCredit, type Playlist, type SearchKind, type Track } from '../../shared/music'
 import { sizedCoverUrl } from '../../shared/cover-color'
@@ -255,19 +255,151 @@ function ArtistPage({ route, player, back }: {
   </section>
 }
 
-function PlaylistPage({ route, player, back }: {
+function ConfirmDialog({ title, description, confirmLabel, danger = false, busy = false, onConfirm, onClose }: {
+  title: string
+  description: string
+  confirmLabel: string
+  danger?: boolean
+  busy?: boolean
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+  return (
+    <dialog className="account-dialog" ref={dialog} aria-labelledby="confirm-heading"
+      onCancel={event => { event.preventDefault(); if (!busy) onClose() }}
+      onClick={event => { if (!busy && event.target === event.currentTarget) onClose() }}>
+      <div className="dialog-content">
+        <button className="icon-button modal-close" disabled={busy} onClick={onClose} aria-label="关闭窗口"><X size={20} /></button>
+        <h2 id="confirm-heading">{title}</h2>
+        <p>{description}</p>
+        <div className="dialog-actions">
+          <button type="button" className="button secondary small" disabled={busy} onClick={onClose}>取消</button>
+          <button type="button" className={'button small ' + (danger ? 'danger' : 'primary')} disabled={busy} onClick={onConfirm}>
+            {busy ? <LoaderCircle size={15} className="spin" /> : null}
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
+function CreatePlaylistDialog({ close, onCreated }: {
+  close: () => void
+  onCreated: (playlist: Playlist) => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [name, setName] = useState('')
+  const [isPrivate, setIsPrivate] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!name.trim() || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const playlist = await window.music.createPlaylist(name, isPrivate)
+      onCreated(playlist)
+    } catch (reason) {
+      setError(errorText(reason))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <dialog className="account-dialog" ref={dialog} aria-labelledby="create-playlist-heading"
+      onCancel={event => { event.preventDefault(); if (!busy) close() }}
+      onClick={event => { if (!busy && event.target === event.currentTarget) close() }}>
+      <form className="dialog-content dialog-form" onSubmit={event => { void submit(event) }}>
+        <button type="button" className="icon-button modal-close" disabled={busy} onClick={close} aria-label="关闭窗口"><X size={20} /></button>
+        <h2 id="create-playlist-heading">新建歌单</h2>
+        <input className="dialog-input" aria-label="歌单名称" placeholder="输入歌单名称" maxLength={40}
+          value={name} onChange={event => setName(event.currentTarget.value)} autoFocus />
+        <label className="dialog-checkbox">
+          <input type="checkbox" checked={isPrivate} onChange={event => setIsPrivate(event.currentTarget.checked)} />
+          <span>设为隐私歌单</span>
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <div className="dialog-actions">
+          <button type="button" className="button secondary small" disabled={busy} onClick={close}>取消</button>
+          <button type="submit" className="button primary small" disabled={!name.trim() || busy}>
+            {busy ? <LoaderCircle size={15} className="spin" /> : null}
+            创建
+          </button>
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
+function PlaylistPage({ route, player, signedIn, openLogin, notify, onLibraryChanged, onDeleted, back }: {
   route: Extract<Route, { kind: 'playlist' }>
   player: Player
+  signedIn: boolean
+  openLogin: () => void
+  notify: (message: string) => void
+  onLibraryChanged: (playlistId: string, nextGroup?: Playlist['group']) => void
+  onDeleted: (playlist: Playlist) => void
   back: () => void
 }) {
   const fetch = useCallback((offset: number) => window.music.playlist(route.id, offset), [route.id])
   const state = usePages(fetch)
   const playlist = state.pages[0]?.playlist ?? route.summary
   const tracks = state.pages.flatMap(page => page.items)
+  const [busyAction, setBusyAction] = useState<'subscribe' | 'delete' | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const play = (index: number) => player.playList(
     tracks, index, state.pages[0]?.trackIds.slice(state.pages.length * PAGE_SIZE),
     playlist?.group === 'liked' ? '我喜欢的音乐' : playlist?.title,
   )
+  const canSubscribe = !!playlist && playlist.group !== 'liked' && playlist.group !== 'created'
+  const saved = playlist?.group === 'saved'
+
+  async function toggleSubscribe() {
+    if (!playlist || busyAction) return
+    if (!signedIn) {
+      openLogin()
+      return
+    }
+    const nextSaved = !saved
+    setBusyAction('subscribe')
+    try {
+      await window.music.subscribePlaylist(playlist.id, nextSaved)
+      notify(nextSaved ? '已收藏歌单「' + playlist.title + '」' : '已取消收藏「' + playlist.title + '」')
+      onLibraryChanged(playlist.id, nextSaved ? 'saved' : null)
+    } catch (reason) {
+      notify(errorText(reason))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function removePlaylist() {
+    if (!playlist || busyAction) return
+    setBusyAction('delete')
+    try {
+      await window.music.deletePlaylist(playlist.id)
+      setConfirmDelete(false)
+      onDeleted(playlist)
+    } catch (reason) {
+      notify(errorText(reason))
+      setBusyAction(null)
+    }
+  }
+
   return <section className="inner-page playlist-page" aria-labelledby="playlist-heading">
     <button className="back-link" onClick={back}><ArrowLeft size={16} /> 返回</button>
     <header className="playlist-heading">
@@ -279,11 +411,30 @@ function PlaylistPage({ route, player, back }: {
         {playlist?.trackCount != null && <small>{playlist.trackCount} 首歌曲</small>}
       </div>
     </header>
-    {tracks.length > 0 ? <>
-      <button className="button primary playlist-play" onClick={() => play(0)}><Play size={17} fill="currentColor" /> 播放歌单</button>
-      <TrackList tracks={tracks} player={player} onPlay={play} />
-    </> : !state.error && !state.loading && !state.hasMore && <StatusView text="这个歌单里还没有歌曲" icon={<ListMusic size={24} />} />}
+    {playlist && <div className="playlist-toolbar">
+      <button className="button primary" disabled={!tracks.length} onClick={() => play(0)}>
+        <Play size={17} fill="currentColor" /> 播放歌单
+      </button>
+      {canSubscribe && <button className={'button secondary' + (saved ? ' is-saved' : '')}
+        disabled={busyAction !== null} onClick={() => { void toggleSubscribe() }}>
+        {busyAction === 'subscribe'
+          ? <LoaderCircle size={16} className="spin" />
+          : <Heart size={16} fill={saved ? 'currentColor' : 'none'} />}
+        {saved ? '取消收藏' : '收藏歌单'}
+      </button>}
+      {playlist.group === 'created' && <button className="button secondary danger-outline"
+        disabled={busyAction !== null} onClick={() => setConfirmDelete(true)}>
+        <Trash2 size={15} /> 删除歌单
+      </button>}
+    </div>}
+    {tracks.length > 0
+      ? <TrackList tracks={tracks} player={player} onPlay={play} />
+      : !state.error && !state.loading && !state.hasMore && <StatusView text="这个歌单里还没有歌曲" icon={<ListMusic size={24} />} />}
     <PageFooter {...state} />
+    {confirmDelete && playlist && <ConfirmDialog title="删除歌单"
+      description={'确定删除歌单「' + playlist.title + '」吗？删除后无法恢复。'}
+      confirmLabel="删除歌单" danger busy={busyAction === 'delete'}
+      onConfirm={() => { void removePlaylist() }} onClose={() => setConfirmDelete(false)} />}
   </section>
 }
 
@@ -300,15 +451,33 @@ function RecentPage({ player }: { player: Player }) {
   </section>
 }
 
-function SidebarPlaylists({ activeId, open, shortcut }: {
+function SidebarPlaylistSection({ items, activeId, open }: {
+  items: Playlist[]
   activeId: string | undefined
   open: (playlist: Playlist) => void
+}) {
+  return <ul className="playlist-links">
+    {items.map(playlist => <li key={playlist.id}>
+      <button className="playlist-link" title={playlist.title}
+        aria-current={playlist.id === activeId ? 'page' : undefined} onClick={() => open(playlist)}>
+        <Cover url={playlist.cover} />
+        <span>{playlist.title}</span>
+      </button>
+    </li>)}
+  </ul>
+}
+
+function SidebarPlaylists({ activeId, open, openCreate, shortcut }: {
+  activeId: string | undefined
+  open: (playlist: Playlist) => void
+  openCreate: () => void
   shortcut: React.ReactNode
 }) {
   const { pages, loading, error, hasMore, retry, more } = usePages(window.music.library)
   const items = pages.flatMap(page => page.items)
   const liked = items.find(playlist => playlist.group === 'liked')
-  const playlists = items.filter(playlist => playlist.group !== 'liked')
+  const created = items.filter(playlist => playlist.group === 'created')
+  const saved = items.filter(playlist => playlist.group === 'saved')
 
   return <>
     <nav className="sidebar-shortcuts" aria-label="音乐快捷入口">
@@ -317,33 +486,40 @@ function SidebarPlaylists({ activeId, open, shortcut }: {
       {shortcut}
     </nav>
     <section className="sidebar-library" aria-labelledby="sidebar-library-title">
-      <h2 id="sidebar-library-title">个人歌单</h2>
+      <div className="sidebar-heading">
+        <h2 id="sidebar-library-title">创建的歌单</h2>
+        <button className="icon-button sidebar-add" title="新建歌单" aria-label="新建歌单" onClick={openCreate}>
+          <Plus size={15} />
+        </button>
+      </div>
       <div className="sidebar-playlists">
-        <ul className="playlist-links">
-          {playlists.map(playlist => <li key={playlist.id}>
-            <button className="playlist-link" title={playlist.title}
-              aria-current={playlist.id === activeId ? 'page' : undefined} onClick={() => open(playlist)}>
-              <Cover url={playlist.cover} />
-              <span>{playlist.title}</span>
-            </button>
-          </li>)}
-        </ul>
+        <SidebarPlaylistSection items={created} activeId={activeId} open={open} />
+        {!loading && !error && !created.length && <p className="sidebar-note">暂无自建歌单</p>}
+        {saved.length > 0 && <>
+          <h2 className="sidebar-subheading">收藏的歌单</h2>
+          <SidebarPlaylistSection items={saved} activeId={activeId} open={open} />
+        </>}
         {loading && <p className="sidebar-note" role="status">正在加载歌单</p>}
         {error && <div className="sidebar-note" role="alert">
           <p>{error}</p><button className="sidebar-action" onClick={retry}>重试</button>
         </div>}
-        {!loading && !error && (hasMore
-          ? <PageEnd more={more} />
-          : !playlists.length && <p className="sidebar-note">暂无个人歌单</p>)}
+        {!loading && !error && hasMore && <PageEnd more={more} />}
       </div>
     </section>
   </>
 }
 
-function PlaylistChoices({ choose }: { choose: (playlist: Playlist) => void }) {
+function PlaylistChoices({ choose, openCreate }: { choose: (playlist: Playlist) => void; openCreate?: () => void }) {
   const library = usePages(window.music.library)
   const created = library.pages.flatMap(page => page.items).filter(playlist => playlist.group === 'created')
   return <div className="queue-body">
+    {openCreate && <div className="queued-track">
+      <button className="queued-main create-playlist-choice" popoverTarget="save-playlist" popoverTargetAction="hide"
+        onClick={openCreate}>
+        <span className="cover"><Plus size={17} /></span>
+        <span><strong>新建歌单</strong><small>创建一张新的网易云歌单</small></span>
+      </button>
+    </div>}
     {created.map(playlist => <div className="queued-track" key={playlist.id}>
       <button className="queued-main" title={playlist.title} popoverTarget="save-playlist" popoverTargetAction="hide"
         onClick={() => choose(playlist)}>
@@ -354,7 +530,7 @@ function PlaylistChoices({ choose }: { choose: (playlist: Playlist) => void }) {
       </button>
     </div>)}
     {!created.length && !library.loading && !library.error && !library.hasMore &&
-      <p className="queue-empty">请先在网易云音乐创建歌单</p>}
+      <p className="queue-empty">还没有自建歌单</p>}
     <PageFooter {...library} />
   </div>
 }
@@ -384,6 +560,8 @@ function App() {
   const { notice, notify } = useNotice()
   const likes = useLikedSongs(accountId, openLogin, notify)
   const [saving, setSaving] = useState(false)
+  const [libraryRevision, setLibraryRevision] = useState(0)
+  const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false)
   const [playlistRevision, setPlaylistRevision] = useState({ id: '', version: 0 })
   async function saveSong(playlist: Playlist, track: Track) {
     if (saving) return
@@ -392,6 +570,7 @@ function App() {
       const result = await window.music.addToPlaylist(playlist.id, track.id)
       notify(result === 'exists' ? '歌曲已在「' + playlist.title + '」中' : '已收藏到「' + playlist.title + '」')
       setPlaylistRevision(previous => ({ id: playlist.id, version: previous.version + 1 }))
+      setLibraryRevision(value => value + 1)
     } catch (reason) {
       notify(errorText(reason))
     } finally {
@@ -529,7 +708,7 @@ function App() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (accountOpen) return
+      if (accountOpen || document.querySelector('dialog[open]')) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         if (requestedLyrics.current) changeLyrics(false, () => searchInput.current?.focus())
@@ -657,8 +836,9 @@ function App() {
         <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
           onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
       </nav>
-      {account ? <SidebarPlaylists key={account.id} activeId={route.kind === 'playlist' ? route.id : undefined}
+      {account ? <SidebarPlaylists key={account.id + ':' + libraryRevision} activeId={route.kind === 'playlist' ? route.id : undefined}
         open={playlist => go({ kind: 'playlist', id: playlist.id, summary: playlist }, { fromHome: true })}
+        openCreate={() => setCreatePlaylistOpen(true)}
         shortcut={shortcuts} />
         : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{shortcuts}</nav>
         <section className="sidebar-library" aria-labelledby="sidebar-library-title">
@@ -682,7 +862,25 @@ function App() {
               player={player} open={open} openArtist={openArtist} />}
             {route.kind === 'playlist' && <PlaylistPage key={route.summary?.group === 'liked' ? likes.revision
               : route.id === playlistRevision.id ? playlistRevision.version : undefined}
-              route={route} player={player} back={() => moveHistory(-1)} />}
+              route={route} player={player} signedIn={!!account} openLogin={openLogin} notify={notify}
+              onLibraryChanged={(playlistId, nextGroup) => {
+                setLibraryRevision(value => value + 1)
+                setPlaylistRevision(previous => ({ id: playlistId, version: previous.version + 1 }))
+                if (nextGroup !== undefined) {
+                  setNavigation(previous => ({
+                    ...previous,
+                    routes: previous.routes.map(entry =>
+                      entry.kind === 'playlist' && entry.id === playlistId && entry.summary
+                        ? { ...entry, summary: { ...entry.summary, group: nextGroup } } : entry),
+                  }))
+                }
+              }}
+              onDeleted={deleted => {
+                notify('已删除歌单「' + deleted.title + '」')
+                setLibraryRevision(value => value + 1)
+                go({ kind: 'home' })
+              }}
+              back={() => moveHistory(-1)} />}
             {route.kind === 'artist' && <ArtistPage route={route} player={player} back={() => moveHistory(-1)} />}
             {route.kind === 'recent' && <RecentPage player={player} />}
             {route.kind === 'downloads' && <DownloadsPage downloads={downloads} notify={notify} />}
@@ -697,19 +895,27 @@ function App() {
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist}
       songActions={<>
         <LikeSongButton track={player.selected} likes={likes} />
-        {player.selected && <SaveSongButton key={accountId} track={player.selected} signedIn={!!accountId}
-          openLogin={openLogin} saving={saving} save={saveSong} />}
+        {player.selected && <SaveSongButton key={accountId + ':' + libraryRevision} track={player.selected} signedIn={!!accountId}
+          openLogin={openLogin} openCreate={() => setCreatePlaylistOpen(true)} saving={saving} save={saveSong} />}
         <DownloadSongButton track={player.selected} quality={player.quality} downloads={downloads} />
       </>} />
     <div className="song-notice" role="status" hidden={!notice}>{notice}</div>
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
+    {createPlaylistOpen && account && <CreatePlaylistDialog close={() => setCreatePlaylistOpen(false)}
+      onCreated={created => {
+        setCreatePlaylistOpen(false)
+        setLibraryRevision(value => value + 1)
+        notify('已创建歌单「' + created.title + '」')
+        go({ kind: 'playlist', id: created.id, summary: created }, { fromHome: true })
+      }} />}
   </div>
 }
 
-function SaveSongButton({ track, signedIn, openLogin, saving, save }: {
+function SaveSongButton({ track, signedIn, openLogin, openCreate, saving, save }: {
   track: Track
   signedIn: boolean
   openLogin: () => void
+  openCreate: () => void
   saving: boolean
   save: (playlist: Playlist, track: Track) => void
 }) {
@@ -729,7 +935,7 @@ function SaveSongButton({ track, signedIn, openLogin, saving, save }: {
           <X size={18} />
         </button>
       </header>
-      {target && <PlaylistChoices choose={playlist => save(playlist, target)} />}
+      {target && <PlaylistChoices openCreate={openCreate} choose={playlist => save(playlist, target)} />}
     </section>}
   </>
 }

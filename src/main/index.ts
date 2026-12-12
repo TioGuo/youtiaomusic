@@ -143,7 +143,7 @@ const endpoints: MusicApi = {
     return catalogFor(account).library.load(String(offsetOf(offset)), async () => {
       const response = await callNetease('user_playlist', { uid: account.id, limit: PAGE_SIZE, offset }, currentCookie())
       const body = bodyOf(response, '暂时无法加载音乐库，请重试或重新登录。')
-      return { items: playlistsOf(body.playlist, account.id), hasMore: body.more === true && list(body.playlist).length > 0 }
+      return { items: playlistsOf(body.playlist, account.id, true), hasMore: body.more === true && list(body.playlist).length > 0 }
     })
   },
   session,
@@ -171,6 +171,46 @@ const endpoints: MusicApi = {
     const response = await callNetease('like', { id: idOf(id), like: String(liked) }, auth)
     bodyOf(response, '更新喜欢状态失败，请稍后重试。')
     catalogFor(currentAccount()).playlistsChanged()
+  },
+  async createPlaylist(name, isPrivate) {
+    const auth = currentCookie()
+    const account = currentAccount()
+    if (!account || !auth) throw new Error('请先登录网易云音乐。')
+    const title = typeof name === 'string' ? name.trim() : ''
+    if (!title || title.length > 40) throw new Error('请输入 1 至 40 个字符的歌单名称。')
+    const response = await callNetease('playlist_create', {
+      name: title, privacy: isPrivate === true ? '10' : '0',
+    }, auth)
+    const body = bodyOf(response, '创建歌单失败，请稍后重试。')
+    const created = playlistOf(
+      body.playlist ?? { id: body.id, name: title, trackCount: 0, creator: { userId: account.id } },
+      account.id,
+    )
+    if (!created) throw new Error('创建歌单失败，请稍后重试。')
+    catalogFor(account).playlistsChanged()
+    return created
+  },
+  async deletePlaylist(id) {
+    const auth = currentCookie()
+    const account = currentAccount()
+    if (!account || !auth) throw new Error('请先登录网易云音乐。')
+    const pid = idOf(id)
+    const info = await callNetease('playlist_detail', { id: pid, timestamp: Date.now() }, auth)
+    const playlist = playlistOf(record(bodyOf(info).playlist), account.id)
+    if (playlist?.id !== pid || playlist.group !== 'created') throw new Error('只能删除自己创建的歌单。')
+    const response = await callNetease('playlist_delete', { id: pid }, auth)
+    bodyOf(response, '删除歌单失败，请稍后重试。')
+    catalogFor(account).playlistsChanged()
+  },
+  async subscribePlaylist(id, subscribed) {
+    const auth = currentCookie()
+    const account = currentAccount()
+    if (!account || !auth) throw new Error('请先登录网易云音乐。')
+    if (typeof subscribed !== 'boolean') throw new Error('无效的收藏状态。')
+    const pid = idOf(id)
+    const response = await callNetease('playlist_subscribe', { id: pid, t: subscribed ? 1 : 2 }, auth)
+    bodyOf(response, subscribed ? '收藏歌单失败，请稍后重试。' : '取消收藏失败，请稍后重试。')
+    catalogFor(account).playlistsChanged()
   },
   async addToPlaylist(playlistId, trackId) {
     const auth = currentCookie()

@@ -99,11 +99,12 @@ export function artistOf(value: unknown): Artist | null {
   }
 }
 
-export function playlistOf(value: unknown, accountId?: string): Playlist | null {
+export function playlistOf(value: unknown, accountId?: string, inLibrary = false): Playlist | null {
   const playlist = record(value)
   const id = upstreamId(playlist.id)
   if (!id) return null
   const trackCount = playlist.trackCount ?? playlist.trackNumber
+  const ownerId = upstreamId(record(playlist.creator).userId)
   return {
     id,
     title: string(playlist.name) || '未命名歌单',
@@ -111,9 +112,9 @@ export function playlistOf(value: unknown, accountId?: string): Playlist | null 
     cover: neteaseMedia(playlist.coverImgUrl ?? playlist.picUrl),
     trackCount: typeof trackCount === 'number' && Number.isSafeInteger(trackCount) && trackCount >= 0 ? trackCount : null,
     group: accountId
-      ? playlist.specialType === 5 && upstreamId(record(playlist.creator).userId) === accountId
-        ? 'liked'
-        : upstreamId(record(playlist.creator).userId) === accountId ? 'created' : 'saved'
+      ? ownerId === accountId
+        ? playlist.specialType === 5 ? 'liked' : 'created'
+        : inLibrary || playlist.subscribed === true ? 'saved' : null
       : null,
   }
 }
@@ -150,6 +151,6 @@ export function tracksOf(input: unknown): Track[] {
   return list(input).map(trackOf).filter(track => track !== null)
 }
 
-export function playlistsOf(input: unknown, accountId?: string): Playlist[] {
-  return list(input).map(playlist => playlistOf(playlist, accountId)).filter(playlist => playlist !== null)
+export function playlistsOf(input: unknown, accountId?: string, inLibrary = false): Playlist[] {
+  return list(input).map(playlist => playlistOf(playlist, accountId, inLibrary)).filter(playlist => playlist !== null)
 }

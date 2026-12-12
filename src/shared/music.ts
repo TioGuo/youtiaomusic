@@ -104,6 +104,9 @@ export interface MusicApi {
   logout(): Promise<void>
   likedIds(): Promise<string[]>
   setLiked(id: string, liked: boolean): Promise<void>
+  createPlaylist(name: string, isPrivate?: boolean): Promise<Playlist>
+  deletePlaylist(id: string): Promise<void>
+  subscribePlaylist(id: string, subscribed: boolean): Promise<void>
   addToPlaylist(playlistId: string, trackId: string): Promise<'added' | 'exists'>
   downloadSong(id: string, quality: AudioQuality): Promise<DownloadedSong>
   downloads(): Promise<DownloadedSong[]>
@@ -132,6 +135,9 @@ export const channels = {
   logout: 'music:logout',
   likedIds: 'music:liked-ids',
   setLiked: 'music:set-liked',
+  createPlaylist: 'music:create-playlist',
+  deletePlaylist: 'music:delete-playlist',
+  subscribePlaylist: 'music:subscribe-playlist',
   addToPlaylist: 'music:add-to-playlist',
   downloadSong: 'music:download-song',
   downloads: 'music:downloads',
