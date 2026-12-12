@@ -107,7 +107,6 @@ export interface MusicApi {
   createPlaylist(name: string, isPrivate?: boolean): Promise<Playlist>
   deletePlaylist(id: string): Promise<void>
   subscribePlaylist(id: string, subscribed: boolean): Promise<void>
-  addToPlaylist(playlistId: string, trackId: string): Promise<'added' | 'exists'>
   addTracksToPlaylist(playlistId: string, trackIds: string[]): Promise<{ added: number; skipped: number }>
   removeTracksFromPlaylist(playlistId: string, trackIds: string[]): Promise<number>
   downloadSong(id: string, quality: AudioQuality): Promise<DownloadedSong>
@@ -140,7 +139,6 @@ export const channels = {
   createPlaylist: 'music:create-playlist',
   deletePlaylist: 'music:delete-playlist',
   subscribePlaylist: 'music:subscribe-playlist',
-  addToPlaylist: 'music:add-to-playlist',
   addTracksToPlaylist: 'music:add-tracks-to-playlist',
   removeTracksFromPlaylist: 'music:remove-tracks-from-playlist',
   downloadSong: 'music:download-song',

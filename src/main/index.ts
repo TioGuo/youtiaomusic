@@ -252,10 +252,6 @@ const endpoints: MusicApi = {
     bodyOf(response, subscribed ? '收藏歌单失败，请稍后重试。' : '取消收藏失败，请稍后重试。')
     catalogFor(account).playlistsChanged()
   },
-  async addToPlaylist(playlistId, trackId) {
-    const result = await endpoints.addTracksToPlaylist(playlistId, [trackId])
-    return result.added > 0 ? 'added' : 'exists'
-  },
   async addTracksToPlaylist(playlistId, trackIds) {
     const { changed, skipped } = await editPlaylist(idOf(playlistId), trackIds, 'add')
     return { added: changed, skipped }

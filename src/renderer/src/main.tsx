@@ -44,8 +44,8 @@ function App() {
     if (saving) return
     setSaving(true)
     try {
-      const result = await window.music.addToPlaylist(playlist.id, track.id)
-      notify(result === 'exists' ? '歌曲已在「' + playlist.title + '」中' : '已收藏到「' + playlist.title + '」')
+      const { added } = await window.music.addTracksToPlaylist(playlist.id, [track.id])
+      notify(added === 0 ? '歌曲已在「' + playlist.title + '」中' : '已收藏到「' + playlist.title + '」')
       setPlaylistRevision(previous => ({ id: playlist.id, version: previous.version + 1 }))
       setLibraryRevision(value => value + 1)
     } catch (reason) {

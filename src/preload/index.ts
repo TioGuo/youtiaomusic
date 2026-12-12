@@ -21,7 +21,6 @@ const music: MusicApi = {
   createPlaylist: (name, isPrivate) => ipcRenderer.invoke(channels.createPlaylist, name, isPrivate),
   deletePlaylist: id => ipcRenderer.invoke(channels.deletePlaylist, id),
   subscribePlaylist: (id, subscribed) => ipcRenderer.invoke(channels.subscribePlaylist, id, subscribed),
-  addToPlaylist: (playlistId, trackId) => ipcRenderer.invoke(channels.addToPlaylist, playlistId, trackId),
   addTracksToPlaylist: (playlistId, trackIds) => ipcRenderer.invoke(channels.addTracksToPlaylist, playlistId, trackIds),
   removeTracksFromPlaylist: (playlistId, trackIds) => ipcRenderer.invoke(channels.removeTracksFromPlaylist, playlistId, trackIds),
   downloadSong: (id, quality) => ipcRenderer.invoke(channels.downloadSong, id, quality),
