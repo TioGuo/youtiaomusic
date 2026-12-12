@@ -261,7 +261,9 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songAc
     : '播放方式 · ' + playbackModes[player.mode] + '（点击切换）'
   return (
     <footer className="player" aria-label="播放器">
-      {!lyricsOpen && <NowPlaying player={player} toggleLyrics={toggleLyrics} openArtist={openArtist}>{songActions}</NowPlaying>}
+      {!lyricsOpen
+        ? <NowPlaying player={player} toggleLyrics={toggleLyrics} openArtist={openArtist}>{songActions}</NowPlaying>
+        : player.selected && <div className="song-actions lyrics-song-actions">{songActions}</div>}
       <div className="transport">
         <div className="transport-buttons">
           <button type="button"

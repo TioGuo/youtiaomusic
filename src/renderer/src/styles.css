@@ -765,6 +765,8 @@
   .now-playing-info { display: grid; min-width: 0; gap: 4px; }
   .song-actions { display: flex; gap: 2px; }
   .song-actions .icon-button { width: 29px; height: 32px; }
+  .lyrics-song-actions { grid-column: 1; justify-self: start; align-items: center; gap: 4px; }
+  .lyrics-song-actions .icon-button { width: 35px; height: 35px; }
   .song-notice {
     position: absolute;
     z-index: 6;
@@ -1307,8 +1309,8 @@
     :root { --sidebar-width: 188px; }
     .now-playing { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; }
     .now-playing .lyrics-toggle { grid-row: 1 / 3; }
-    .song-actions { grid-column: 2; margin-left: -5px; }
-    .song-actions .icon-button { width: 27px; height: 26px; }
+    .now-playing .song-actions { grid-column: 2; margin-left: -5px; }
+    .now-playing .song-actions .icon-button { width: 27px; height: 26px; }
     .now-playing-info { gap: 1px; }
   }
   @media (max-width: 810px) {
