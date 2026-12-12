@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, session as electronSession, type IpcMainInvokeEvent } from 'electron'
 import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
 import { windowChannels } from '../shared/window'
+import { catalogFor } from './catalog'
 import { coverTheme } from './cover-theme'
 import { downloads, downloadSong, openDownloads, repairDownloadTags, revealDownload } from './downloads'
 import { fetchCommunityLyrics } from './lyrics'
@@ -27,78 +28,103 @@ function idOf(value: unknown): string {
   return id
 }
 
-async function tracksById(ids: string[], auth = currentCookie()) {
+async function tracksById(ids: string[], auth = currentCookie(), cache = catalogFor(currentAccount())) {
   if (!ids.length) return []
-  const data = bodyOf(await callNetease('song_detail', { ids: ids.join(',') }, auth))
-  const tracks = new Map(tracksOf(data.songs).map(track => [track.id, track]))
-  return ids.flatMap(id => {
-    const track = tracks.get(id)
-    return track ? [track] : []
+  const key = ids.join(',')
+  return cache.batches.load(key, async () => {
+    const data = bodyOf(await callNetease('song_detail', { ids: key }, auth))
+    const tracks = new Map(tracksOf(data.songs).map(track => [track.id, track]))
+    return cache.remember(ids.flatMap(id => {
+      const track = tracks.get(id)
+      return track ? [track] : []
+    }))
   })
 }
 
+const dayInChina = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })
+
 const endpoints: MusicApi = {
   async discover() {
-    const response = await callNetease('personalized', { limit: 10 }, currentCookie())
-    return playlistsOf(bodyOf(response).result)
+    return catalogFor(currentAccount()).discovery.load('home', async () => {
+      const response = await callNetease('personalized', { limit: 10 }, currentCookie())
+      return playlistsOf(bodyOf(response).result)
+    })
   },
   async dailyRecommendations() {
     const auth = currentCookie()
     if (!currentAccount() || !auth) throw new Error('请先登录网易云音乐。')
-    const response = await callNetease('recommend_songs', {}, auth)
-    const body = bodyOf(response, '暂时无法加载每日推荐，请重试。')
-    const tracks = tracksOf(record(body.data).dailySongs ?? body.recommend)
-    const first = tracks[0]
-    if (first && !first.cover) {
-      try {
-        first.cover = (await tracksById([first.id], auth))[0]?.cover ?? null
-      } catch {
-        // A missing cover should not prevent the recommendations from loading.
+    const cache = catalogFor(currentAccount())
+    return cache.daily.load(dayInChina.format(), async () => {
+      const response = await callNetease('recommend_songs', {}, auth)
+      const body = bodyOf(response, '暂时无法加载每日推荐，请重试。')
+      const tracks = tracksOf(record(body.data).dailySongs ?? body.recommend)
+      const first = tracks[0]
+      if (first && !first.cover) {
+        try {
+          first.cover = (await tracksById([first.id], auth, cache))[0]?.cover ?? null
+        } catch { /* 缺少封面不影响日推列表。 */ }
       }
-    }
-    return tracks
+      return cache.remember(tracks)
+    })
   },
   async search(query, kind: SearchKind, offset) {
     if (typeof query !== 'string' || !query.trim() || query.length > 100) throw new Error('请输入有效的搜索词。')
     if (kind !== 'tracks' && kind !== 'artists' && kind !== 'playlists') throw new Error('无效的搜索类型。')
-    const response = await callNetease('cloudsearch', {
-      keywords: query.trim(), type: { tracks: 1, artists: 100, playlists: 1000 }[kind], limit: PAGE_SIZE, offset: offsetOf(offset),
-    }, currentCookie())
-    const result = record(bodyOf(response).result)
-    const source = list(result[kind === 'tracks' ? 'songs' : kind])
-    const total = number(result[{ tracks: 'songCount', artists: 'artistCount', playlists: 'playlistCount' }[kind]])
-    return {
-      tracks: kind === 'tracks' ? tracksOf(source) : [],
-      artists: kind === 'artists' ? source.map(artistOf).filter(artist => artist !== null) : [],
-      playlists: kind === 'playlists' ? playlistsOf(source) : [],
-      hasMore: source.length > 0 && offset + source.length < total,
-    }
+    const cache = catalogFor(currentAccount())
+    return cache.search.load(JSON.stringify([kind, offsetOf(offset), query.trim()]), async () => {
+      const response = await callNetease('cloudsearch', {
+        keywords: query.trim(), type: { tracks: 1, artists: 100, playlists: 1000 }[kind], limit: PAGE_SIZE, offset,
+      }, currentCookie())
+      const result = record(bodyOf(response).result)
+      const source = list(result[kind === 'tracks' ? 'songs' : kind])
+      const total = number(result[{ tracks: 'songCount', artists: 'artistCount', playlists: 'playlistCount' }[kind]])
+      return {
+        tracks: kind === 'tracks' ? cache.remember(tracksOf(source)) : [],
+        artists: kind === 'artists' ? source.map(artistOf).filter(artist => artist !== null) : [],
+        playlists: kind === 'playlists' ? playlistsOf(source) : [],
+        hasMore: source.length > 0 && offset + source.length < total,
+      }
+    })
   },
   async artist(id) {
-    const response = await callNetease('artists', { id: idOf(id) }, currentCookie())
-    const artist = artistOf(bodyOf(response).artist)
-    if (!artist) throw new Error('该艺人主页暂不可用。')
-    return artist
+    const artistId = idOf(id)
+    return catalogFor(currentAccount()).artists.load(artistId, async () => {
+      const response = await callNetease('artists', { id: artistId }, currentCookie())
+      const artist = artistOf(bodyOf(response).artist)
+      if (!artist) throw new Error('该艺人主页暂不可用。')
+      return artist
+    })
   },
   async artistTracks(id, offset) {
-    const response = await callNetease('artist_songs', {
-      id: idOf(id), offset: offsetOf(offset), limit: PAGE_SIZE, order: 'hot',
-    }, currentCookie())
-    const body = bodyOf(response)
-    return { items: tracksOf(body.songs), hasMore: body.more === true && list(body.songs).length > 0 }
+    const cache = catalogFor(currentAccount())
+    const artistId = idOf(id)
+    return cache.artistTracks.load(artistId + ':' + offsetOf(offset), async () => {
+      const response = await callNetease('artist_songs', {
+        id: artistId, offset, limit: PAGE_SIZE, order: 'hot',
+      }, currentCookie())
+      const body = bodyOf(response)
+      return { items: cache.remember(tracksOf(body.songs)), hasMore: body.more === true && list(body.songs).length > 0 }
+    })
   },
   async playlist(id, offset) {
     const start = offsetOf(offset)
-    const info = await callNetease('playlist_detail', { id: idOf(id) }, currentCookie())
-    const rawPlaylist = record(bodyOf(info).playlist)
-    const playlist = playlistOf(rawPlaylist, currentAccount()?.id)
-    if (!playlist) throw new Error('该歌单暂不可用。')
-    const trackIds = list(rawPlaylist.trackIds).map(entry => upstreamId(record(entry).id)).filter(Boolean)
+    const account = currentAccount()
+    const auth = currentCookie()
+    const cache = catalogFor(account)
+    const pid = idOf(id)
+    const { playlist, trackIds, tracks } = await cache.playlists.load(pid, async () => {
+      const info = await callNetease('playlist_detail', { id: pid }, auth)
+      const raw = record(bodyOf(info).playlist)
+      const playlist = playlistOf(raw, account?.id)
+      if (!playlist) throw new Error('该歌单暂不可用。')
+      const trackIds = list(raw.trackIds).map(entry => upstreamId(record(entry).id)).filter(Boolean)
+      return { playlist, trackIds, tracks: trackIds.length ? [] : cache.remember(tracksOf(raw.tracks)) }
+    })
     const end = start + PAGE_SIZE
     const items = trackIds.length
-      ? await tracksById(trackIds.slice(start, end))
-      : tracksOf(list(rawPlaylist.tracks).slice(start, end))
-    const total = trackIds.length || list(rawPlaylist.tracks).length
+      ? await tracksById(trackIds.slice(start, end), auth, cache)
+      : tracks.slice(start, end)
+    const total = trackIds.length || tracks.length
     return { playlist, items, hasMore: end < total, trackIds: start === 0 ? trackIds : [] }
   },
   async playlistTracks(ids) {
@@ -108,11 +134,11 @@ const endpoints: MusicApi = {
   async library(offset) {
     const account = currentAccount()
     if (!account) throw new Error('登录后即可查看音乐库。')
-    const response = await callNetease('user_playlist', {
-      uid: account.id, limit: PAGE_SIZE, offset: offsetOf(offset),
-    }, currentCookie())
-    const body = bodyOf(response, '暂时无法加载音乐库，请重试或重新登录。')
-    return { items: playlistsOf(body.playlist, account.id), hasMore: body.more === true && list(body.playlist).length > 0 }
+    return catalogFor(account).library.load(String(offsetOf(offset)), async () => {
+      const response = await callNetease('user_playlist', { uid: account.id, limit: PAGE_SIZE, offset }, currentCookie())
+      const body = bodyOf(response, '暂时无法加载音乐库，请重试或重新登录。')
+      return { items: playlistsOf(body.playlist, account.id), hasMore: body.more === true && list(body.playlist).length > 0 }
+    })
   },
   session,
   beginLogin,
@@ -121,7 +147,10 @@ const endpoints: MusicApi = {
     return checkLogin(id)
   },
   cancelLogin,
-  logout,
+  async logout() {
+    await logout()
+    catalogFor(null)
+  },
   async likedIds() {
     const account = currentAccount()
     const auth = currentCookie()
@@ -135,6 +164,7 @@ const endpoints: MusicApi = {
     if (typeof liked !== 'boolean') throw new Error('无效的喜欢状态。')
     const response = await callNetease('like', { id: idOf(id), like: String(liked) }, auth)
     bodyOf(response, '更新喜欢状态失败，请稍后重试。')
+    catalogFor(currentAccount()).playlistsChanged()
   },
   async addToPlaylist(playlistId, trackId) {
     const auth = currentCookie()
@@ -142,12 +172,16 @@ const endpoints: MusicApi = {
     if (!account || !auth) throw new Error('请先登录网易云音乐。')
     const pid = idOf(playlistId)
     const songId = idOf(trackId)
+    const cache = catalogFor(account)
     // 写入前重新核对归属及完整曲目列表，避免把收藏他人的歌单当作可编辑歌单。
     const info = await callNetease('playlist_detail', { id: pid, timestamp: Date.now() }, auth)
     const raw = record(bodyOf(info).playlist)
     const playlist = playlistOf(raw, account.id)
     if (playlist?.id !== pid || playlist.group !== 'created') throw new Error('只能添加到自己创建的歌单。')
-    if (list(raw.trackIds ?? raw.tracks).some(item => upstreamId(record(item).id) === songId)) return 'exists'
+    if (list(raw.trackIds ?? raw.tracks).some(item => upstreamId(record(item).id) === songId)) {
+      cache.playlistsChanged()
+      return 'exists'
+    }
     if (auth !== currentCookie()) throw new Error('登录状态已变化，请重新选择歌单。')
     const response = await callNetease('playlist_tracks', {
       op: 'add', pid, tracks: songId, timestamp: Date.now(),
@@ -155,6 +189,7 @@ const endpoints: MusicApi = {
     // API Enhanced 成功时可能在 body 中再包装一层请求结果。
     const outer = record(response.body)
     const body = record(outer.body ?? outer)
+    cache.playlistsChanged()
     if (response.status !== 200 || body.code !== 200) {
       if (body.code === 502 && /已存在|已经在/.test(string(body.message ?? body.msg))) return 'exists'
       throw new Error('收藏到歌单失败，请稍后重试。')

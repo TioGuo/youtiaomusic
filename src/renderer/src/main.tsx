@@ -467,7 +467,7 @@ function App() {
       reason => { if (current) setDiscovery({ playlists: [], error: errorText(reason), loading: false }) },
     )
     return () => { current = false }
-  }, [discoverAttempt])
+  }, [discoverAttempt, accountId])
 
   useEffect(() => {
     let current = true
