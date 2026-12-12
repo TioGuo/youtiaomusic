@@ -5,6 +5,7 @@ import {
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
 import { audioQualities, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
+import { sizedCoverUrl } from '../../shared/cover-color'
 import type { WindowAction } from '../../shared/window'
 import { playbackModes } from './player-logic'
 import { lyricSources, useLyricHighlight, useLyrics, type LyricSource } from './lyrics'
@@ -53,12 +54,18 @@ export function BrandMark() {
   return <span className="brand-mark" aria-hidden="true"><AudioLines size={23} strokeWidth={2.5} /></span>
 }
 
-export function Cover({ url, className = '', eager = false }: { url?: string | null; className?: string; eager?: boolean }) {
+export function Cover({ url, size = 128, className = '', eager = false }: {
+  url?: string | null
+  size?: 128 | 320 | 640
+  className?: string
+  eager?: boolean
+}) {
+  const src = sizedCoverUrl(url, size)
   const [failedUrl, setFailedUrl] = useState<string>()
   return (
     <span className={'cover ' + className} aria-hidden="true">
-      {url && failedUrl !== url
-        ? <img src={url} alt="" loading={eager ? 'eager' : 'lazy'} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(url)} />
+      {src && failedUrl !== src
+        ? <img src={src} alt="" loading={eager ? 'eager' : 'lazy'} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(src)} />
         : <Disc3 size={24} strokeWidth={1.4} />}
     </span>
   )
@@ -85,7 +92,7 @@ export function PlaylistGrid({ playlists, open }: { playlists: Playlist[]; open:
       <button className="playlist-card" key={playlist.id} onClick={() => open(playlist)}
         aria-label={'打开歌单 ' + playlist.title}>
         <span className="card-art">
-          <Cover url={playlist.cover} />
+          <Cover url={playlist.cover} size={320} />
           <span className="card-play"><ChevronRight size={20} /></span>
         </span>
         <span className="card-title" title={playlist.title}>{playlist.title}</span>
@@ -429,7 +436,7 @@ export function LyricsView({ player, close, openArtist }: {
     </button>
     <div className="lyrics-stage">
       <div className="lyrics-album">
-        <Cover url={track?.cover} eager />
+        <Cover url={track?.cover} size={640} eager />
         <h1 id="lyrics-title">{track?.title || '歌词'}</h1>
         {track && <>
           <div className="lyrics-badges">

@@ -26,3 +26,19 @@ export function coverColorFromBitmap(bitmap: Uint8Array): string | null {
   const channel = (sum: number) => Math.round(sum / strongest.weight).toString(16).padStart(2, '0')
   return '#' + channel(strongest.red) + channel(strongest.green) + channel(strongest.blue)
 }
+
+export function sizedCoverUrl(input: string | null | undefined, size: number): string | null {
+  if (!input || input.length > 2048) return null
+  try {
+    const url = new URL(input)
+    if (url.hostname === 'music.126.net' || url.hostname.endsWith('.music.126.net')) {
+      url.protocol = 'https:'
+      url.searchParams.set('param', size + 'y' + size)
+      url.hash = ''
+      return url.href
+    }
+    return input
+  } catch {
+    return null
+  }
+}

@@ -6,6 +6,7 @@ import {
   ListMusic, ListPlus, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, UserRound, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type ArtistCredit, type Playlist, type SearchKind, type Track } from '../../shared/music'
+import { sizedCoverUrl } from '../../shared/cover-color'
 import {
   AccountDialog, BrandMark, Cover, LyricsView, PlayerBar, PlaylistGrid, StatusView, TrackList, WindowTitleBar,
 } from './components'
@@ -134,7 +135,7 @@ function Home({ open, playlists, loading, error, retry, daily, signedIn, openDai
       <div className="hero-art" aria-hidden="true">
         <div className="hero-sleeve-back" />
         <div className="hero-record"><span /></div>
-        <Cover className="hero-sleeve" url={daily.tracks[0]?.cover} eager />
+        <Cover className="hero-sleeve" url={daily.tracks[0]?.cover} size={320} eager />
       </div>
     </section>
     <section className="recommendations" aria-labelledby="recommendations-title">
@@ -193,7 +194,7 @@ function SearchResults({ query, kind, player, open, openArtist }: {
     {kind === 'artists' && <div className="playlist-grid">
       {artists.map(artist => <button className="playlist-card artist-card" key={artist.id} title={artist.name}
         onClick={() => openArtist(artist)}>
-        <span className="card-art"><Cover url={artist.cover} /></span>
+        <span className="card-art"><Cover url={artist.cover} size={320} /></span>
         <span className="card-title">{artist.name}</span>
       </button>)}
     </div>}
@@ -239,7 +240,7 @@ function ArtistPage({ route, player, back }: {
   return <section className="inner-page" aria-labelledby="artist-heading">
     <button className="back-link" onClick={back}><ArrowLeft size={16} /> 返回</button>
     <header className="playlist-heading artist-heading">
-      <Cover url={artist?.cover} eager />
+      <Cover url={artist?.cover} size={320} eager />
       <div>
         <span className="context-label"><UserRound size={16} /> 艺人</span>
         <h1 id="artist-heading">{artist?.name || route.name}</h1>
@@ -270,7 +271,7 @@ function PlaylistPage({ route, player, back }: {
   return <section className="inner-page playlist-page" aria-labelledby="playlist-heading">
     <button className="back-link" onClick={back}><ArrowLeft size={16} /> 返回</button>
     <header className="playlist-heading">
-      <Cover url={playlist?.cover} />
+      <Cover url={playlist?.cover} size={320} />
       <div>
         <span className="context-label"><ListMusic size={16} /> 歌单</span>
         <h1 id="playlist-heading">{playlist?.title || '歌单详情'}</h1>
@@ -358,12 +359,20 @@ function PlaylistChoices({ choose }: { choose: (playlist: Playlist) => void }) {
   </div>
 }
 
+const rememberedThemes = new Map<string, string>()
+function rememberTheme(cover: string, color: string) {
+  rememberedThemes.delete(cover)
+  rememberedThemes.set(cover, color)
+  if (rememberedThemes.size > 128) rememberedThemes.delete(rememberedThemes.keys().next().value!)
+}
+
 function App() {
   const [account, setAccount] = useState<Account | null>(null)
   const accountId = account?.id
   const player = usePlayer(accountId)
   usePreloadLyrics(player.selected?.id, player.upNext?.id)
   const cover = player.selected?.cover
+  const nextCover = player.upNext?.cover
   const [theme, setTheme] = useState<string | null>(null)
   const [navigation, setNavigation] = useState<Navigation>({ routes: [{ kind: 'home' }], index: 0 })
   const navigationRequest = useRef(0)
@@ -429,13 +438,35 @@ function App() {
       setTheme(null)
       return
     }
+    const cached = rememberedThemes.get(cover)
+    if (cached) {
+      setTheme(cached)
+      return
+    }
     let current = true
     void window.music.coverTheme(cover).then(
-      color => { if (current) setTheme(color) },
+      color => {
+        if (color) rememberTheme(cover, color)
+        if (current) setTheme(color)
+      },
       () => { if (current) setTheme(null) },
     )
     return () => { current = false }
   }, [cover])
+
+  useEffect(() => {
+    if (!nextCover || nextCover === cover) return
+    const timer = setTimeout(() => {
+      void window.music.coverTheme(nextCover).then(color => {
+        if (color) rememberTheme(nextCover, color)
+      }).catch(() => {})
+      for (const size of lyricsOpen ? [128, 640] as const : [128] as const) {
+        const src = sizedCoverUrl(nextCover, size)
+        if (src) new Image().src = src
+      }
+    }, 4000)
+    return () => clearTimeout(timer)
+  }, [cover, lyricsOpen, nextCover])
 
   useEffect(() => {
     // 网易云日推按北京时间更新，回到窗口或切页时重新检查日期。
@@ -650,7 +681,7 @@ function App() {
       </div>
     </div>
     {lyricsOpen && <>
-      <div className="lyrics-backdrop" aria-hidden="true"><Cover url={cover} eager /></div>
+      <div className="lyrics-backdrop" aria-hidden="true"><Cover url={cover} size={640} eager /></div>
       <LyricsView player={player} close={closeLyrics} openArtist={openArtist} />
     </>}
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist}
