@@ -121,6 +121,8 @@ export interface MusicApi {
   revealDownload(file: string): Promise<void>
   repairDownloadTags(file: string): Promise<boolean>
   stream(id: string, quality: AudioQuality): Promise<Stream | null>
+  streamSegment(url: string, edge: 'head' | 'tail', duration: number): Promise<Uint8Array | null>
+  beatModels(): Promise<Uint8Array[] | null>
   lyrics(id: string, refresh?: boolean): Promise<NeteaseLyrics>
   ttmlLyrics(id: string, refresh?: boolean): Promise<string | null>
   coverTheme(cover: string): Promise<string | null>
@@ -155,6 +157,8 @@ export const channels = {
   revealDownload: 'music:reveal-download',
   repairDownloadTags: 'music:repair-download-tags',
   stream: 'music:stream',
+  streamSegment: 'music:stream-segment',
+  beatModels: 'music:beat-models',
   lyrics: 'music:lyrics',
   ttmlLyrics: 'music:ttml-lyrics',
   coverTheme: 'music:cover-theme',

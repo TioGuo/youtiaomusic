@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, ipcMain, nativeTheme, session as electronSession, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, net, session as electronSession, type IpcMainInvokeEvent } from 'electron'
+import { loadBeatModels, MixStreams, streamSegment } from './mix-assets'
 import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
 import { windowChannels } from '../shared/window'
 import { recognizeAudio } from './audio-match'
@@ -82,6 +83,10 @@ async function editPlaylist(pid: string, trackIds: string[], op: 'add' | 'del') 
 
 const dayInChina = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })
 const lyricFiles = new DiskCache(join(app.getPath('userData'), 'lyrics-v1'), 64 * 1024 * 1024)
+const modelFiles = new DiskCache(join(app.getPath('userData'), 'beat-this'), 20 * 1024 * 1024)
+const mixStreams = new MixStreams()
+const fetchAsset = (url: string, init: RequestInit) => net.fetch(url, init)
+let modelRequest: Promise<Uint8Array[] | null> | undefined
 const community = new CommunityIndex()
 // 空字符串表示 AMLL 没有匹配的歌词，避免每次播放都重新检索。
 const ttml = new MemoryCache<string>(64, 60 * 60_000)
@@ -302,17 +307,27 @@ const endpoints: MusicApi = {
   coverTheme,
   async stream(id, quality) {
     const songId = idOf(id)
+    const account = currentAccount()?.id
     if (!qualityOf(quality)) throw new Error('无效的音质选项。')
     const auth = currentCookie()
     if (quality !== 'standard') {
       // 使用现有会话向网易云请求音质，服务端没有可播链接时再请求标准音源。
       const response = await callNetease('song_url_v1', { id: songId, level: quality, crypto: 'weapi' }, auth)
       const stream = streamOf(list(record(response.body).data)[0])
-      if (stream) return stream
+      if (stream) return mixStreams.remember(stream, account)
     }
     const response = await callNetease('song_url', { id: songId, br: 128000 }, auth)
     const stream = streamOf(list(bodyOf(response).data)[0])
-    return stream ? { ...stream, quality: stream.quality ?? 'standard' } : null
+    return stream ? mixStreams.remember({ ...stream, quality: stream.quality ?? 'standard' }, account) : null
+  },
+  async streamSegment(url, edge, duration) {
+    if (!mixStreams.allows(url, currentAccount()?.id)) return null
+    const segment = await streamSegment(url, edge, duration, fetchAsset).catch(() => null)
+    return mixStreams.allows(url, currentAccount()?.id) ? segment : null
+  },
+  beatModels() {
+    modelRequest ??= loadBeatModels(modelFiles, fetchAsset).catch(() => null).finally(() => { modelRequest = undefined })
+    return modelRequest
   },
   async lyrics(id, refresh) {
     const key = idOf(id)
@@ -455,6 +470,21 @@ if (!app.requestSingleInstanceLock()) {
   })
   void app.whenReady().then(() => {
     const browserSession = electronSession.defaultSession
+    // Anonymous media elements need CORS for MediaElementAudioSourceNode.
+    browserSession.webRequest.onHeadersReceived({
+      urls: ['https://*.music.126.net/*', 'https://*.music.163.com/*'],
+    }, (details, done) => {
+      if (details.resourceType !== 'media' || !details.webContents || !isTrustedFrame(details.webContents.getURL())) {
+        done({})
+        return
+      }
+      const headers = { ...details.responseHeaders }
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === 'access-control-allow-origin') delete headers[name]
+      }
+      headers['Access-Control-Allow-Origin'] = ['*']
+      done({ responseHeaders: headers })
+    })
     browserSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
       if (!isTrustedFrame(webContents.getURL())) {
         callback(false)
