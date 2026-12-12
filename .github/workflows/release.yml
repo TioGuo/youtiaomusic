@@ -49,7 +49,12 @@ jobs:
           if (-not (Test-Path $exe)) {
             throw "Expected installer not found: $exe"
           }
-          $tagNotes = (git tag -l --format="%(contents)" $env:TAG_NAME | Out-String).Trim()
+          if ($env:TAG_NAME -ne "v$version") { throw "Tag does not match package version" }
+          $notesFile = "docs/releases/v$version.md"
+          $hasNotes = Test-Path -LiteralPath $notesFile -PathType Leaf
+          if ($hasNotes -and !(Get-Content -LiteralPath $notesFile -Raw -Encoding UTF8).Trim()) {
+            throw "Empty release notes: $notesFile"
+          }
           $assets = @($exe)
           if (Test-Path $blockmap) { $assets += $blockmap }
           if (Test-Path $latest) { $assets += $latest }
@@ -60,10 +65,10 @@ jobs:
 
           if ($exists) {
             gh release upload $env:TAG_NAME @assets --clobber
-          } elseif ($tagNotes) {
-            $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-            Set-Content -Path $notesFile -Value $tagNotes -Encoding UTF8
-            gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload release assets" }
+            if ($hasNotes) { gh release edit $env:TAG_NAME --notes-file $notesFile }
           } else {
-            gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" --generate-notes
+            # The checkout can point the local tag at the commit instead of the annotation.
+            $notes = if ($hasNotes) { @('--notes-file', $notesFile) } else { @('--notes-from-tag') }
+            gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" @notes
           }
