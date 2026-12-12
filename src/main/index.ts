@@ -85,7 +85,7 @@ const endpoints: MusicApi = {
       id: idOf(id), offset: offsetOf(offset), limit: PAGE_SIZE, order: 'hot',
     }, currentCookie())
     const body = bodyOf(response)
-    return { items: tracksOf(body.songs), hasMore: body.more === true }
+    return { items: tracksOf(body.songs), hasMore: body.more === true && list(body.songs).length > 0 }
   },
   async playlist(id, offset) {
     const start = offsetOf(offset)
@@ -112,7 +112,7 @@ const endpoints: MusicApi = {
       uid: account.id, limit: PAGE_SIZE, offset: offsetOf(offset),
     }, currentCookie())
     const body = bodyOf(response, '暂时无法加载音乐库，请重试或重新登录。')
-    return { items: playlistsOf(body.playlist, account.id), hasMore: body.more === true }
+    return { items: playlistsOf(body.playlist, account.id), hasMore: body.more === true && list(body.playlist).length > 0 }
   },
   session,
   beginLogin,

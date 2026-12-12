@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDown, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Download, Heart, History, House,
+  ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Disc3, Download, Heart, History, House,
   ListMusic, ListPlus, LoaderCircle, PanelLeftClose, PanelLeftOpen, Play, Search, UserRound, X,
 } from 'lucide-react'
 import { PAGE_SIZE, type Account, type ArtistCredit, type Playlist, type SearchKind, type Track } from '../../shared/music'
@@ -55,21 +55,45 @@ function usePages<Page extends { hasMore: boolean }>(fetchPage: (offset: number)
     return () => { current = false }
   }, [fetchPage, request])
 
+  const more = useCallback(() => {
+    const offset = pages.length * PAGE_SIZE
+    setRequest(previous => previous.offset < offset ? { offset } : previous)
+  }, [pages.length])
+
   return {
     pages,
     loading,
     error: loading ? '' : error,
     hasMore: pages.at(-1)?.hasMore === true,
     retry: () => setRequest({ offset: request.offset }),
-    more: () => setRequest({ offset: pages.length * PAGE_SIZE }),
+    more,
   }
+}
+
+function PageEnd({ more }: { more: () => void }) {
+  const marker = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const element = marker.current
+    if (!element) return
+    // 在各自的滚动区内提前约四行加载。下一页渲染后若仍未填满，会继续触发。
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return
+      observer.disconnect()
+      more()
+    }, {
+      root: element.closest('.main-content, .sidebar-playlists, .queue-body'),
+      rootMargin: '0px 0px 200px',
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [more])
+  return <div ref={marker} aria-hidden="true" style={{ height: 1 }} />
 }
 
 function PageFooter({ loading, error, hasMore, retry, more }: ReturnType<typeof usePages>) {
   if (error) return <StatusView text={error} retry={retry} />
   if (loading) return <div className="load-footer" role="status"><LoaderCircle size={18} className="spin" /> 正在加载</div>
-  if (!hasMore) return null
-  return <div className="load-footer"><button className="button secondary small" onClick={more}><ArrowDown size={15} /> 加载更多</button></div>
+  return hasMore ? <PageEnd more={more} /> : null
 }
 
 interface DailyRecommendations {
@@ -161,7 +185,7 @@ function SearchResults({ query, kind, player, open, openArtist }: {
   const artists = state.pages.flatMap(page => page.artists)
   if (state.loading && !state.pages.length) return <StatusView text="正在搜索" loading />
   if (state.error && !state.pages.length) return <StatusView text={state.error} retry={state.retry} />
-  if (!results.length && !playlists.length && !artists.length) return <StatusView text="没有找到相关结果，试试其他搜索词" icon={<Search size={24} />} />
+  if (!state.hasMore && !results.length && !playlists.length && !artists.length) return <StatusView text="没有找到相关结果，试试其他搜索词" icon={<Search size={24} />} />
   return <>
     {kind === 'tracks' && <TrackList tracks={results} player={player} />}
     {kind === 'playlists' && <PlaylistGrid playlists={playlists} open={open} />}
@@ -224,7 +248,7 @@ function ArtistPage({ route, player, back }: {
     {tracks.length > 0 ? <>
       <h2 className="artist-songs-title">热门歌曲</h2>
       <TrackList tracks={tracks} player={player} />
-    </> : !state.error && !state.loading && <StatusView text="这位艺人暂时没有歌曲" icon={<UserRound size={24} />} />}
+    </> : !state.error && !state.loading && !state.hasMore && <StatusView text="这位艺人暂时没有歌曲" icon={<UserRound size={24} />} />}
     <PageFooter {...state} />
   </section>
 }
@@ -256,10 +280,8 @@ function PlaylistPage({ route, player, back }: {
     {tracks.length > 0 ? <>
       <button className="button primary playlist-play" onClick={() => play(0)}><Play size={17} fill="currentColor" /> 播放歌单</button>
       <TrackList tracks={tracks} player={player} onPlay={play} />
-      <PageFooter {...state} />
-    </> : state.loading ? <StatusView text="正在加载曲目" loading />
-      : state.error ? <StatusView text={state.error} retry={state.retry} />
-        : <StatusView text="这个歌单里还没有歌曲" icon={<ListMusic size={24} />} />}
+    </> : !state.error && !state.loading && !state.hasMore && <StatusView text="这个歌单里还没有歌曲" icon={<ListMusic size={24} />} />}
+    <PageFooter {...state} />
   </section>
 }
 
@@ -309,7 +331,7 @@ function SidebarPlaylists({ activeId, open, shortcut }: {
           <p>{error}</p><button className="sidebar-action" onClick={retry}>重试</button>
         </div>}
         {!loading && !error && (hasMore
-          ? <button className="sidebar-action" onClick={more}>加载更多</button>
+          ? <PageEnd more={more} />
           : !playlists.length && <p className="sidebar-note">暂无个人歌单</p>)}
       </div>
     </section>
