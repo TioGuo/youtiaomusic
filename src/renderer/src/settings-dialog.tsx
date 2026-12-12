@@ -1,5 +1,6 @@
-import { FolderOpen, X } from 'lucide-react'
-import { audioQualities, type AudioQuality } from '../../shared/music'
+import { useEffect, useState } from 'react'
+import { AudioLines, CheckCircle2, Download, FolderOpen, X } from 'lucide-react'
+import { audioQualities, type AudioQuality, type BeatModelStatus } from '../../shared/music'
 import type { useDownloads } from './downloads'
 import { ModalDialog } from './modal-dialog'
 import type { Player } from './player'
@@ -9,6 +10,69 @@ import { errorText } from './view-helpers'
 
 const qualityOrder = Object.keys(audioQualities) as AudioQuality[]
 const themeOrder = Object.keys(themePreferences) as ThemePreference[]
+
+function megabytes(bytes: number) {
+  return (bytes / 1_000_000).toFixed(1)
+}
+
+function BeatModelDownload() {
+  const [status, setStatus] = useState<BeatModelStatus>()
+  const [error, setError] = useState(false)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let awaitingSnapshot = true
+    const unsubscribe = window.music.onBeatModelStatus(next => {
+      awaitingSnapshot = false
+      setError(false)
+      setStatus(next)
+    })
+    void window.music.beatModelStatus().then(
+      next => { if (awaitingSnapshot) setStatus(next) },
+      () => { if (awaitingSnapshot) setError(true) },
+    )
+    return () => { awaitingSnapshot = false; unsubscribe() }
+  }, [])
+
+  async function download() {
+    setBusy(true)
+    setError(false)
+    try {
+      if (error) setStatus(await window.music.beatModelStatus())
+      else await window.music.downloadBeatModels()
+    } catch { setError(true) }
+    finally { setBusy(false) }
+  }
+
+  const state = status?.state
+  const downloading = state === 'downloading'
+  const percent = status ? Math.floor(status.received * 100 / status.total) : 0
+  const failed = error || state === 'failed'
+  let text = '正在检查…'
+  if (error) text = '无法读取模型状态'
+  else if (status) {
+    const size = megabytes(status.total) + ' MB'
+    if (downloading) text = '下载中 ' + percent + '% · ' + megabytes(status.received) + ' / ' + size
+    else if (state === 'verifying') text = '正在校验文件…'
+    else if (state === 'ready') text = '已下载 · ' + size
+    else if (failed) text = '下载或校验失败'
+    else text = status.received ? '已缓存 ' + megabytes(status.received) + ' / ' + size : '未下载 · ' + size
+  }
+  return (
+    <div className="beat-model">
+      <div className="beat-model-row">
+        <strong><AudioLines size={15} />Beat This! 模型</strong>
+        <span role="status" className={state === 'ready' ? 'model-ready' : undefined}>
+          {state === 'ready' && <CheckCircle2 size={14} />}{text}
+        </span>
+        {(state === 'missing' || failed) &&
+          <button type="button" onClick={download} disabled={busy}>
+            <Download size={13} />{failed ? '重试' : status?.received ? '继续下载' : '下载'}
+          </button>}
+      </div>
+      {downloading && <progress aria-label="Beat This! 模型下载进度" value={percent} max={100} />}
+    </div>
+  )
+}
 
 function QualitySegment({ label, value, onChange }: {
   label: string
@@ -66,9 +130,7 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
           <div className="settings-row">
             <div className="settings-copy">
               <strong>AutoMix 智能衔接</strong>
-              <span>{player.mixMessage || (player.autoMix
-                ? '自动切歌时对齐重拍，节奏不稳时交叉淡化'
-                : '首次使用下载约 15 MB 模型，在本机分析节拍')}</span>
+              <span>{player.mixMessage || '在本机分析节拍，自动切歌时对齐重拍'}</span>
             </div>
             <button type="button" role="switch" className={'settings-switch' + (player.autoMix ? ' is-on' : '')}
               aria-label="AutoMix 智能衔接" aria-checked={player.autoMix}
@@ -76,6 +138,7 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
               <span />
             </button>
           </div>
+          <BeatModelDownload />
           <div className="settings-row">
             <div className="settings-copy">
               <strong>淡入淡出</strong>

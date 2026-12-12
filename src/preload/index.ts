@@ -1,8 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { channels, type MusicApi } from '../shared/music'
+import { beatModelEvent, channels, type BeatModelStatus, type MusicBridge } from '../shared/music'
 import { windowChannels, type WindowControls } from '../shared/window'
 
-const music: MusicApi = {
+const music: MusicBridge = {
   discover: () => ipcRenderer.invoke(channels.discover),
   dailyRecommendations: () => ipcRenderer.invoke(channels.dailyRecommendations),
   heartbeatTracks: seedTrackId => ipcRenderer.invoke(channels.heartbeatTracks, seedTrackId),
@@ -32,6 +32,13 @@ const music: MusicApi = {
   stream: (id, quality) => ipcRenderer.invoke(channels.stream, id, quality),
   streamSegment: (url, edge, duration) => ipcRenderer.invoke(channels.streamSegment, url, edge, duration),
   beatModels: () => ipcRenderer.invoke(channels.beatModels),
+  beatModelStatus: () => ipcRenderer.invoke(channels.beatModelStatus),
+  downloadBeatModels: () => ipcRenderer.invoke(channels.downloadBeatModels),
+  onBeatModelStatus(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, status: BeatModelStatus) => callback(status)
+    ipcRenderer.on(beatModelEvent, listener)
+    return () => ipcRenderer.removeListener(beatModelEvent, listener)
+  },
   lyrics: (id, refresh) => ipcRenderer.invoke(channels.lyrics, id, refresh),
   ttmlLyrics: (id, refresh) => ipcRenderer.invoke(channels.ttmlLyrics, id, refresh),
   coverTheme: cover => ipcRenderer.invoke(channels.coverTheme, cover),

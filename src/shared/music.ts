@@ -93,6 +93,18 @@ export type LoginCheck =
   | { status: 'waiting' | 'scanned' | 'expired' }
   | { status: 'authorized'; account: Account }
 
+export interface BeatModelStatus {
+  state: 'missing' | 'downloading' | 'verifying' | 'ready' | 'failed'
+  received: number
+  total: number
+}
+
+export const beatModelEvent = 'music:beat-model-status-changed'
+
+export interface MusicBridge extends MusicApi {
+  onBeatModelStatus(listener: (status: BeatModelStatus) => void): () => void
+}
+
 export interface MusicApi {
   discover(): Promise<Playlist[]>
   dailyRecommendations(): Promise<Track[]>
@@ -123,6 +135,8 @@ export interface MusicApi {
   stream(id: string, quality: AudioQuality): Promise<Stream | null>
   streamSegment(url: string, edge: 'head' | 'tail', duration: number): Promise<Uint8Array | null>
   beatModels(): Promise<Uint8Array[] | null>
+  beatModelStatus(): Promise<BeatModelStatus>
+  downloadBeatModels(): Promise<void>
   lyrics(id: string, refresh?: boolean): Promise<NeteaseLyrics>
   ttmlLyrics(id: string, refresh?: boolean): Promise<string | null>
   coverTheme(cover: string): Promise<string | null>
@@ -159,6 +173,8 @@ export const channels = {
   stream: 'music:stream',
   streamSegment: 'music:stream-segment',
   beatModels: 'music:beat-models',
+  beatModelStatus: 'music:beat-model-status',
+  downloadBeatModels: 'music:download-beat-models',
   lyrics: 'music:lyrics',
   ttmlLyrics: 'music:ttml-lyrics',
   coverTheme: 'music:cover-theme',

@@ -1,8 +1,8 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, nativeTheme, net, session as electronSession, type IpcMainInvokeEvent } from 'electron'
-import { loadBeatModels, MixStreams, streamSegment } from './mix-assets'
-import { channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
+import { BeatModelStore, MixStreams, streamSegment } from './mix-assets'
+import { beatModelEvent, channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
 import { windowChannels } from '../shared/window'
 import { recognizeAudio } from './audio-match'
 import { writePlaylistTracks } from './playlist-edits'
@@ -86,7 +86,11 @@ const lyricFiles = new DiskCache(join(app.getPath('userData'), 'lyrics-v1'), 64 
 const modelFiles = new DiskCache(join(app.getPath('userData'), 'beat-this'), 20 * 1024 * 1024)
 const mixStreams = new MixStreams()
 const fetchAsset = (url: string, init: RequestInit) => net.fetch(url, init)
-let modelRequest: Promise<Uint8Array[] | null> | undefined
+const beatModels = new BeatModelStore(modelFiles, fetchAsset, status => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (isTrustedFrame(window.webContents.getURL())) window.webContents.send(beatModelEvent, status)
+  }
+})
 const community = new CommunityIndex()
 // 空字符串表示 AMLL 没有匹配的歌词，避免每次播放都重新检索。
 const ttml = new MemoryCache<string>(64, 60 * 60_000)
@@ -325,10 +329,9 @@ const endpoints: MusicApi = {
     const segment = await streamSegment(url, edge, duration, fetchAsset).catch(() => null)
     return mixStreams.allows(url, currentAccount()?.id) ? segment : null
   },
-  beatModels() {
-    modelRequest ??= loadBeatModels(modelFiles, fetchAsset).catch(() => null).finally(() => { modelRequest = undefined })
-    return modelRequest
-  },
+  beatModels: () => beatModels.load(),
+  beatModelStatus: () => beatModels.status(),
+  async downloadBeatModels() { await beatModels.load() },
   async lyrics(id, refresh) {
     const key = idOf(id)
     const account = currentAccount()
