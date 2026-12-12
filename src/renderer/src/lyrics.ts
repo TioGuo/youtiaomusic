@@ -255,11 +255,12 @@ export function usePreloadLyrics(current: string | undefined, next: string | und
 }
 
 export function useLyrics(id: string | undefined, preference: LyricSource) {
-  const [attempt, setAttempt] = useState(0)
+  const [{ attempt, refresh }, setRequest] = useState<{ attempt: number; refresh?: string }>({ attempt: 0 })
   const [result, setResult] = useState<{ id: string; attempt: number; netease?: Result; amll?: Result }>()
   useEffect(() => {
     if (!id) return
     let current = true
+    const skipCache = refresh === id
     function update(source: 'netease' | 'amll', entry: Result) {
       if (!current || !id) return
       setResult(previous => ({
@@ -267,10 +268,10 @@ export function useLyrics(id: string | undefined, preference: LyricSource) {
         [source]: entry,
       }))
     }
-    void window.music.lyrics(id).then(neteaseLines).then(
+    void window.music.lyrics(id, skipCache).then(neteaseLines).then(
       data => update('netease', { data }), error => update('netease', { error: errorText(error) }),
     )
-    void window.music.ttmlLyrics(id).then(
+    void window.music.ttmlLyrics(id, skipCache).then(
       xml => {
         if (xml === null) {
           update('amll', {})
@@ -288,7 +289,7 @@ export function useLyrics(id: string | undefined, preference: LyricSource) {
       () => update('amll', { error: '暂时无法读取 AMLL 歌词，请重试。' }),
     )
     return () => { current = false }
-  }, [id, attempt])
+  }, [id, attempt, refresh])
 
   const active = result?.id === id && result?.attempt === attempt ? result : undefined
   const netease = active?.netease
@@ -304,6 +305,7 @@ export function useLyrics(id: string | undefined, preference: LyricSource) {
     data,
     loading,
     error: preference === 'amll' ? amll?.error : netease?.error,
-    retry: () => setAttempt(value => value + 1),
+    retry: () => setRequest(({ attempt }) => ({ attempt: attempt + 1 })),
+    reload: () => setRequest(({ attempt }) => ({ attempt: attempt + 1, refresh: id })),
   }
 }

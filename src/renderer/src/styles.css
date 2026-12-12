@@ -1000,12 +1000,14 @@
   .lyrics-content .status-view { height: 100%; }
   .lyrics-options {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     width: fit-content;
+    max-width: 100%;
     gap: 4px;
     padding: 4px;
     margin-top: 14px;
-    border-radius: 24px;
+    border-radius: 20px;
     background: #0004;
   }
   .lyrics-options > button {
@@ -1023,16 +1025,20 @@
     transition: background 180ms, color 180ms, scale 150ms;
   }
   .lyrics-options > button:enabled:hover { background: #ffffff24; color: white; }
+  .lyrics-options > button:disabled { opacity: .45; }
   .lyrics-options > button[aria-pressed="true"] { background: #ffffff29; color: var(--accent-light); }
   .lyrics-options > button[aria-pressed="true"]:hover { background: #ffffff40; }
-  .lyrics-options > button:active { scale: .95; }
+  .lyrics-options > button:enabled:active { scale: .95; }
+  .lyrics-options > .lyric-reload { width: 31px; padding: 0; justify-content: center; }
   .lyric-source-toggle { anchor-name: --lyric-source; }
   #lyric-source {
     position-anchor: --lyric-source;
     inset: auto auto calc(anchor(top) + 10px) anchor(left);
   }
-  @container (max-width: 278px) {
-    .lyrics-options > button { padding-inline: 7px; gap: 3px; }
+  @container (max-width: 286px) {
+    .lyrics-options { gap: 2px; padding: 3px; }
+    .lyrics-options > button { padding-inline: 6px; gap: 2px; }
+    .lyrics-options > .lyric-reload { width: 28px; padding: 0; }
     .lyrics-badges { gap: 5px; font-size: 11px; }
     .lyrics-badges span + span::before { margin-right: 1px; }
   }

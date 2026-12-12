@@ -455,6 +455,10 @@ export function LyricsView({ player, close, openArtist }: {
             <button aria-pressed={romanization} onClick={() => setRomanization(value => !value)}>
               <CaseSensitive size={18} aria-hidden="true" />罗马音
             </button>
+            <button className="lyric-reload" aria-label="重新获取歌词" title="重新获取歌词"
+              disabled={lyrics.loading} onClick={lyrics.reload}>
+              <RefreshCw size={14} className={lyrics.loading ? 'spin' : undefined} aria-hidden="true" />
+            </button>
           </div>
         </>}
       </div>
