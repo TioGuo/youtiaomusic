@@ -1,34 +1,89 @@
-# 油条音乐
+<div align="center">
+  <img src="docs/icon.png" width="88" height="88" alt="">
+  <h1>油条音乐</h1>
+  <p>为 Windows 打造的第三方网易云音乐客户端</p>
+  <p>
+    <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-3578CE?style=flat-square">
+    <img alt="Electron" src="https://img.shields.io/badge/Electron-242938?style=flat-square&amp;logo=electron&amp;logoColor=9FEAF9">
+    <img alt="React" src="https://img.shields.io/badge/React-242938?style=flat-square&amp;logo=react">
+    <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-242938?style=flat-square&amp;logo=typescript">
+  </p>
+  <p>
+    <a href="#全屏歌词">全屏歌词</a>　·　<a href="#播放与下载">播放与下载</a>　·　<a href="#从源码运行">从源码运行</a>　·　<a href="AGENTS.md">贡献指南</a>
+  </p>
+</div>
 
-油条音乐是一个第三方网易云音乐 Windows 桌面客户端。支持扫码登录、推荐歌单、侧栏个人歌单、搜索、播放队列和同步歌词。也可以游客身份打开客户端，搜索和播放网易云返回的公开音源。
+![油条音乐首页，展示每日推荐唱片、侧栏歌单和随封面变化的播放器](docs/home.jpg)
 
-## 开发与打包
+打开首页，今天推荐的第一首歌就是唱片封套。点开「每日推荐」开始播放，黑色界面会随当前歌曲的封面换色。想听自己的收藏，「我喜欢的音乐」和个人歌单就在左侧。
 
-在 Windows x64 上安装 Node.js 24，打开 PowerShell 并在仓库根目录运行。
+## 全屏歌词
+
+点击播放器**左下角的小封面**展开歌词。带有时间标记的字词会随歌声逐渐点亮。对唱时，两个声部左右分开，即使同时开唱，也各自跟随自己的进度。
+
+![全屏歌词页，展示 AMLL 逐字高亮、左右对唱和中文翻译](docs/lyrics.jpg)
+
+<sub>两张截图均来自实际客户端，使用演示账号、虚构曲目和示例歌词。</sub>
+
+- **选来源**　默认优先使用 [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db)。歌曲 ID 未命中时，按歌名和艺人查找，结合专辑和时长区分版本。找不到合适的歌词时自动使用网易云歌词。
+- **看译文**　封面下方可独立开关翻译和罗马音。逐字高亮、对唱分行和译文取决于歌词文件中的标注。
+- **跳到某句**　点击歌词即可跳转。播放时手动滚动，停下约 2 秒后自动回到当前句。按 <kbd>Esc</kbd> 或点左上角箭头收起歌词。
+
+## 播放与下载
+
+无需登录即可搜索和播放公开曲目。要同步收藏和每日推荐，点右上角「扫码登录」，用网易云音乐 App 扫码确认。登录会话在本机加密保存，退出登录后清除。
+
+| 想做什么 | 在哪里操作 |
+| --- | --- |
+| 找歌或艺人 | 按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 搜索歌曲、艺人或歌单。点艺人名进入主页。 |
+| 调整队列 | 点歌曲旁的加号加入队列，从播放器右下角展开列表。 |
+| 切换播放方式 | 点上一首左侧的按钮，依次切换顺序、列表循环、单曲循环和随机播放。 |
+| 调整音质 | 在队列按钮左侧选择标准、极高、无损或 Hi-Res。播放器显示实际返回的音质。 |
+| 收藏或下载 | 点歌名旁的红心或下载按钮。文件保存在系统下载目录下的 `油条音乐` 文件夹。 |
+
+下载时会写入可用的歌曲标签和专辑封面。旧文件缺少信息时，可在侧栏「下载」里点「补全标签」。
+
+> 可播放范围、试听时长、音质和下载权限由网易云音乐按当前账号和曲目授权决定。
+
+## 从源码运行
+
+准备 **Windows x64、Node.js 24 和 Git**，在 PowerShell 中运行以下命令。客户端已集成网易云音乐 API，无需单独启动服务。
 
 ```powershell
+git clone https://github.com/TioGuo/youtiaomusic.git
+cd youtiaomusic
 npm.cmd ci
 npm.cmd run dev
-npm.cmd run typecheck
-npm.cmd test
-npm.cmd run build
+```
+
+### 构建安装包
+
+```powershell
 npm.cmd run dist
 ```
 
-`dev` 启动桌面开发版，`build` 生成应用代码，`dist` 打包到 `release/`，安装包文件名为 `youtiaomusic-<版本>-x64.exe`。应用在主进程内调用网易云音乐 API Enhanced，启动时无需配置或单独运行 API 服务。
+打包完成后，运行 `release/youtiaomusic-<版本>-x64.exe` 安装。
 
-## 使用
+<details>
+<summary><strong>开发命令与发布前检查</strong></summary>
 
-- 登录后，首页首屏显示网易云每日推荐，唱片套使用第一首推荐歌曲的封面。点「查看每日推荐」浏览当天曲目。
-- 按 `Ctrl+K` 搜索歌曲、艺人或歌单。点搜索结果里的艺人卡片，或点播放器及歌词页的艺人名，进入艺人主页。用搜索栏左侧的按钮收起或展开侧栏。
-- 点左下角小封面展开歌词，用左上角箭头或 `Esc` 退出。默认优先使用 AMLL，找不到歌曲 ID 时按曲名和艺人匹配，用专辑与时长区分不同版本。没有可用的 AMLL 歌词时使用网易云歌词，也可以手动切换来源。
-- AMLL 按文件标注的演唱者左右排布对唱，并按词级时间戳高亮。翻译和罗马音可分别开关，由歌词源提供。社区歌词来自 [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db)。
-- 点击歌词可跳到对应进度。播放期间手动滚动歌词，停下约 2 秒会回到当前句。播放队列从底部向上弹出，列表中的加号将歌曲加入队列。默认使用黑色主题，播放时界面根据歌曲封面取色。
-- 播放器左侧红心同步「我喜欢的音乐」。下载按钮把网易云允许下载的歌曲保存到系统下载目录的「油条音乐」文件夹，并嵌入可用的歌曲标签和专辑封面。侧栏「下载」可查看文件和进度，旧文件可用「补全标签」更新。标签写入使用 [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp)。
-- 每点一次上一首左侧的按钮，播放方式按列表顺序、列表循环、单曲循环和随机播放轮换。队列按钮左侧可选择标准、极高、无损或 Hi-Res，播放器显示网易云实际返回的音质。
-- 点击右上角的「扫码登录」，用网易云音乐 App 扫码并在手机上确认。会员账号会在右上角显示 VIP 标识。「我喜欢的音乐」固定在左侧「首页」下方，其他个人歌单依次列在下面。点击任一歌单即可打开。退出登录会清除本机保存的会话。
-- 音源由网易云按当前会话返回。可以试听的曲目会标为「试听」。网络或服务异常时，可从当前页面重试。
+| 命令 | 用途 |
+| --- | --- |
+| `npm.cmd run typecheck` | 检查 TypeScript 类型 |
+| `npm.cmd test` | 运行播放队列、歌词匹配、逐字高亮和封面取色测试 |
+| `npm.cmd run build` | 检查类型并将应用构建到 `out/` |
+| `npm.cmd start` | 预览已构建的桌面应用 |
 
-## 发布前手动验收
+在 Windows x64 上安装打包产物后，逐项验证。
 
-在 Windows x64 安装打包产物。先以游客身份搜索歌曲和艺人，验证播放进度、歌词、队列、循环方式和音质切换。再用测试账号扫码登录，重启后浏览个人歌单，用一首已获授权下载的歌曲检查红心同步和下载文件。覆盖二维码过期、断网、无歌词和曲目不可播，以及窄窗口中的歌词页和播放队列浮窗。
+- [ ] 以游客身份搜索歌曲、艺人和歌单，验证播放、拖动进度、队列、播放模式和音质切换。
+- [ ] 用测试账号扫码登录，重启后确认会话恢复、个人歌单和红心同步。
+- [ ] 下载一首已获授权的歌曲，用本地播放器检查标签和封面。
+- [ ] 在常规窗口和窄窗口下检查全屏歌词、对唱高亮和播放队列弹窗。
+- [ ] 检查二维码过期、断网、无歌词和曲目不可播时的提示与恢复操作。
+
+</details>
+
+## 致谢
+
+感谢 [网易云音乐 API Enhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) 提供接口封装，[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) 社区贡献逐字歌词，以及 [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) 提供音频标签读写支持。
