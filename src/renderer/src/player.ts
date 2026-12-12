@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { audioQualities, type AudioQuality, type Stream, type Track } from '../../shared/music'
-import { sizedCoverUrl } from '../../shared/cover-color'
+import { useMediaSession, type PlayerStatus } from './media-session'
+import { useStreamPreload } from './stream-preload'
+import { useRecentTracks } from './recent-tracks'
 import { errorText } from './view-helpers'
 import {
   adjacentTrack, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, playbackModes,
-  queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue, type PlaybackMode, type Queue,
+  queueOrder, queueSections, reconcileShuffle, removeUpcoming, replaceQueue, replayQueue, type PlaybackMode, type Queue,
 } from './player-logic'
-
-type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
 
 function readVolume(): number {
   try {
@@ -48,35 +48,8 @@ function bounds(audio: HTMLAudioElement, stream: Stream | null, fallback: number
   return { start, end: Math.max(start, Math.min(duration || stream.trial.endSeconds, stream.trial.endSeconds)) }
 }
 
-function readRecent(key: string): Track[] {
-  try {
-    const items = JSON.parse(localStorage.getItem(key) ?? '[]')
-    if (!Array.isArray(items)) return []
-    return items.slice(0, 100).filter(track => typeof track?.id === 'string' && typeof track.title === 'string'
-      && typeof track.album === 'string' && Number.isFinite(track.durationMs)
-      && (track.cover === null || typeof track.cover === 'string') && Array.isArray(track.artists)
-      && track.artists.every((artist: unknown) => !!artist && typeof artist === 'object'
-        && 'name' in artist && typeof artist.name === 'string'))
-  } catch { return [] }
-}
-
 export function usePlayer(accountId?: string) {
   const [audio] = useState(() => new Audio())
-  const [standby] = useState(() => {
-    const element = new Audio()
-    element.preload = 'auto'
-    element.muted = true
-    return element
-  })
-  const preloaded = useRef<{
-    trackId: string
-    quality: AudioQuality
-    accountId: string | undefined
-    stream: Stream
-    fetchedAt: number
-  } | null>(null)
-  const activeAccount = useRef(accountId)
-  activeAccount.current = accountId
   const [requests] = useState(createLatestRequest)
   const [playlistRequests] = useState(createLatestRequest)
   const [queueError, setQueueError] = useState('')
@@ -84,8 +57,7 @@ export function usePlayer(accountId?: string) {
   const [queue, setQueue] = useState(emptyQueue)
   const [playlistTitle, setPlaylistTitle] = useState<string>()
   const currentQueue = useRef(queue)
-  const historyKey = 'youtiao-recent-' + (accountId ?? 'guest')
-  const [history, setHistory] = useState(() => ({ key: historyKey, tracks: readRecent(historyKey) }))
+  const { recent, forget, record } = useRecentTracks(accountId)
   const currentStream = useRef<Stream | null>(null)
   const shouldPlay = useRef(false)
   const retryAvailable = useRef(false)
@@ -106,13 +78,6 @@ export function usePlayer(accountId?: string) {
   const shuffle = useRef<number[]>([])
   const order = useMemo(() => queueOrder(queue, mode === 'shuffle' ? shuffle.current : null), [queue, mode])
   const sections = useMemo(() => queueSections(order, queue.index), [order, queue.index])
-  useEffect(() => {
-    if (history.key !== historyKey) {
-      setHistory({ key: historyKey, tracks: readRecent(historyKey) })
-      return
-    }
-    try { localStorage.setItem(historyKey, JSON.stringify(history.tracks)) } catch { /* 存储不可用时保留本次记录。 */ }
-  }, [history, historyKey])
   const readLyricTime = useCallback(() => {
     const stream = currentStream.current
     if (!stream || !audio.readyState || audio.currentSrc !== stream.url) return null
@@ -180,17 +145,7 @@ export function usePlayer(accountId?: string) {
     setDuration(track.durationMs / 1000)
     setStatus('loading')
     try {
-      const cached = !isRetry && preloaded.current
-        && preloaded.current.trackId === track.id
-        && preloaded.current.quality === requestedQuality.current
-        && preloaded.current.accountId === activeAccount.current
-        && Date.now() - preloaded.current.fetchedAt < 10 * 60_000
-        ? preloaded.current.stream : null
-      if (cached) {
-        preloaded.current = null
-        standby.removeAttribute('src')
-        standby.load()
-      }
+      const cached = isRetry ? null : takePreloaded(track.id, requestedQuality.current)
       const stream = cached ?? await window.music.stream(track.id, requestedQuality.current)
       if (!isCurrent()) return
       if (!stream) {
@@ -285,10 +240,7 @@ export function usePlayer(accountId?: string) {
         setStatus('playing')
         // 仅在媒体真正开始播放后记录，跳过请求失败或快速切走的曲目。
         const track = activeTrack()
-        if (track) setHistory(previous => {
-          const tracks = recordPlay(previous.tracks, track)
-          return tracks === previous.tracks ? previous : { ...previous, tracks }
-        })
+        if (track) record(track)
       }
     }
     const onWaiting = () => {
@@ -306,10 +258,8 @@ export function usePlayer(accountId?: string) {
       requests.invalidate()
       playlistRequests.invalidate()
       audio.pause()
-      standby.removeAttribute('src')
-      standby.load()
     }
-  }, [audio, standby, requests, playlistRequests])
+  }, [audio, requests, playlistRequests, record])
 
   useEffect(() => {
     audio.volume = volume
@@ -376,103 +326,15 @@ export function usePlayer(accountId?: string) {
   const canNext = manualNextIndex >= 0
   const canPrevious = adjacentTrack(queue, mode, order, -1) >= 0
 
-  useEffect(() => {
-    const nextId = upNext?.id
-    if (status !== 'playing' || !nextId) return
-    const current = preloaded.current
-    if (current && current.trackId === nextId && current.quality === quality
-      && current.accountId === accountId && Date.now() - current.fetchedAt < 10 * 60_000) {
-      return
-    }
-    let active = true
-    // 当前歌曲稳定播放后再预取下一首音源并预热媒体缓冲，避免快速切歌时浪费请求。
-    const timer = setTimeout(() => {
-      void window.music.stream(nextId, quality).then(stream => {
-        if (!active || !stream) return
-        preloaded.current = { trackId: nextId, quality, accountId, stream, fetchedAt: Date.now() }
-        standby.src = stream.url
-        standby.load()
-      }).catch(() => {})
-    }, 3000)
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
-  }, [accountId, quality, standby, status, upNext?.id])
-
-  useEffect(() => {
-    if (typeof MediaMetadata === 'undefined' || !navigator.mediaSession) return
-    if (!selected) {
-      navigator.mediaSession.metadata = null
-      return
-    }
-    const artwork = selected.cover
-      ? ([128, 320, 640] as const).flatMap(size => {
-          const src = sizedCoverUrl(selected.cover, size)
-          return src ? [{ src, sizes: `${size}x${size}` }] : []
-        })
-      : []
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: selected.title,
-      artist: selected.artists.map(artist => artist.name).join('、') || '未知艺人',
-      album: selected.album,
-      artwork,
-    })
-  }, [selected])
-
-  useEffect(() => {
-    const session = navigator.mediaSession
-    if (!session) return
-    session.playbackState = status === 'playing' || status === 'loading'
-      ? 'playing' : status === 'paused' ? 'paused' : 'none'
-  }, [status])
-
-  useEffect(() => {
-    const session = navigator.mediaSession
-    if (!session?.setPositionState) return
-    try {
-      if (selected && duration > 0 && status !== 'idle' && status !== 'error') {
-        session.setPositionState({
-          duration,
-          playbackRate: audio.playbackRate || 1,
-          position: Math.max(0, Math.min(duration, position)),
-        })
-      } else {
-        session.setPositionState()
-      }
-    } catch { /* 忽略边界时刻的时长抖动。 */ }
-  }, [audio, duration, position, selected, status])
-
-  const controls = useRef({ toggle, seek, move })
-  controls.current = { toggle, seek, move }
-
-  useEffect(() => {
-    const session = navigator.mediaSession
-    if (!session) return
-    const bind = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
-      try { session.setActionHandler(action, handler) } catch { /* 部分平台不支持全部动作。 */ }
-    }
-    bind('play', () => { if (!shouldPlay.current) controls.current.toggle() })
-    bind('pause', () => { if (shouldPlay.current) controls.current.toggle() })
-    bind('stop', () => { if (shouldPlay.current) controls.current.toggle() })
-    bind('previoustrack', canPrevious ? () => controls.current.move(-1) : null)
-    bind('nexttrack', canNext ? () => controls.current.move(1) : null)
-    bind('seekto', details => {
-      if (typeof details.seekTime === 'number') controls.current.seek(details.seekTime)
-    })
-    return () => {
-      for (const action of ['play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekto'] as MediaSessionAction[]) {
-        bind(action, null)
-      }
-    }
-  }, [canNext, canPrevious])
+  const takePreloaded = useStreamPreload(upNext?.id, status === 'playing', quality, accountId)
+  useMediaSession({
+    selected, status, audio, position, duration, shouldPlay, canNext, canPrevious, toggle, seek, move,
+  })
 
   return {
     queue,
-    recent: history.key === historyKey ? history.tracks : [],
-    forget(id: string) {
-      setHistory(previous => ({ ...previous, tracks: previous.tracks.filter(track => track.id !== id) }))
-    },
+    recent,
+    forget,
     replay(track: Track) {
       const active = currentQueue.current
       const next = replayQueue(active, track)
