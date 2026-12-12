@@ -450,12 +450,12 @@ function detectDownbeats(
 
 // A 50 Hz prediction can be a frame late. Move the whole grid only when many
 // attacks agree, so an isolated snare or a syncopation cannot move a bar.
-function attackOffset(samples: Float32Array, beats: number[]) {
-  const width = Math.round(AUTOMIX_SAMPLE_RATE * 0.004)
-  const radius = Math.round(AUTOMIX_SAMPLE_RATE * 0.035)
+export function attackOffset(samples: Float32Array, beats: number[], sampleRate: number, searchSec = 0.035) {
+  const width = Math.round(sampleRate * 0.004)
+  const radius = Math.round(sampleRate * searchSec)
   const offsets: number[] = []
   for (const beat of beats) {
-    const center = Math.round(beat * AUTOMIX_SAMPLE_RATE)
+    const center = Math.round(beat * sampleRate)
     if (center - radius < width || center + radius + width >= samples.length) continue
     let before = 0
     let after = 0
@@ -474,11 +474,11 @@ function attackOffset(samples: Float32Array, beats: number[]) {
       before += power(i) - power(i - width)
       after += power(i + width) - power(i)
     }
-    if (strongest > 1e-4) offsets.push(offset / AUTOMIX_SAMPLE_RATE)
+    if (strongest > 1e-4) offsets.push(offset / sampleRate)
   }
   const shift = median(offsets)
   const support = offsets.filter(t => Math.abs(t - shift) < 0.006).length
-  return support >= Math.max(6, beats.length * 0.35) ? shift : 0
+  return support >= Math.max(6, beats.length * 0.35) ? shift : null
 }
 
 export function analyzeTrackSegment(
@@ -534,7 +534,7 @@ export function analyzeTrackSegment(
   const localDownbeats = prediction
     ? fitted.beats.filter(t => prediction.downbeats.some(d => Math.abs(t - d) <= 0.08))
     : detectDownbeats(fitted.beats, envelope!.kickOnset, chromaFrames)
-  const shift = attackOffset(samples22k, fitted.beats)
+  const shift = attackOffset(samples22k, fitted.beats, sampleRate) ?? 0
   const absoluteTime = (t: number) => options.windowStartSec + Math.max(0, t + shift)
 
   return {

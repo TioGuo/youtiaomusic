@@ -10,7 +10,8 @@ export default defineConfig(({ command }) => {
     "base-uri 'none'",
     "object-src 'none'",
     "form-action 'none'",
-    "script-src 'self'" + (development ? " 'unsafe-inline'" : ''),
+    "script-src 'self' 'wasm-unsafe-eval'" + (development ? " 'unsafe-inline'" : ''),
+    "worker-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: " + media,
     "media-src " + media,
@@ -21,6 +22,8 @@ export default defineConfig(({ command }) => {
     main: {},
     preload: {},
     renderer: {
+      worker: { format: 'es' },
+      optimizeDeps: { exclude: ['onnxruntime-web'] },
       build: { minify: true },
       plugins: [
         react(),

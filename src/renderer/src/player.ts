@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { audioQualities, type AudioQuality, type Stream, type Track } from '../../shared/music'
 import { useMediaSession, type PlayerStatus } from './media-session'
 import { useStreamPreload } from './stream-preload'
+import { readAutoMix, useAutoMix } from './use-auto-mix'
 import { useRecentTracks } from './recent-tracks'
 import { errorText } from './view-helpers'
 import {
@@ -68,7 +69,11 @@ function bounds(audio: HTMLAudioElement, stream: Stream | null, fallback: number
 }
 
 export function usePlayer(accountId?: string) {
-  const [audio] = useState(() => new Audio())
+  const [audio] = useState(() => {
+    const element = new Audio()
+    element.crossOrigin = 'anonymous'
+    return element
+  })
   const [requests] = useState(createLatestRequest)
   const [playlistRequests] = useState(createLatestRequest)
   const [heartbeatRequests] = useState(createLatestRequest)
@@ -90,6 +95,7 @@ export function usePlayer(accountId?: string) {
   const [duration, setDuration] = useState(0)
   const [volume, setVolume] = useState(readVolume)
   const [muted, setMuted] = useState(false)
+  const [autoMix, setAutoMixState] = useState(readAutoMix)
   const [fadeEnabled, setFadeEnabledState] = useState(readFadeEnabled)
   const [fadeSeconds, setFadeSecondsState] = useState(readFadeSeconds)
   const volumeRef = useRef(volume)
@@ -113,6 +119,8 @@ export function usePlayer(accountId?: string) {
   const order = useMemo(() => queueOrder(queue, !heartbeat && mode === 'shuffle' ? shuffle.current : null), [queue, mode, heartbeat])
   const sections = useMemo(() => queueSections(order, queue.index), [order, queue.index])
   const readLyricTime = useCallback(() => {
+    const mixed = engine.current?.position
+    if (mixed !== undefined) return mixed * 1000
     const stream = currentStream.current
     if (!stream || !audio.readyState || audio.currentSrc !== stream.url) return null
     if (!stream.trial) return audio.currentTime * 1000
@@ -152,6 +160,7 @@ export function usePlayer(accountId?: string) {
     const level = mutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current * rampGain.current * tailGain.current))
     audio.volume = level
     audio.muted = mutedRef.current
+    engine.current?.setVolume(level)
   }, [audio])
 
   const cancelFade = useCallback(() => {
@@ -209,6 +218,7 @@ export function usePlayer(accountId?: string) {
   }
 
   function stopWith(message: string) {
+    engine.current?.cancel()
     cancelFade()
     pendingFadeInMs.current = 0
     rampGain.current = 1
@@ -225,6 +235,7 @@ export function usePlayer(accountId?: string) {
       setStatus('paused')
       return
     }
+    if (engine.current?.context.state === 'suspended') void engine.current.context.resume()
     void audio.play().catch(reason => {
       if (!isCurrent() || !shouldPlay.current) return
       if (reason instanceof DOMException && reason.name === 'AbortError') return
@@ -237,11 +248,12 @@ export function usePlayer(accountId?: string) {
     })
   }
 
-  async function load(track: Track, resumeAt = 0, isRetry = false, autoplay = true) {
+  async function load(track: Track, resumeAt = 0, isRetry = false, autoplay = true, mixed?: Stream) {
+    if (!mixed) engine.current?.cancel()
     const isCurrent = requests.start()
     cancelFade()
     tailGain.current = 1
-    if (autoplay && fadeEnabledRef.current) {
+    if (!mixed && autoplay && fadeEnabledRef.current) {
       rampGain.current = 0
       pendingFadeInMs.current = isRetry ? pauseFadeDurationMs(fadeSecondsRef.current) : fadeSecondsRef.current * 1000
     } else {
@@ -264,7 +276,7 @@ export function usePlayer(accountId?: string) {
     setDuration(track.durationMs / 1000)
     setStatus('loading')
     try {
-      const cached = isRetry ? null : takePreloaded(track.id, requestedQuality.current)
+      const cached = mixed ?? (isRetry ? null : takePreloaded(track.id, requestedQuality.current))
       const stream = cached ?? await window.music.stream(track.id, requestedQuality.current)
       if (!isCurrent()) return
       if (!stream) {
@@ -338,9 +350,9 @@ export function usePlayer(accountId?: string) {
     const onTime = () => {
       if (!currentMedia()) return
       const range = bounds(audio, currentStream.current, (activeTrack()?.durationMs ?? 0) / 1000)
-      setPosition(Math.max(0, Math.min(range.end, audio.currentTime) - range.start))
+      setPosition(engine.current?.position ?? Math.max(0, Math.min(range.end, audio.currentTime) - range.start))
       const span = Math.max(0, range.end - range.start)
-      if (fadeEnabledRef.current && shouldPlay.current && span > 1) {
+      if (!engine.current?.active && fadeEnabledRef.current && shouldPlay.current && span > 1) {
         const endFade = Math.min(fadeSecondsRef.current, span * 0.35)
         tailGain.current = endFadeFactor(range.end - audio.currentTime, endFade)
         applyAudioVolume()
@@ -355,7 +367,7 @@ export function usePlayer(accountId?: string) {
       const range = bounds(audio, currentStream.current, (activeTrack()?.durationMs ?? 0) / 1000)
       setDuration(Math.max(0, range.end - range.start))
       if (pendingSeek.current !== null) {
-        const seconds = Math.max(0, Math.min(range.end - range.start, pendingSeek.current))
+        const seconds = Math.max(0, Math.min(range.end - range.start, engine.current?.position ?? pendingSeek.current))
         pendingSeek.current = null
         audio.currentTime = range.start + seconds
         setPosition(seconds)
@@ -414,6 +426,7 @@ export function usePlayer(accountId?: string) {
 
   function seek(seconds: number) {
     if (!currentStream.current || audio.readyState === 0) return
+    engine.current?.cancel()
     const range = bounds(audio, currentStream.current, duration)
     const target = Math.max(0, Math.min(range.end - range.start, seconds))
     reachedEnd.current = false
@@ -431,6 +444,7 @@ export function usePlayer(accountId?: string) {
       return
     }
     if (shouldPlay.current && status !== 'error') {
+      engine.current?.cancel()
       shouldPlay.current = false
       pendingFadeInMs.current = 0
       setStatus('paused')
@@ -495,7 +509,23 @@ export function usePlayer(accountId?: string) {
   const canNext = manualNextIndex >= 0
   const canPrevious = adjacentTrack(queue, activeMode, order, -1) >= 0
 
-  const takePreloaded = useStreamPreload(upNext?.id, status === 'playing', quality, accountId)
+  const { takePreloaded, nextStream } = useStreamPreload(upNext?.id, status === 'playing', quality, accountId, autoMix)
+  const { engine, mixMessage } = useAutoMix({
+    enabled: autoMix, audio, current: currentStream.current, duration, accountId,
+    next: autoNext && autoNext.id !== selected?.id ? nextStream : null,
+    nextDuration: (autoNext?.durationMs ?? 0) / 1000,
+    playing: status === 'playing', fade: fadeSeconds,
+    advance(stream, seconds) {
+      const active = currentQueue.current
+      const index = adjacentTrack(active, currentEffectiveMode(), ordered(active), 1, true)
+      const entry = active.entries[index]
+      if (!shouldPlay.current || !entry || entry.track.id !== autoNext?.id
+        || takePreloaded(entry.track.id, requestedQuality.current) !== stream) return false
+      updateQueue(moveQueue(active, index))
+      void load(entry.track, seconds, false, true, stream)
+      return true
+    },
+  })
   useMediaSession({
     selected, status, audio, position, duration, shouldPlay, canNext, canPrevious, toggle, seek, move,
   })
@@ -556,6 +586,12 @@ export function usePlayer(accountId?: string) {
     duration,
     volume,
     muted,
+    autoMix,
+    setAutoMix(value: boolean) {
+      setAutoMixState(value)
+      try { localStorage.setItem('youtiao-auto-mix', String(value)) } catch { /* Session only. */ }
+    },
+    mixMessage,
     fadeEnabled,
     fadeSeconds,
     setFadeEnabled,

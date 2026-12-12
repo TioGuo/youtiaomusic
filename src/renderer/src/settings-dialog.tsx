@@ -65,6 +65,19 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
           <h3 id="settings-playback">播放</h3>
           <div className="settings-row">
             <div className="settings-copy">
+              <strong>AutoMix 智能衔接</strong>
+              <span>{player.mixMessage || (player.autoMix
+                ? '自动切歌时对齐重拍，节奏不稳时交叉淡化'
+                : '首次使用下载约 15 MB 模型，在本机分析节拍')}</span>
+            </div>
+            <button type="button" role="switch" className={'settings-switch' + (player.autoMix ? ' is-on' : '')}
+              aria-label="AutoMix 智能衔接" aria-checked={player.autoMix}
+              onClick={() => player.setAutoMix(!player.autoMix)}>
+              <span />
+            </button>
+          </div>
+          <div className="settings-row">
+            <div className="settings-copy">
               <strong>淡入淡出</strong>
               <span>切歌、暂停与继续播放时平滑过渡音量</span>
             </div>

@@ -1,0 +1,82 @@
+import { strict as assert } from 'node:assert'
+import { test } from 'node:test'
+import { MixEngine } from '../src/renderer/src/mix-engine.ts'
+import type { PreparedMix } from '../src/renderer/src/mix-preparation'
+
+const mix: PreparedMix = {
+  plan: {
+    kind: 'beatmatch', outStartSec: 42, inStartSec: 1, durationSec: 8, outPlaybackRate: 1.04,
+    bassSwapProgress: 0.5, loudnessRatio: 1, bpmOut: 120, bpmIn: 125, harmonicSim: 0.8,
+  },
+  incoming: { duration: 40 } as AudioBuffer, outgoing: {} as AudioBuffer, offset: 0.4, ai: true,
+}
+
+function fixture() {
+  const starts: number[][] = []
+  const parameter = () => ({
+    value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {}, setValueCurveAtTime() {},
+  })
+  const node = () => ({
+    gain: parameter(), frequency: parameter(), connect: (target: unknown) => target, disconnect() {},
+    start: (...args: number[]) => starts.push(args), stop() {}, onended: null as (() => void) | null,
+  })
+  const sources: ReturnType<typeof node>[] = []
+  const context = {
+    currentTime: 10, state: 'running', createMediaElementSource: node, createGain: node,
+    createBiquadFilter: node, createWaveShaper: node,
+    createBufferSource() {
+      const source = node()
+      sources.push(source)
+      return source
+    },
+  }
+  const audio = { currentTime: 41, paused: false, readyState: 4, playbackRate: 1 } as HTMLAudioElement
+  const engine = new MixEngine(audio, context as unknown as AudioContext)
+  return { engine, audio, context, starts, sources }
+}
+
+test('two decks share a downbeat, advance only once, and release at normal speed', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { engine, audio, context, starts, sources } = fixture()
+  let advances = 0
+  const accept = () => ++advances === 1
+  assert.ok(engine.schedule(mix, accept))
+  assert.equal(engine.schedule(mix, accept), false)
+  assert.equal(starts[0][0] + 0.15, starts[1][0])
+  assert.equal(starts[1][1], 1)
+  context.currentTime = 11
+  t.mock.timers.tick(40)
+  assert.equal(engine.position, 1)
+  audio.currentTime = 0.9
+  t.mock.timers.tick(40)
+  assert.ok(audio.playbackRate > 1)
+  context.currentTime = 19
+  audio.currentTime = 9
+  t.mock.timers.tick(40)
+  sources[1].onended?.()
+  assert.equal(engine.active, false)
+  assert.equal(audio.playbackRate, 1)
+  assert.equal(advances, 1)
+})
+
+test('seeking, a stale queue, and manual cancellation cannot leave a second deck playing', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { engine, audio, context } = fixture()
+  let calls = 0
+  const stale = () => { calls++; return false }
+  assert.ok(engine.schedule(mix, stale))
+  audio.currentTime = 20
+  t.mock.timers.tick(40)
+  assert.equal(engine.active, false)
+  audio.currentTime = 41
+  assert.ok(engine.schedule(mix, stale))
+  context.currentTime = 11
+  t.mock.timers.tick(40)
+  assert.equal(engine.active, false)
+  assert.ok(engine.schedule(mix, stale))
+  engine.cancel()
+  context.currentTime = 12
+  t.mock.timers.tick(120)
+  assert.equal(calls, 1)
+  assert.equal(engine.position, undefined)
+})
