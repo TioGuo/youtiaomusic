@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { ChevronLeft, ChevronRight, Download, History, House, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
 import type { Account, ArtistCredit, Playlist, Track } from '../../shared/music'
 import { AccountDialog } from './account-dialog'
-import { BrandMark, Cover, LyricsView, PlayerBar, WindowTitleBar } from './components'
+import { Cover, LyricsView, PlayerBar, WindowTitleBar } from './components'
 import { DownloadSongButton, DownloadsPage, useDownloads } from './downloads'
 import { usePreloadLyrics } from './lyrics'
 import { usePlayer } from './player'
@@ -13,7 +13,7 @@ import { errorText } from './view-helpers'
 import { type Route, useNavigation } from './navigation'
 import { DailyPage, Home, useRecommendations } from './recommendations'
 import { ArtistPage, SearchPage } from './search'
-import { RecentPage, SidebarPlaylists } from './library'
+import { LibrarySidebar, RecentPage } from './library'
 import { CreatePlaylistDialog, SaveSongButton } from './playlist-dialogs'
 import { PlaylistPage } from './playlist-page'
 import { useCoverTheme } from './cover-theme'
@@ -40,14 +40,20 @@ function App() {
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false)
   const [playlistRevision, setPlaylistRevision] = useState({ id: '', version: 0 })
+
+  function libraryChanged(id: string, nextGroup?: Playlist['group']) {
+    setLibraryRevision(value => value + 1)
+    setPlaylistRevision(previous => ({ id, version: previous.version + 1 }))
+    if (nextGroup !== undefined) setPlaylistGroup(id, nextGroup)
+  }
+
   async function saveSong(playlist: Playlist, track: Track) {
     if (saving) return
     setSaving(true)
     try {
       const { added } = await window.music.addTracksToPlaylist(playlist.id, [track.id])
       notify(added === 0 ? '歌曲已在「' + playlist.title + '」中' : '已收藏到「' + playlist.title + '」')
-      setPlaylistRevision(previous => ({ id: playlist.id, version: previous.version + 1 }))
-      setLibraryRevision(value => value + 1)
+      libraryChanged(playlist.id)
     } catch (reason) {
       notify(errorText(reason))
     } finally {
@@ -117,16 +123,6 @@ function App() {
     else go(next)
   }
   function openLogin() { setAccountOpen(true) }
-  const shortcuts = <>
-    <button className={route.kind === 'recent' ? 'active' : ''}
-      aria-current={route.kind === 'recent' ? 'page' : undefined} onClick={() => go({ kind: 'recent' }, { fromHome: true })}>
-      <History size={19} aria-hidden="true" /><span>最近播放</span>
-    </button>
-    <button className={route.kind === 'downloads' ? 'active' : ''}
-      aria-current={route.kind === 'downloads' ? 'page' : undefined} onClick={() => go({ kind: 'downloads' })}>
-      <Download size={19} aria-hidden="true" /><span>下载</span>
-    </button>
-  </>
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
   const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
@@ -153,25 +149,9 @@ function App() {
       </div>
     </WindowTitleBar>
     <aside id="app-sidebar" className="sidebar" aria-label="主导航" inert={lyricsOpen} hidden={sidebarCollapsed}>
-      <button className="brand" onClick={() => go({ kind: 'home' })} aria-label="油条音乐首页">
-        <BrandMark /><span>油条音乐</span>
-      </button>
-      <nav>
-        <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
-          onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
-      </nav>
-      {account ? <SidebarPlaylists key={account.id + ':' + libraryRevision} activeId={route.kind === 'playlist' ? route.id : undefined}
-        open={playlist => go({ kind: 'playlist', id: playlist.id, summary: playlist }, { fromHome: true })}
-        openCreate={() => setCreatePlaylistOpen(true)}
-        shortcut={shortcuts} />
-        : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{shortcuts}</nav>
-        <section className="sidebar-library" aria-labelledby="sidebar-library-title">
-          <h2 id="sidebar-library-title">个人歌单</h2>
-          {sessionError ? <div className="sidebar-note" role="alert">
-            <p>{sessionError}</p>
-            <button className="sidebar-action" onClick={() => setSessionAttempt(attempt => attempt + 1)}>重试</button>
-          </div> : <button className="sidebar-action" onClick={openLogin}>登录查看歌单</button>}
-        </section></>}
+      <LibrarySidebar key={accountId + ':' + libraryRevision} route={route} go={go} signedIn={!!account}
+        openCreate={() => setCreatePlaylistOpen(true)} openLogin={openLogin} sessionError={sessionError}
+        retrySession={() => setSessionAttempt(attempt => attempt + 1)} />
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>
@@ -188,13 +168,7 @@ function App() {
               : route.id === playlistRevision.id ? playlistRevision.version : undefined}
               route={route} player={player} signedIn={!!account} openLogin={openLogin}
               downloads={downloads} onLikesChanged={likes.reload} notify={notify}
-              onLibraryChanged={(playlistId, nextGroup) => {
-                setLibraryRevision(value => value + 1)
-                setPlaylistRevision(previous => ({ id: playlistId, version: previous.version + 1 }))
-                if (nextGroup !== undefined) {
-                  setPlaylistGroup(playlistId, nextGroup)
-                }
-              }}
+              onLibraryChanged={libraryChanged}
               onDeleted={deleted => {
                 notify('已删除歌单「' + deleted.title + '」')
                 setLibraryRevision(value => value + 1)

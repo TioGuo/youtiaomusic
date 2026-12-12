@@ -1,6 +1,7 @@
-import { Heart, History, Plus } from 'lucide-react'
+import { Download, Heart, History, House, Plus } from 'lucide-react'
 import type { Playlist } from '../../shared/music'
-import { Cover, StatusView, TrackList } from './components'
+import type { Route, useNavigation } from './navigation'
+import { BrandMark, Cover, StatusView, TrackList } from './components'
 import type { Player } from './player'
 import { usePages, PageEnd } from './pagination'
 
@@ -33,7 +34,50 @@ function SidebarPlaylistSection({ items, activeId, open }: {
   </ul>
 }
 
-export function SidebarPlaylists({ activeId, open, openCreate, shortcut }: {
+export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, sessionError, retrySession }: {
+  route: Route
+  go: ReturnType<typeof useNavigation>['go']
+  signedIn: boolean
+  openCreate: () => void
+  openLogin: () => void
+  sessionError: string
+  retrySession: () => void
+}) {
+  const shortcuts = <>
+    <button className={route.kind === 'recent' ? 'active' : ''}
+      aria-current={route.kind === 'recent' ? 'page' : undefined} onClick={() => go({ kind: 'recent' }, { fromHome: true })}>
+      <History size={19} aria-hidden="true" /><span>最近播放</span>
+    </button>
+    <button className={route.kind === 'downloads' ? 'active' : ''}
+      aria-current={route.kind === 'downloads' ? 'page' : undefined} onClick={() => go({ kind: 'downloads' })}>
+      <Download size={19} aria-hidden="true" /><span>下载</span>
+    </button>
+  </>
+
+  return <>
+    <button className="brand" onClick={() => go({ kind: 'home' })} aria-label="油条音乐首页">
+      <BrandMark /><span>油条音乐</span>
+    </button>
+    <nav>
+      <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
+        onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
+    </nav>
+    {signedIn ? <SidebarPlaylists activeId={route.kind === 'playlist' ? route.id : undefined}
+      open={playlist => go({ kind: 'playlist', id: playlist.id, summary: playlist }, { fromHome: true })}
+      openCreate={openCreate}
+      shortcut={shortcuts} />
+      : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{shortcuts}</nav>
+      <section className="sidebar-library" aria-labelledby="sidebar-library-title">
+        <h2 id="sidebar-library-title">个人歌单</h2>
+        {sessionError ? <div className="sidebar-note" role="alert">
+          <p>{sessionError}</p>
+          <button className="sidebar-action" onClick={retrySession}>重试</button>
+        </div> : <button className="sidebar-action" onClick={openLogin}>登录查看歌单</button>}
+      </section></>}
+  </>
+}
+
+function SidebarPlaylists({ activeId, open, openCreate, shortcut }: {
   activeId: string | undefined
   open: (playlist: Playlist) => void
   openCreate: () => void
