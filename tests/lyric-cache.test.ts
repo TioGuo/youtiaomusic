@@ -59,6 +59,16 @@ test('disk cache reads fresh entries, ignores expired or oversized ones and prun
   assert.equal((await cache.read('b', 60_000, 100))?.toString(), '7890ab')
 })
 
+test('a zero TTL bypasses disk even when the file timestamp is ahead of the clock', async t => {
+  const { directory, cache } = await temporaryCache(t)
+  await cache.write('a', 'fresh')
+  const [file] = await readdir(directory)
+  const ahead = new Date(Date.now() + 10_000)
+  await utimes(join(directory, file), ahead, ahead)
+  assert.equal(await cache.read('a', 0, 100), undefined)
+  assert.equal((await cache.read('a', 60_000, 100))?.toString(), 'fresh')
+})
+
 test('the AMLL index loads from disk on later launches without downloading again', async t => {
   const { cache } = await temporaryCache(t)
   const handler = t.mock.method(globalThis, 'fetch', async (url: string) => {

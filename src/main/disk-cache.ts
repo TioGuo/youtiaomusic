@@ -21,6 +21,7 @@ export class DiskCache {
   }
 
   async read(key: string, ttl: number, limit: number) {
+    if (ttl <= 0) return
     try {
       const file = this.path(key)
       const info = await stat(file)
