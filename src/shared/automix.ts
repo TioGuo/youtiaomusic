@@ -448,6 +448,39 @@ function detectDownbeats(
   return downbeats
 }
 
+// A 50 Hz prediction can be a frame late. Move the whole grid only when many
+// attacks agree, so an isolated snare or a syncopation cannot move a bar.
+function attackOffset(samples: Float32Array, beats: number[]) {
+  const width = Math.round(AUTOMIX_SAMPLE_RATE * 0.004)
+  const radius = Math.round(AUTOMIX_SAMPLE_RATE * 0.035)
+  const offsets: number[] = []
+  for (const beat of beats) {
+    const center = Math.round(beat * AUTOMIX_SAMPLE_RATE)
+    if (center - radius < width || center + radius + width >= samples.length) continue
+    let before = 0
+    let after = 0
+    const power = (i: number) => samples[i] ** 2
+    for (let i = center - radius; i < center - radius + width; i++) {
+      before += power(i - width)
+      after += power(i)
+    }
+    let strongest = 0
+    let offset = 0
+    for (let i = center - radius; i <= center + radius; i++) {
+      if (after > 5 * before && after - before > strongest) {
+        strongest = after - before
+        offset = i - center
+      }
+      before += power(i) - power(i - width)
+      after += power(i + width) - power(i)
+    }
+    if (strongest > 1e-4) offsets.push(offset / AUTOMIX_SAMPLE_RATE)
+  }
+  const shift = median(offsets)
+  const support = offsets.filter(t => Math.abs(t - shift) < 0.006).length
+  return support >= Math.max(6, beats.length * 0.35) ? shift : 0
+}
+
 export function analyzeTrackSegment(
   samples22k: Float32Array,
   options: {
@@ -501,6 +534,8 @@ export function analyzeTrackSegment(
   const localDownbeats = prediction
     ? fitted.beats.filter(t => prediction.downbeats.some(d => Math.abs(t - d) <= 0.08))
     : detectDownbeats(fitted.beats, envelope!.kickOnset, chromaFrames)
+  const shift = attackOffset(samples22k, fitted.beats)
+  const absoluteTime = (t: number) => options.windowStartSec + Math.max(0, t + shift)
 
   return {
     windowStartSec: options.windowStartSec,
@@ -509,8 +544,8 @@ export function analyzeTrackSegment(
     bpm: fitted.bpm,
     beatPeriod: fitted.beatPeriod,
     stability: fitted.stability,
-    beats: fitted.beats.map(t => options.windowStartSec + t),
-    downbeats: localDownbeats.map(t => options.windowStartSec + Math.max(0, t)),
+    beats: fitted.beats.map(absoluteTime),
+    downbeats: localDownbeats.map(absoluteTime),
     refRms,
     rmsFrames,
     introStartSec: options.windowStartSec + introStartSec,

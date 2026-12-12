@@ -97,12 +97,32 @@ test('model peaks set bar phase and unreliable predictions disable beat matching
   const beats = Array.from({ length: 42 }, (_, i) => i / 2)
   const downbeats = beats.filter((_, i) => i % 4 === 2)
   const opts = { windowStartSec: 0, trackDurationSec: 180, role: 'incoming' as const }
-  const result = analyzeTrackSegment(pcm, { ...opts, prediction: { beats, downbeats } })
-  assert.deepEqual(result.downbeats, downbeats)
+  for (const lag of [0, 0.02]) {
+    const prediction = { beats: beats.map(t => t + lag), downbeats: downbeats.map(t => t + lag) }
+    const result = analyzeTrackSegment(pcm, { ...opts, prediction })
+    assert.equal(result.downbeats.length, downbeats.length)
+    assert.ok(result.downbeats.every((t, i) => Math.abs(t - downbeats[i]) < 0.001))
+  }
   const empty = analyzeTrackSegment(pcm, { ...opts, prediction: { beats: [], downbeats: [] } })
   assert.equal(empty.stability, 0)
-  assert.equal(planAutoMix(result, empty).kind, 'crossfade')
+  assert.equal(planAutoMix(analyzeTrackSegment(pcm, opts), empty).kind, 'crossfade')
   assert.equal(analyzeTrackSegment(new Float32Array(pcm.length), opts).stability, 0)
+})
+
+test('tempo thresholds include exactly 8% and 25% after folding', () => {
+  const window = analyzeTrackSegment(synthBeatTrack({ bpm: 120, durationSec: 40 }), {
+    windowStartSec: 0, trackDurationSec: 40, role: 'incoming',
+  })
+  const grid = (rate: number) => ({
+    ...window, beatPeriod: 0.5 / rate, bpm: 120 * rate,
+    downbeats: Array.from({ length: 28 }, (_, i) => 2 * i / rate),
+  })
+  assert.equal(planAutoMix(grid(1), grid(1.08)).kind, 'beatmatch')
+  assert.equal(planAutoMix(grid(1), grid(0.92)).kind, 'beatmatch')
+  assert.equal(planAutoMix(grid(1), grid(1.081)).kind, 'bridge')
+  assert.equal(planAutoMix(grid(1), grid(1.25)).kind, 'bridge')
+  assert.equal(planAutoMix(grid(1), grid(1.251)).kind, 'crossfade')
+  assert.equal(planAutoMix(grid(1), grid(0.74)).kind, 'crossfade')
 })
 
 test('mixLoudnessGains matches louder track down at start and restores smoothly', () => {
