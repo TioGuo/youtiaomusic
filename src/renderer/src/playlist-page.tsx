@@ -68,7 +68,7 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
         player.enqueue(songs)
         notify('已将 ' + songs.length + ' 首歌曲加入队列')
       } else {
-        void downloads.addBatch(songs, player.quality)
+        void downloads.add(songs, player.quality)
       }
       exitSelection()
     } catch (reason) {

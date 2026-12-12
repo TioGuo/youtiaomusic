@@ -11,39 +11,23 @@ export function useDownloads(accountId: string | undefined, openLogin: () => voi
   const [jobs, setJobs] = useState<Track[]>([])
   const [revision, setRevision] = useState(0)
 
-  async function add(track: Track, quality: AudioQuality) {
+  async function add(tracks: Track[], quality: AudioQuality) {
     if (!accountId) {
       openLogin()
       return
     }
-    if (active.current.has(track.id)) return
-    active.current.add(track.id)
-    setJobs(current => [...current, track])
-    try {
-      await window.music.downloadSong(track.id, quality)
-      setRevision(value => value + 1)
-      notify('已保存到「下载 › 油条音乐」')
-    } catch (reason) {
-      notify(errorText(reason))
-    } finally {
-      active.current.delete(track.id)
-      setJobs(current => current.filter(job => job.id !== track.id))
+    const pending: Track[] = []
+    for (const track of tracks) {
+      if (active.current.has(track.id)) continue
+      active.current.add(track.id)
+      pending.push(track)
     }
-  }
-
-  async function addBatch(tracks: Track[], quality: AudioQuality) {
-    if (!accountId) {
-      openLogin()
-      return
-    }
-    const pending = tracks.filter(track => !active.current.has(track.id))
     if (!pending.length) {
       notify('所选歌曲已在下载队列中')
       return
     }
-    for (const track of pending) active.current.add(track.id)
     setJobs(current => [...current, ...pending])
-    notify('已开始下载 ' + pending.length + ' 首歌曲')
+    if (tracks.length > 1) notify('已开始下载 ' + pending.length + ' 首歌曲')
     let succeeded = 0
     let lastError = ''
     for (const [index, track] of pending.entries()) {
@@ -65,6 +49,10 @@ export function useDownloads(accountId: string | undefined, openLogin: () => voi
         setJobs(current => current.filter(job => job.id !== track.id))
       }
     }
+    if (tracks.length === 1) {
+      notify(succeeded ? '已保存到「下载 › 油条音乐」' : lastError)
+      return
+    }
     notify(succeeded === pending.length
       ? '已下载 ' + succeeded + ' 首歌曲到「下载 › 油条音乐」'
       : succeeded > 0
@@ -72,7 +60,7 @@ export function useDownloads(accountId: string | undefined, openLogin: () => voi
         : lastError || '下载失败')
   }
 
-  return { jobs, revision, add, addBatch }
+  return { jobs, revision, add }
 }
 
 export function DownloadSongButton({ track, quality, downloads }: {
@@ -83,7 +71,7 @@ export function DownloadSongButton({ track, quality, downloads }: {
   const pending = !!track && downloads.jobs.some(job => job.id === track.id)
   const label = pending ? '正在下载' : '下载这首歌'
   return <button className="icon-button download-song" title={label} aria-label={label} disabled={!track || pending}
-    onClick={() => track && void downloads.add(track, quality)}>
+    onClick={() => track && void downloads.add([track], quality)}>
     {pending ? <LoaderCircle size={17} className="spin" /> : <Download size={17} />}
   </button>
 }
