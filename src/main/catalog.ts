@@ -1,4 +1,4 @@
-import type { Account, Artist, Page, Playlist, SearchPage, Track } from '../shared/music'
+import type { Account, Artist, NeteaseLyrics, Page, Playlist, SearchPage, Track } from '../shared/music'
 import { MemoryCache } from './memory-cache.ts'
 
 const minute = 60_000
@@ -13,6 +13,7 @@ export class Catalog {
   playlists = new MemoryCache<{ playlist: Playlist; trackIds: string[]; tracks: Track[] }>(24, 2 * minute)
   batches = new MemoryCache<Track[]>(64, 15 * minute)
   songs = new MemoryCache<Track>(2000, 30 * minute)
+  lyrics = new MemoryCache<NeteaseLyrics>(100, 30 * minute)
 
   remember(tracks: Track[]) {
     for (const track of tracks) {

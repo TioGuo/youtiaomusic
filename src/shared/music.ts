@@ -111,8 +111,8 @@ export interface MusicApi {
   revealDownload(file: string): Promise<void>
   repairDownloadTags(file: string): Promise<boolean>
   stream(id: string, quality: AudioQuality): Promise<Stream | null>
-  lyrics(id: string): Promise<NeteaseLyrics>
-  ttmlLyrics(id: string): Promise<string | null>
+  lyrics(id: string, refresh?: boolean): Promise<NeteaseLyrics>
+  ttmlLyrics(id: string, refresh?: boolean): Promise<string | null>
   coverTheme(cover: string): Promise<string | null>
 }
 

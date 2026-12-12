@@ -25,8 +25,8 @@ const music: MusicApi = {
   revealDownload: file => ipcRenderer.invoke(channels.revealDownload, file),
   repairDownloadTags: file => ipcRenderer.invoke(channels.repairDownloadTags, file),
   stream: (id, quality) => ipcRenderer.invoke(channels.stream, id, quality),
-  lyrics: id => ipcRenderer.invoke(channels.lyrics, id),
-  ttmlLyrics: id => ipcRenderer.invoke(channels.ttmlLyrics, id),
+  lyrics: (id, refresh) => ipcRenderer.invoke(channels.lyrics, id, refresh),
+  ttmlLyrics: (id, refresh) => ipcRenderer.invoke(channels.ttmlLyrics, id, refresh),
   coverTheme: cover => ipcRenderer.invoke(channels.coverTheme, cover),
 }
 contextBridge.exposeInMainWorld('music', music)

@@ -6,7 +6,9 @@ import { windowChannels } from '../shared/window'
 import { catalogFor } from './catalog'
 import { coverTheme } from './cover-theme'
 import { downloads, downloadSong, openDownloads, repairDownloadTags, revealDownload } from './downloads'
-import { fetchCommunityLyrics } from './lyrics'
+import { CommunityIndex, fetchCommunityLyrics, isTimedText } from './lyrics'
+import { day, DiskCache } from './disk-cache'
+import { MemoryCache } from './memory-cache'
 import {
   artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, tracksOf, upstreamId,
 } from './netease'
@@ -42,6 +44,10 @@ async function tracksById(ids: string[], auth = currentCookie(), cache = catalog
 }
 
 const dayInChina = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })
+const lyricFiles = new DiskCache(join(app.getPath('userData'), 'lyrics-v1'), 64 * 1024 * 1024)
+const community = new CommunityIndex()
+// 空字符串表示 AMLL 没有匹配的歌词，避免每次播放都重新检索。
+const ttml = new MemoryCache<string>(64, 60 * 60_000)
 
 const endpoints: MusicApi = {
   async discover() {
@@ -221,18 +227,56 @@ const endpoints: MusicApi = {
     const stream = streamOf(list(bodyOf(response).data)[0])
     return stream ? { ...stream, quality: stream.quality ?? 'standard' } : null
   },
-  async lyrics(id) {
-    const response = await callNetease('lyric', { id: idOf(id) }, currentCookie())
-    const body = bodyOf(response)
-    return {
-      original: string(record(body.lrc).lyric),
-      translation: string(record(body.tlyric).lyric),
-      romanization: string(record(body.romalrc).lyric),
-    }
-  },
-  ttmlLyrics: id => {
+  async lyrics(id, refresh) {
+    const key = idOf(id)
+    const account = currentAccount()
     const auth = currentCookie()
-    return fetchCommunityLyrics(idOf(id), ids => tracksById(ids, auth))
+    const cache = catalogFor(account).lyrics
+    const file = 'netease:' + (account?.id ?? 'guest') + ':' + key
+    if (refresh) cache.delete(key)
+    return cache.load(key, async () => {
+      if (!refresh) {
+        const saved = await lyricFiles.read(file, day, 2 * 1024 * 1024)
+        if (saved) {
+          try {
+            const parsed = JSON.parse(saved.toString())
+            if (typeof parsed.original === 'string' && typeof parsed.translation === 'string'
+              && typeof parsed.romanization === 'string') return parsed
+          } catch { /* 缓存损坏时按正常流程重新获取。 */ }
+        }
+      }
+      const body = bodyOf(await callNetease('lyric', { id: key }, auth))
+      const lyrics = {
+        original: string(record(body.lrc).lyric),
+        translation: string(record(body.tlyric).lyric),
+        romanization: string(record(body.romalrc).lyric),
+      }
+      if (lyrics.original.trim()) void lyricFiles.write(file, JSON.stringify(lyrics))
+      else cache.delete(key)
+      return lyrics
+    })
+  },
+  ttmlLyrics(id, refresh) {
+    const key = idOf(id)
+    const auth = currentCookie()
+    const cache = catalogFor(currentAccount())
+    void community.refresh(lyricFiles)
+    if (refresh) ttml.delete(key)
+    return ttml.load(key, async () => {
+      const file = 'amll:' + key
+      const miss = 'amll-miss:' + key
+      if (!refresh) {
+        const saved = await lyricFiles.read(file, 7 * day, 1024 * 1024)
+        const xml = saved?.toString()
+        if (isTimedText(xml)) return xml
+        if (await lyricFiles.read(miss, day, 16)) return ''
+      }
+      const xml = await fetchCommunityLyrics(key, ids => tracksById(ids, auth, cache), community, await cache.songs.get(key))
+      if (xml) void lyricFiles.write(file, xml)
+      // 索引未就绪时只能依赖在线检索，未命中不写入磁盘。
+      else if (community.current) void lyricFiles.write(miss, '1')
+      return xml ?? ''
+    }).then(xml => xml || null)
   },
 }
 
@@ -324,6 +368,7 @@ if (!app.requestSingleInstanceLock()) {
     for (const name of Object.keys(channels) as (keyof MusicApi)[]) register(name)
     registerWindowControls()
     openWindow()
+    void community.refresh(lyricFiles)
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) openWindow()
     })

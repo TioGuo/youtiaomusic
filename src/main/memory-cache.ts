@@ -38,4 +38,8 @@ export class MemoryCache<T> {
   clear() {
     this.entries.clear()
   }
+
+  delete(key: string) {
+    this.entries.delete(key)
+  }
 }
