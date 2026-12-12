@@ -1,4 +1,4 @@
-import { Download, Heart, History, House, Plus } from 'lucide-react'
+import { Download, Heart, HeartPulse, History, House, LoaderCircle, Plus } from 'lucide-react'
 import type { Playlist } from '../../shared/music'
 import type { Route, useNavigation } from './navigation'
 import { BrandMark, Cover, StatusView, TrackList } from './components'
@@ -34,7 +34,13 @@ function SidebarPlaylistSection({ items, activeId, open }: {
   </ul>
 }
 
-export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, sessionError, retrySession }: {
+export interface HeartbeatControl {
+  active: boolean
+  loading: boolean
+  toggle: () => void
+}
+
+export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, sessionError, retrySession, heartbeat }: {
   route: Route
   go: ReturnType<typeof useNavigation>['go']
   signedIn: boolean
@@ -42,6 +48,7 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
   openLogin: () => void
   sessionError: string
   retrySession: () => void
+  heartbeat: HeartbeatControl
 }) {
   const shortcuts = <>
     <button className={route.kind === 'recent' ? 'active' : ''}
@@ -65,6 +72,7 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
     {signedIn ? <SidebarPlaylists activeId={route.kind === 'playlist' ? route.id : undefined}
       open={playlist => go({ kind: 'playlist', id: playlist.id, summary: playlist }, { fromHome: true })}
       openCreate={openCreate}
+      heartbeat={heartbeat}
       shortcut={shortcuts} />
       : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{shortcuts}</nav>
       <section className="sidebar-library" aria-labelledby="sidebar-library-title">
@@ -77,10 +85,11 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
   </>
 }
 
-function SidebarPlaylists({ activeId, open, openCreate, shortcut }: {
+function SidebarPlaylists({ activeId, open, openCreate, heartbeat, shortcut }: {
   activeId: string | undefined
   open: (playlist: Playlist) => void
   openCreate: () => void
+  heartbeat: HeartbeatControl
   shortcut: React.ReactNode
 }) {
   const { pages, loading, error, hasMore, retry, more } = usePages(window.music.library)
@@ -88,11 +97,23 @@ function SidebarPlaylists({ activeId, open, openCreate, shortcut }: {
   const liked = items.find(playlist => playlist.group === 'liked')
   const created = items.filter(playlist => playlist.group === 'created')
   const saved = items.filter(playlist => playlist.group === 'saved')
+  const heartbeatLabel = heartbeat.loading ? '正在开启心动模式' : heartbeat.active ? '退出心动模式' : '开启心动模式'
 
   return <>
     <nav className="sidebar-shortcuts" aria-label="音乐快捷入口">
-      {liked && <button className={liked.id === activeId ? 'active' : ''} aria-current={liked.id === activeId ? 'page' : undefined}
-        onClick={() => open(liked)}><Heart size={20} fill="currentColor" aria-hidden="true" /><span>我喜欢的音乐</span></button>}
+      {liked && <div className="sidebar-liked-row">
+        <button className={liked.id === activeId ? 'active' : ''} aria-current={liked.id === activeId ? 'page' : undefined}
+          onClick={() => open(liked)}>
+          <Heart size={20} fill="currentColor" aria-hidden="true" />
+          <span>我喜欢的音乐</span>
+        </button>
+        <button type="button"
+          className={'icon-button sidebar-heartbeat' + (heartbeat.active ? ' is-active' : '')}
+          title={heartbeatLabel} aria-label={heartbeatLabel} aria-pressed={heartbeat.active}
+          disabled={heartbeat.loading} onClick={heartbeat.toggle}>
+          {heartbeat.loading ? <LoaderCircle size={15} className="spin" /> : <HeartPulse size={16} />}
+        </button>
+      </div>}
       {shortcut}
     </nav>
     <section className="sidebar-library" aria-labelledby="sidebar-library-title">

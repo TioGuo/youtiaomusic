@@ -5,7 +5,7 @@ import { useStreamPreload } from './stream-preload'
 import { useRecentTracks } from './recent-tracks'
 import { errorText } from './view-helpers'
 import {
-  adjacentTrack, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, playbackModes,
+  adjacentTrack, appendQueue, createLatestRequest, effectivePlaybackMode, emptyQueue, extendQueue, moveQueue, playbackModes,
   queueOrder, queueSections, reconcileShuffle, removeUpcoming, replaceQueue, replayQueue, type PlaybackMode, type Queue,
 } from './player-logic'
 
@@ -52,6 +52,7 @@ export function usePlayer(accountId?: string) {
   const [audio] = useState(() => new Audio())
   const [requests] = useState(createLatestRequest)
   const [playlistRequests] = useState(createLatestRequest)
+  const [heartbeatRequests] = useState(createLatestRequest)
   const [queueError, setQueueError] = useState('')
   const pendingTracks = useRef<string[]>([])
   const [queue, setQueue] = useState(emptyQueue)
@@ -75,8 +76,12 @@ export function usePlayer(accountId?: string) {
   const [actualQuality, setActualQuality] = useState<AudioQuality | null>(null)
   const [mode, setMode] = useState(readMode)
   const currentMode = useRef(mode)
+  const [heartbeat, setHeartbeat] = useState(false)
+  const [heartbeatLoading, setHeartbeatLoading] = useState(false)
+  const isHeartbeat = useRef(false)
   const shuffle = useRef<number[]>([])
-  const order = useMemo(() => queueOrder(queue, mode === 'shuffle' ? shuffle.current : null), [queue, mode])
+  const activeMode = effectivePlaybackMode(mode, heartbeat)
+  const order = useMemo(() => queueOrder(queue, !heartbeat && mode === 'shuffle' ? shuffle.current : null), [queue, mode, heartbeat])
   const sections = useMemo(() => queueSections(order, queue.index), [order, queue.index])
   const readLyricTime = useCallback(() => {
     const stream = currentStream.current
@@ -88,21 +93,31 @@ export function usePlayer(accountId?: string) {
     return (Math.max(0, Math.min(audio.currentTime, end) - start) + stream.trial.startSeconds) * 1000
   }, [audio])
 
+  function setHeartbeatMode(active: boolean) {
+    if (active === isHeartbeat.current) return
+    isHeartbeat.current = active
+    if (!active && currentMode.current === 'shuffle') {
+      shuffle.current = reconcileShuffle(currentQueue.current, [])
+    }
+    setHeartbeat(active)
+  }
+
   function updateQueue(next: Queue) {
-    if (currentMode.current === 'shuffle') shuffle.current = reconcileShuffle(next, shuffle.current)
+    if (!isHeartbeat.current && currentMode.current === 'shuffle') shuffle.current = reconcileShuffle(next, shuffle.current)
     currentQueue.current = next
     setQueue(next)
   }
 
   function changeMode(next: PlaybackMode) {
-    if (next === currentMode.current) return
+    if (isHeartbeat.current || next === currentMode.current) return
     currentMode.current = next
     shuffle.current = next === 'shuffle' ? reconcileShuffle(currentQueue.current, []) : []
     setMode(next)
     try { localStorage.setItem('youtiao-playback-mode', next) } catch { /* Playback remains available. */ }
   }
 
-  const ordered = (queue: Queue) => queueOrder(queue, currentMode.current === 'shuffle' ? shuffle.current : null)
+  const currentEffectiveMode = () => effectivePlaybackMode(currentMode.current, isHeartbeat.current)
+  const ordered = (queue: Queue) => queueOrder(queue, !isHeartbeat.current && currentMode.current === 'shuffle' ? shuffle.current : null)
 
   function stopWith(message: string) {
     shouldPlay.current = false
@@ -203,7 +218,7 @@ export function usePlayer(accountId?: string) {
     if (reachedEnd.current) return
     reachedEnd.current = true
     const active = currentQueue.current
-    const next = adjacentTrack(active, currentMode.current, ordered(active), 1, true)
+    const next = adjacentTrack(active, currentEffectiveMode(), ordered(active), 1, true)
     if (next >= 0) select(next)
     else {
       shouldPlay.current = false
@@ -257,9 +272,16 @@ export function usePlayer(accountId?: string) {
       for (const [event, listener] of Object.entries(listeners)) audio.removeEventListener(event, listener)
       requests.invalidate()
       playlistRequests.invalidate()
+      heartbeatRequests.invalidate()
       audio.pause()
     }
-  }, [audio, requests, playlistRequests, record])
+  }, [audio, requests, playlistRequests, heartbeatRequests, record])
+
+  useEffect(() => {
+    heartbeatRequests.invalidate()
+    setHeartbeatLoading(false)
+    if (!accountId && isHeartbeat.current) setHeartbeatMode(false)
+  }, [accountId, heartbeatRequests])
 
   useEffect(() => {
     audio.volume = volume
@@ -280,7 +302,7 @@ export function usePlayer(accountId?: string) {
     const active = currentQueue.current
     const entry = active.entries[active.index]
     if (!entry) {
-      select(adjacentTrack(active, currentMode.current, ordered(active), 1))
+      select(adjacentTrack(active, currentEffectiveMode(), ordered(active), 1))
       return
     }
     if (shouldPlay.current && status !== 'error') {
@@ -313,18 +335,18 @@ export function usePlayer(accountId?: string) {
 
   const move = useCallback((direction: -1 | 1) => {
     const active = currentQueue.current
-    select(adjacentTrack(active, currentMode.current, ordered(active), direction))
+    select(adjacentTrack(active, currentEffectiveMode(), ordered(active), direction))
   }, [])
 
   const selected = queue.entries[queue.index]?.track
-  const manualNextIndex = adjacentTrack(queue, mode, order, 1)
-  const autoNextIndex = adjacentTrack(queue, mode, order, 1, true)
+  const manualNextIndex = adjacentTrack(queue, activeMode, order, 1)
+  const autoNextIndex = adjacentTrack(queue, activeMode, order, 1, true)
   const autoNext = queue.entries[autoNextIndex]?.track
   const manualNext = queue.entries[manualNextIndex]?.track
   const upNext = autoNext && autoNext.id !== selected?.id ? autoNext
     : manualNext && manualNext.id !== selected?.id ? manualNext : undefined
   const canNext = manualNextIndex >= 0
-  const canPrevious = adjacentTrack(queue, mode, order, -1) >= 0
+  const canPrevious = adjacentTrack(queue, activeMode, order, -1) >= 0
 
   const takePreloaded = useStreamPreload(upNext?.id, status === 'playing', quality, accountId)
   useMediaSession({
@@ -338,7 +360,7 @@ export function usePlayer(accountId?: string) {
     replay(track: Track) {
       const active = currentQueue.current
       const next = replayQueue(active, track)
-      if (currentMode.current === 'shuffle' && next.nextKey !== active.nextKey) {
+      if (!isHeartbeat.current && currentMode.current === 'shuffle' && next.nextKey !== active.nextKey) {
         const currentKey = active.entries[active.index]?.key
         shuffle.current.splice(shuffle.current.indexOf(currentKey) + 1, 0, active.nextKey)
       }
@@ -347,7 +369,32 @@ export function usePlayer(accountId?: string) {
     },
     ...sections,
     mode,
+    heartbeat,
+    heartbeatLoading,
     changeMode,
+    async startHeartbeat(seedTrackId?: string) {
+      const isCurrent = heartbeatRequests.start()
+      setHeartbeatLoading(true)
+      try {
+        const tracks = await window.music.heartbeatTracks(seedTrackId)
+        if (!isCurrent()) return false
+        playlistRequests.invalidate()
+        pendingTracks.current = []
+        setPlaylistTitle('心动模式')
+        setQueueError('')
+        setHeartbeatMode(true)
+        updateQueue(replaceQueue(currentQueue.current, tracks, 0))
+        void load(tracks[0])
+        return true
+      } finally {
+        if (isCurrent()) setHeartbeatLoading(false)
+      }
+    },
+    exitHeartbeat() {
+      heartbeatRequests.invalidate()
+      setHeartbeatLoading(false)
+      setHeartbeatMode(false)
+    },
     queueError,
     retryQueue: () => { void completePlaylist() },
     selected,
@@ -375,10 +422,13 @@ export function usePlayer(accountId?: string) {
     previous: () => move(-1),
     playList(tracks: Track[], index: number, remainingIds: string[] = [], title?: string) {
       if (!tracks[index]) return
+      heartbeatRequests.invalidate()
+      setHeartbeatLoading(false)
       playlistRequests.invalidate()
       pendingTracks.current = remainingIds
       setPlaylistTitle(title)
       setQueueError('')
+      setHeartbeatMode(false)
       updateQueue(replaceQueue(currentQueue.current, tracks, index))
       void load(tracks[index])
       if (remainingIds.length) void completePlaylist()

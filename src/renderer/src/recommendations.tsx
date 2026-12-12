@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, CalendarDays, ChevronRight, Disc3, Play } from 'lucide-react'
+import { ArrowLeft, CalendarDays, ChevronRight, Disc3, HeartPulse, LoaderCircle, Play } from 'lucide-react'
 import type { Playlist, Track } from '../../shared/music'
 import { Cover, PlaylistGrid, StatusView, TrackList } from './components'
+import type { HeartbeatControl } from './library'
 import type { Player } from './player'
 import { errorText } from './view-helpers'
 import type { Route } from './navigation'
@@ -66,7 +67,7 @@ export function useRecommendations(accountId: string | undefined, page: Route['k
   }
 }
 
-export function Home({ open, playlists, loading, error, retry, daily, signedIn, openDaily, openLogin }: {
+export function Home({ open, playlists, loading, error, retry, daily, signedIn, openDaily, openLogin, heartbeat }: {
   open: (playlist: Playlist) => void
   playlists: Playlist[]
   loading: boolean
@@ -76,6 +77,7 @@ export function Home({ open, playlists, loading, error, retry, daily, signedIn, 
   signedIn: boolean
   openDaily: () => void
   openLogin: () => void
+  heartbeat: HeartbeatControl
 }) {
   const dailyDescription = !signedIn ? '登录网易云音乐后，查看为你推荐的歌曲。'
     : daily.loading ? '正在加载今天的推荐歌曲。'
@@ -87,9 +89,17 @@ export function Home({ open, playlists, loading, error, retry, daily, signedIn, 
         <span className="hero-kicker"><CalendarDays size={16} /> 网易云音乐</span>
         <h1 id="hero-title">每日推荐</h1>
         <p>{dailyDescription}</p>
-        <button className="button primary" onClick={signedIn ? openDaily : openLogin}>
-          {signedIn ? '查看每日推荐' : '登录查看'} <ChevronRight size={17} />
-        </button>
+        <div className="hero-actions">
+          <button className="button primary" onClick={signedIn ? openDaily : openLogin}>
+            {signedIn ? '查看每日推荐' : '登录查看'} <ChevronRight size={17} />
+          </button>
+          {signedIn && <button type="button"
+            className={'button secondary hero-heartbeat' + (heartbeat.active ? ' is-active' : '')}
+            aria-pressed={heartbeat.active} disabled={heartbeat.loading} onClick={heartbeat.toggle}>
+            {heartbeat.loading ? <LoaderCircle size={16} className="spin" /> : <HeartPulse size={17} />}
+            {heartbeat.loading ? '正在开启' : heartbeat.active ? '心动模式中' : '心动模式'}
+          </button>}
+        </div>
       </div>
       <div className="hero-art" aria-hidden="true">
         <div className="hero-sleeve-back" />

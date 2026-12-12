@@ -91,6 +91,7 @@ export type LoginCheck =
 export interface MusicApi {
   discover(): Promise<Playlist[]>
   dailyRecommendations(): Promise<Track[]>
+  heartbeatTracks(seedTrackId?: string): Promise<Track[]>
   search(query: string, kind: SearchKind, offset: number): Promise<SearchPage>
   artist(id: string): Promise<Artist>
   artistTracks(id: string, offset: number): Promise<Page<Track>>
@@ -123,6 +124,7 @@ export interface MusicApi {
 export const channels = {
   discover: 'music:discover',
   dailyRecommendations: 'music:daily-recommendations',
+  heartbeatTracks: 'music:heartbeat-tracks',
   search: 'music:search',
   artist: 'music:artist',
   artistTracks: 'music:artist-tracks',

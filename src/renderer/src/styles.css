@@ -210,7 +210,7 @@
   }
   .sidebar nav { display: grid; gap: 5px; }
   .sidebar-shortcuts { margin-top: 5px; }
-  .sidebar nav button {
+  .sidebar nav button:not(.icon-button) {
     display: flex;
     align-items: center;
     gap: 11px;
@@ -225,15 +225,44 @@
     font-weight: 620;
     white-space: nowrap;
   }
-  .sidebar nav button:hover { color: var(--text); background: var(--hover); }
-  .sidebar nav button.active { color: var(--accent-light); background: var(--selected); }
-  .sidebar nav button.active::before {
+  .sidebar nav button:not(.icon-button):hover { color: var(--text); background: var(--hover); }
+  .sidebar nav button:not(.icon-button).active { color: var(--accent-light); background: var(--selected); }
+  .sidebar nav button:not(.icon-button).active::before {
     content: "";
     position: absolute;
     inset: 13px auto 13px 0;
     width: 2px;
     border-radius: 2px;
     background: var(--accent);
+  }
+  .sidebar-liked-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .sidebar nav .sidebar-liked-row > button:not(.icon-button) {
+    min-width: 0;
+    overflow: hidden;
+    padding-right: 40px;
+  }
+  .sidebar nav .sidebar-liked-row > button:not(.icon-button) > svg { flex: 0 0 auto; }
+  .sidebar nav .sidebar-liked-row > button:not(.icon-button) > span {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sidebar-heartbeat {
+    position: absolute;
+    right: 6px;
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+  }
+  .sidebar-heartbeat.is-active {
+    color: var(--accent-light);
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
   }
   .sidebar-library {
     display: flex;
@@ -441,6 +470,12 @@
     text-shadow: 0 2px 18px #0004;
   }
   .hero p { max-width: 310px; margin-bottom: 27px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+  .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .hero-heartbeat.is-active {
+    color: var(--accent-light);
+    background: var(--selected);
+    border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  }
 
   .hero-art {
     position: relative;
@@ -1279,6 +1314,9 @@
   @media (max-width: 810px) {
     :root { --sidebar-width: 162px; --bar-height: 84px; --titlebar-height: 61px; }
     .sidebar { padding: 15px 9px; }
+    .sidebar nav button:not(.icon-button) { gap: 8px; padding: 0 9px; font-size: 13px; }
+    .sidebar nav .sidebar-liked-row > button:not(.icon-button) { padding-right: 34px; }
+    .sidebar-heartbeat { right: 4px; width: 26px; height: 26px; }
     .brand { gap: 8px; margin: 0 0 24px 4px; font-size: 17px; }
     .brand-mark { width: 33px; height: 33px; }
     .playlist-link { gap: 6px; padding-inline: 5px; }

@@ -256,14 +256,18 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songAc
   const playing = player.status === 'playing' || player.status === 'loading'
   const PlaybackIcon = playbackIcons[player.mode]
   const nextMode = playbackOrder[(playbackOrder.indexOf(player.mode) + 1) % playbackOrder.length]
-  const modeLabel = '播放方式 · ' + playbackModes[player.mode] + '（点击切换）'
+  const modeLabel = player.heartbeat
+    ? '心动模式下已禁用播放模式'
+    : '播放方式 · ' + playbackModes[player.mode] + '（点击切换）'
   return (
     <footer className="player" aria-label="播放器">
       {!lyricsOpen && <NowPlaying player={player} toggleLyrics={toggleLyrics} openArtist={openArtist}>{songActions}</NowPlaying>}
       <div className="transport">
         <div className="transport-buttons">
-          <button type="button" className={'icon-button playback-mode-toggle' + (player.mode === 'sequential' ? '' : ' is-active')}
-            aria-label={modeLabel} title={modeLabel} onClick={() => player.changeMode(nextMode)}>
+          <button type="button"
+            className={'icon-button playback-mode-toggle' + (!player.heartbeat && player.mode !== 'sequential' ? ' is-active' : '')}
+            aria-label={modeLabel} title={modeLabel} disabled={player.heartbeat}
+            onClick={() => player.changeMode(nextMode)}>
             <PlaybackIcon size={18} />
           </button>
           <button className="icon-button" aria-label="上一首" title="上一首" disabled={!player.canPrevious}
@@ -524,7 +528,7 @@ function QueuePopover({ player, open, onOpenChange }: {
     // 打开队列、切歌或切换播放模式时定位，播放进度更新不打断手动上翻。
     if (!open || !queueBody.current) return
     queueBody.current.scrollTop = earlier.current?.offsetHeight ?? 0
-  }, [open, renderBody, currentKey, player.mode])
+  }, [open, renderBody, currentKey, player.mode, player.heartbeat])
   useEffect(() => {
     if (open) return
     // 保留队列内容直到浮层退场结束，关闭后再卸载长列表。
@@ -536,7 +540,7 @@ function QueuePopover({ player, open, onOpenChange }: {
       onBeforeToggle={event => { if (event.newState === 'open') setRenderBody(true) }}
       onToggle={event => onOpenChange(event.currentTarget.matches(':popover-open'))}>
       <header className="queue-header">
-        <h2 id="queue-title">播放队列</h2>
+        <h2 id="queue-title">{player.heartbeat ? '心动模式' : '播放队列'}</h2>
         <button className="icon-button" title="关闭播放队列" aria-label="关闭播放队列"
           popoverTarget="playback-queue" popoverTargetAction="hide"><X size={19} /></button>
       </header>

@@ -5,6 +5,7 @@ import { windowChannels, type WindowControls } from '../shared/window'
 const music: MusicApi = {
   discover: () => ipcRenderer.invoke(channels.discover),
   dailyRecommendations: () => ipcRenderer.invoke(channels.dailyRecommendations),
+  heartbeatTracks: seedTrackId => ipcRenderer.invoke(channels.heartbeatTracks, seedTrackId),
   search: (query, kind, offset) => ipcRenderer.invoke(channels.search, query, kind, offset),
   artist: id => ipcRenderer.invoke(channels.artist, id),
   artistTracks: (id, offset) => ipcRenderer.invoke(channels.artistTracks, id, offset),

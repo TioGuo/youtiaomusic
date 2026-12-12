@@ -11,7 +11,7 @@ import { CommunityIndex, fetchCommunityLyrics, isTimedText } from './lyrics'
 import { day, DiskCache } from './disk-cache'
 import { MemoryCache } from './memory-cache'
 import {
-  artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, tracksOf, upstreamId,
+  artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, trackOf, tracksOf, upstreamId,
 } from './netease'
 import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, logout, requireSession, session } from './session'
 
@@ -107,6 +107,38 @@ const endpoints: MusicApi = {
       }
       return cache.remember(tracks)
     })
+  },
+  async heartbeatTracks(seedTrackId) {
+    const { auth, account } = requireSession('登录后即可开启心动模式。')
+    const cache = catalogFor(account)
+    const firstPage = await cache.library.load('0', async () => {
+      const response = await callNetease('user_playlist', { uid: account.id, limit: PAGE_SIZE, offset: 0 }, auth)
+      const body = bodyOf(response, '暂时无法加载音乐库，请重试或重新登录。')
+      return { items: playlistsOf(body.playlist, account.id, true), hasMore: body.more === true && list(body.playlist).length > 0 }
+    })
+    const likedPlaylist = firstPage.items.find(playlist => playlist.group === 'liked')
+    if (!likedPlaylist) throw new Error('未找到「我喜欢的音乐」歌单。')
+    const likedResponse = await callNetease('likelist', { uid: account.id }, auth)
+    const likedIds = list(bodyOf(likedResponse, '暂时无法读取喜欢的歌曲。').ids).map(upstreamId).filter(Boolean)
+    if (!likedIds.length) throw new Error('请先喜欢至少一首歌曲后再开启心动模式。')
+    const requestedSeed = upstreamId(seedTrackId)
+    const seedId = requestedSeed && likedIds.includes(requestedSeed)
+      ? requestedSeed
+      : likedIds[Math.floor(Math.random() * likedIds.length)]
+    const response = await callNetease('playmode_intelligence_list', {
+      id: seedId, pid: likedPlaylist.id, sid: seedId,
+    }, auth)
+    const body = bodyOf(response, '暂时无法开启心动模式，请稍后重试。')
+    const seen = new Set<string>()
+    const tracks = list(body.data).flatMap(item => {
+      const entry = record(item)
+      const track = trackOf(entry.songInfo ?? entry)
+      if (!track || seen.has(track.id)) return []
+      seen.add(track.id)
+      return [track]
+    })
+    if (!tracks.length) throw new Error('暂时无法生成心动歌单，请稍后重试。')
+    return cache.remember(tracks)
   },
   async search(query, kind: SearchKind, offset) {
     if (typeof query !== 'string' || !query.trim() || query.length > 100) throw new Error('请输入有效的搜索词。')

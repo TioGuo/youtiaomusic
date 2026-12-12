@@ -2,8 +2,8 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import type { Track } from '../src/shared/music.ts'
 import {
-  activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, createLatestRequest, emptyQueue, extendQueue,
-  lyricWordProgress, moveQueue, parseLyrics,
+  activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, createLatestRequest, effectivePlaybackMode,
+  emptyQueue, extendQueue, lyricWordProgress, moveQueue, parseLyrics,
   queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue,
 } from '../src/renderer/src/player-logic.ts'
 
@@ -63,6 +63,9 @@ test('playback modes handle the end of a list and keep manual next available on 
   assert.equal(adjacentTrack(last, 'repeat', order, 1, true), 2)
   assert.equal(adjacentTrack(moveQueue(last, 1), 'repeat', order, 1), 2)
   assert.equal(adjacentTrack(moveQueue(last, 0), 'loop', order, -1), 2)
+  assert.equal(effectivePlaybackMode('repeat', true), 'loop')
+  assert.equal(effectivePlaybackMode('shuffle', true), 'loop')
+  assert.equal(effectivePlaybackMode('sequential', false), 'sequential')
 })
 
 test('queue sections follow playback order even when shuffled or not started', () => {

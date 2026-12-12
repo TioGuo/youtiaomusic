@@ -123,6 +123,25 @@ function App() {
     else go(next)
   }
   function openLogin() { setAccountOpen(true) }
+  function toggleHeartbeat() {
+    if (!account) {
+      openLogin()
+      return
+    }
+    if (player.heartbeat) {
+      player.exitHeartbeat()
+      notify('已退出心动模式')
+      return
+    }
+    if (player.heartbeatLoading) return
+    const seedTrackId = player.selected && likes.isLiked(player.selected.id) ? player.selected.id : undefined
+    void player.startHeartbeat(seedTrackId).then(started => {
+      if (started) notify('已开启心动模式')
+    }, reason => {
+      notify(errorText(reason))
+    })
+  }
+  const heartbeat = { active: player.heartbeat, loading: player.heartbeatLoading, toggle: toggleHeartbeat }
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
   const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
@@ -151,7 +170,7 @@ function App() {
     <aside id="app-sidebar" className="sidebar" aria-label="主导航" inert={lyricsOpen} hidden={sidebarCollapsed}>
       <LibrarySidebar key={accountId + ':' + libraryRevision} route={route} go={go} signedIn={!!account}
         openCreate={() => setCreatePlaylistOpen(true)} openLogin={openLogin} sessionError={sessionError}
-        retrySession={() => setSessionAttempt(attempt => attempt + 1)} />
+        retrySession={() => setSessionAttempt(attempt => attempt + 1)} heartbeat={heartbeat} />
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>
@@ -159,7 +178,8 @@ function App() {
         <main ref={main} className="main-content">
           <div className="page-view" data-route={route.kind} key={route.kind === 'playlist' ? 'playlist-' + route.id : navigation.index}>
             {route.kind === 'home' && <Home {...discovery} open={open} retry={retryDiscovery}
-              daily={daily} signedIn={!!account} openDaily={() => go({ kind: 'daily' })} openLogin={openLogin} />}
+              daily={daily} signedIn={!!account} openDaily={() => go({ kind: 'daily' })} openLogin={openLogin}
+              heartbeat={heartbeat} />}
             {route.kind === 'daily' && <DailyPage daily={daily} signedIn={!!account} player={player} openLogin={openLogin}
               back={() => moveHistory(-1)} retry={retryDaily} />}
             {route.kind === 'search' && <SearchPage query={route.query} kind={route.type} setKind={setSearchKind}

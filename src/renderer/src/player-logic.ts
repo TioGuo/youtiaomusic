@@ -44,6 +44,11 @@ export const playbackModes = {
 
 export type PlaybackMode = keyof typeof playbackModes
 
+export function effectivePlaybackMode(mode: PlaybackMode, heartbeat: boolean): PlaybackMode {
+  // 心动模式沿用服务端推荐序列循环播放，不受单曲循环或随机播放影响。
+  return heartbeat ? 'loop' : mode
+}
+
 export function reconcileShuffle(queue: Queue, previous: number[], random = Math.random): number[] {
   // 使用队列项的稳定键，分页插入或删除歌曲后，已经确定的随机顺序依旧有效。
   const remaining = new Set(queue.entries.map(entry => entry.key))
