@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { audioQualities, type AudioQuality, type Stream, type Track } from '../../shared/music'
+import { sizedCoverUrl } from '../../shared/cover-color'
 import { errorText } from './view-helpers'
 import {
   adjacentTrack, appendQueue, createLatestRequest, emptyQueue, extendQueue, moveQueue, playbackModes,
@@ -332,10 +333,83 @@ export function usePlayer(accountId?: string) {
     }
   }
 
-  function move(direction: -1 | 1) {
+  const move = useCallback((direction: -1 | 1) => {
     const active = currentQueue.current
     select(adjacentTrack(active, currentMode.current, ordered(active), direction))
-  }
+  }, [])
+
+  const selected = queue.entries[queue.index]?.track
+  const manualNextIndex = adjacentTrack(queue, mode, order, 1)
+  const autoNextIndex = adjacentTrack(queue, mode, order, 1, true)
+  const canNext = manualNextIndex >= 0
+  const canPrevious = adjacentTrack(queue, mode, order, -1) >= 0
+
+  useEffect(() => {
+    if (typeof MediaMetadata === 'undefined' || !navigator.mediaSession) return
+    if (!selected) {
+      navigator.mediaSession.metadata = null
+      return
+    }
+    const artwork = selected.cover
+      ? ([128, 320, 640] as const).flatMap(size => {
+          const src = sizedCoverUrl(selected.cover, size)
+          return src ? [{ src, sizes: `${size}x${size}` }] : []
+        })
+      : []
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: selected.title,
+      artist: selected.artists.map(artist => artist.name).join('、') || '未知艺人',
+      album: selected.album,
+      artwork,
+    })
+  }, [selected])
+
+  useEffect(() => {
+    const session = navigator.mediaSession
+    if (!session) return
+    session.playbackState = status === 'playing' || status === 'loading'
+      ? 'playing' : status === 'paused' ? 'paused' : 'none'
+  }, [status])
+
+  useEffect(() => {
+    const session = navigator.mediaSession
+    if (!session?.setPositionState) return
+    try {
+      if (selected && duration > 0 && status !== 'idle' && status !== 'error') {
+        session.setPositionState({
+          duration,
+          playbackRate: audio.playbackRate || 1,
+          position: Math.max(0, Math.min(duration, position)),
+        })
+      } else {
+        session.setPositionState()
+      }
+    } catch { /* 忽略边界时刻的时长抖动。 */ }
+  }, [audio, duration, position, selected, status])
+
+  const controls = useRef({ toggle, seek, move })
+  controls.current = { toggle, seek, move }
+
+  useEffect(() => {
+    const session = navigator.mediaSession
+    if (!session) return
+    const bind = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try { session.setActionHandler(action, handler) } catch { /* 部分平台不支持全部动作。 */ }
+    }
+    bind('play', () => { if (!shouldPlay.current) controls.current.toggle() })
+    bind('pause', () => { if (shouldPlay.current) controls.current.toggle() })
+    bind('stop', () => { if (shouldPlay.current) controls.current.toggle() })
+    bind('previoustrack', canPrevious ? () => controls.current.move(-1) : null)
+    bind('nexttrack', canNext ? () => controls.current.move(1) : null)
+    bind('seekto', details => {
+      if (typeof details.seekTime === 'number') controls.current.seek(details.seekTime)
+    })
+    return () => {
+      for (const action of ['play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekto'] as MediaSessionAction[]) {
+        bind(action, null)
+      }
+    }
+  }, [canNext, canPrevious])
 
   return {
     queue,
@@ -358,8 +432,8 @@ export function usePlayer(accountId?: string) {
     changeMode,
     queueError,
     retryQueue: () => { void completePlaylist() },
-    selected: queue.entries[queue.index]?.track,
-    upNext: queue.entries[adjacentTrack(queue, mode, order, 1, true)]?.track,
+    selected,
+    upNext: queue.entries[autoNextIndex]?.track,
     playlistTitle: queue.entries[queue.index]?.fromHistory ? '最近播放'
       : queue.index >= 0 && queue.index < queue.sourceEnd ? playlistTitle : undefined,
     status,
@@ -377,8 +451,8 @@ export function usePlayer(accountId?: string) {
     toggleMute: () => setMuted(value => !value),
     toggle,
     seek,
-    canNext: adjacentTrack(queue, mode, order, 1) >= 0,
-    canPrevious: adjacentTrack(queue, mode, order, -1) >= 0,
+    canNext,
+    canPrevious,
     next: () => move(1),
     previous: () => move(-1),
     playList(tracks: Track[], index: number, remainingIds: string[] = [], title?: string) {
