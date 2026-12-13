@@ -1,59 +1,683 @@
 package com.youtiaomusic.app
 
-import android.net.Uri
+import java.net.URLEncoder
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
-data class Song(val id: String, val title: String, val artists: String, val cover: String?)
+enum class AudioQuality(val apiLevel: String, val label: String, val bitrate: Int) {
+  STANDARD("standard", "标准", 128000),
+  EXHIGH("exhigh", "极高", 320000),
+  LOSSLESS("lossless", "无损", 999000),
+  HIRES("hires", "Hi-Res", 999000);
+
+  companion object {
+    fun fromKey(key: String?): AudioQuality = entries.firstOrNull { it.apiLevel == key } ?: EXHIGH
+  }
+}
+
+enum class LyricSourcePref(val key: String) {
+  AUTO("auto"),
+  NETEASE("netease");
+
+  companion object {
+    fun fromKey(key: String?): LyricSourcePref = entries.firstOrNull { it.key == key } ?: AUTO
+  }
+}
+
+enum class SearchKind(val label: String) {
+  TRACKS("歌曲"),
+  ARTISTS("艺人"),
+  PLAYLISTS("歌单")
+}
+
+enum class PlayMode(val label: String) {
+  SEQUENTIAL("列表顺序"),
+  LOOP("列表循环"),
+  REPEAT("单曲循环"),
+  SHUFFLE("随机播放")
+}
+
+data class ArtistRef(val id: Long, val name: String, val cover: String? = null, val description: String = "")
+
+data class Song(
+  val id: String,
+  val title: String,
+  val artists: String,
+  val primaryArtistId: Long = 0L,
+  val album: String = "",
+  val cover: String? = null,
+  val durationMs: Long = 0L
+)
+
+data class PlaylistSummary(
+  val id: Long,
+  val name: String,
+  val cover: String?,
+  val subtitle: String,
+  val playCount: Long = 0L,
+  val group: String? = null
+)
+
+data class PlaylistDetail(
+  val id: Long,
+  val name: String,
+  val cover: String?,
+  val description: String,
+  val tracks: List<Song>
+)
+
+data class ArtistDetail(
+  val id: Long,
+  val name: String,
+  val cover: String?,
+  val description: String,
+  val songs: List<Song>
+)
+
+data class AccountInfo(
+  val id: Long,
+  val nickname: String,
+  val avatar: String?,
+  val isVip: Boolean
+)
+
+data class QrCheckResult(
+  val status: String,
+  val cookie: String = "",
+  val nickname: String = ""
+)
+
+data class StreamResolution(
+  val url: String,
+  val quality: AudioQuality,
+  val isTrial: Boolean
+)
+
+data class DownloadedItem(
+  val song: Song,
+  val filePath: String,
+  val quality: AudioQuality,
+  val sizeBytes: Long
+)
+
+data class LyricWord(
+  val startMs: Long,
+  val endMs: Long,
+  val text: String
+)
+
+data class LyricLine(
+  val timeMs: Long,
+  val endMs: Long,
+  val text: String,
+  val translation: String = "",
+  val romanization: String = "",
+  val agent: String = "v1",
+  val words: List<LyricWord> = emptyList()
+)
+
+data class ParsedLyrics(
+  val lines: List<LyricLine>,
+  val plain: String,
+  val synced: Boolean,
+  val source: String
+)
+
+data class BrowseCategory(
+  val title: String,
+  val subtitle: String,
+  val query: String,
+  val startColor: Long,
+  val endColor: Long
+)
+
+val BROWSE_CATEGORIES = listOf(
+  BrowseCategory("华语流行", "热门金曲与新声", "华语流行", 0xFFA93A5C, 0xFF561E36),
+  BrowseCategory("欧美热单", "节奏与旋律精选", "欧美流行", 0xFF2B5B84, 0xFF172F4B),
+  BrowseCategory("深夜民谣", "木吉他与故事感", "民谣", 0xFF6C4B3B, 0xFF35221B),
+  BrowseCategory("电子律动", "Synthwave & House", "电子", 0xFF4E3A8E, 0xFF231A4A),
+  BrowseCategory("日韩精选", "J-Pop / K-Pop", "日语", 0xFF9C4B38, 0xFF4C211A),
+  BrowseCategory("说唱节奏", "中文与海外 Hip-Hop", "说唱", 0xFF7B5A23, 0xFF3B2A10),
+  BrowseCategory("轻音乐", "专注与放松时刻", "纯音乐", 0xFF246B62, 0xFF123834),
+  BrowseCategory("影视原声", "经典电影与动漫", "OST", 0xFF6F346B, 0xFF331736)
+)
 
 object Catalog {
-  private fun media(raw: String): String? {
-    val uri = Uri.parse(raw)
-    val host = uri.host ?: return null
-    if (uri.scheme !in listOf("http", "https") || uri.userInfo != null || uri.port != -1) return null
+  @Volatile
+  private var sessionCookie: String = ""
+
+  fun setSessionCookie(cookie: String) {
+    sessionCookie = cookie.trim()
+  }
+
+  fun getSessionCookie(): String = sessionCookie
+
+  fun media(raw: String?, size: Int = 0): String? {
+    if (raw.isNullOrBlank()) return null
+    val parsed = runCatching { URL(raw) }.getOrNull() ?: return null
+    val host = parsed.host?.lowercase() ?: return null
+    if (parsed.protocol !in listOf("http", "https") || parsed.userInfo != null || parsed.port != -1) return null
     if (listOf("music.126.net", "music.163.com").none { host == it || host.endsWith(".$it") }) return null
-    return uri.buildUpon().scheme("https").build().toString()
-  }
-
-  private suspend fun fetch(path: String) = withContext(Dispatchers.IO) {
-    val request = URL("https://music.163.com/api/$path").openConnection() as HttpsURLConnection
-    try {
-      request.connectTimeout = 8000
-      request.readTimeout = 12000
-      request.setRequestProperty("Referer", "https://music.163.com/")
-      request.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-    } finally {
-      request.disconnect()
+    val secure = raw.replaceFirst(Regex("^http:", RegexOption.IGNORE_CASE), "https:")
+    if (size > 0 && (host == "music.126.net" || host.endsWith(".music.126.net"))) {
+      val base = secure.substringBefore("?")
+      return "$base?param=${size}y${size}"
     }
+    return secure
   }
 
-  suspend fun search(query: String): List<Song> {
-    val songs = fetch("cloudsearch/pc?type=1&limit=30&s=${Uri.encode(query)}")
-      .getJSONObject("result").optJSONArray("songs") ?: return emptyList()
-    return List(songs.length()) { i ->
-      val song = songs.getJSONObject(i)
-      val artists = song.getJSONArray("ar")
-      Song(song.getString("id"), song.getString("name"),
-        (0 until artists.length()).joinToString("、") { artists.getJSONObject(it).getString("name") },
-        media(song.getJSONObject("al").optString("picUrl")))
-    }
-  }
+  private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-  suspend fun urls(ids: List<String>): Map<String, String> {
-    require(ids.all { it.matches(Regex("[1-9][0-9]{0,19}")) })
-    val query = Uri.encode(ids.joinToString(",", "[", "]"))
-    val data = fetch("song/enhance/player/url?br=128000&ids=$query").getJSONArray("data")
-    return buildMap {
-      for (i in 0 until data.length()) {
-        val entry = data.getJSONObject(i)
-        media(entry.optString("url"))?.let { put(entry.getString("id"), it) }
+  private data class HttpBox(val body: String, val setCookie: String)
+
+  private suspend fun fetchFull(fullUrl: String, withCookie: Boolean = true, timeoutMs: Int = 12000): HttpBox =
+    withContext(Dispatchers.IO) {
+      val conn = URL(fullUrl).openConnection() as HttpsURLConnection
+      try {
+        conn.connectTimeout = timeoutMs.coerceAtMost(8000)
+        conn.readTimeout = timeoutMs
+        conn.setRequestProperty("Referer", "https://music.163.com/")
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36")
+        if (withCookie && sessionCookie.isNotEmpty()) {
+          conn.setRequestProperty("Cookie", sessionCookie)
+        }
+        val code = conn.responseCode
+        if (code != 200) throw IllegalStateException("HTTP $code")
+        val cookies = conn.headerFields.entries
+          .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
+          .flatMap { it.value.orEmpty() }
+          .mapNotNull { it.substringBefore(";").trim().takeIf(String::isNotEmpty) }
+          .joinToString("; ")
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        HttpBox(text, cookies)
+      } finally {
+        conn.disconnect()
       }
     }
+
+  private suspend fun fetchApi(path: String): JSONObject =
+    JSONObject(fetchFull("https://music.163.com/api/$path", withCookie = true).body)
+
+  fun formatTime(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L) / 1000L
+    return "%02d:%02d".format(safe / 60L, safe % 60L)
   }
 
-  suspend fun lyrics(id: String): String = fetch("song/lyric?id=$id&lv=-1&tv=-1")
-    .optJSONObject("lrc")?.optString("lyric").orEmpty().replace(Regex("""\[[^\]]*\]"""), "").trim()
+  fun formatPlayCount(count: Long): String = when {
+    count >= 100_000_000L -> "%.1f亿".format(count / 100_000_000.0)
+    count >= 10_000L -> "${count / 10_000L}万"
+    count > 0L -> count.toString()
+    else -> ""
+  }
+
+  private fun parseSong(obj: JSONObject, fallbackCover: String? = null): Song? {
+    val id = obj.optLong("id", 0L)
+    if (id <= 0L) return null
+    val artistsArr = obj.optJSONArray("ar") ?: obj.optJSONArray("artists") ?: JSONArray()
+    val artistNames = mutableListOf<String>()
+    var primaryArtistId = 0L
+    for (i in 0 until artistsArr.length()) {
+      val a = artistsArr.optJSONObject(i) ?: continue
+      val name = a.optString("name")
+      if (name.isNotEmpty()) artistNames.add(name)
+      if (primaryArtistId == 0L) primaryArtistId = a.optLong("id", 0L)
+    }
+    val album = obj.optJSONObject("al") ?: obj.optJSONObject("album")
+    val coverRaw = album?.optString("picUrl").takeUnless { it.isNullOrBlank() } ?: fallbackCover
+    return Song(
+      id = id.toString(),
+      title = obj.optString("name").ifBlank { "未知歌曲" },
+      artists = artistNames.joinToString(" / ").ifBlank { "未知艺人" },
+      primaryArtistId = primaryArtistId,
+      album = album?.optString("name").orEmpty(),
+      cover = media(coverRaw, 400),
+      durationMs = obj.optLong("dt", obj.optLong("duration", 0L)).coerceAtLeast(0L)
+    )
+  }
+
+  // --- QR Login & Account ---
+
+  suspend fun createQrKey(): String =
+    fetchApi("login/qrcode/unikey?type=1&timestamp=${System.currentTimeMillis()}").optString("unikey")
+
+  fun qrLoginUrl(key: String): String = "https://music.163.com/login?codekey=${encode(key)}"
+
+  suspend fun checkQrLogin(key: String): QrCheckResult {
+    val box = fetchFull(
+      "https://music.163.com/api/login/qrcode/client/login?type=1&key=${encode(key)}&timestamp=${System.currentTimeMillis()}",
+      withCookie = false
+    )
+    val json = JSONObject(box.body)
+    return when (json.optInt("code")) {
+      803 -> QrCheckResult("authorized", box.setCookie, json.optString("nickname"))
+      802 -> QrCheckResult("scanned", "", json.optString("nickname"))
+      800 -> QrCheckResult("expired")
+      else -> QrCheckResult("waiting")
+    }
+  }
+
+  suspend fun fetchAccount(): AccountInfo? {
+    if (sessionCookie.isEmpty()) return null
+    val json = fetchApi("nuser/account/get?timestamp=${System.currentTimeMillis()}")
+    val profile = json.optJSONObject("profile") ?: return null
+    val id = profile.optLong("userId", 0L)
+    if (id <= 0L) return null
+    val vip = profile.optInt("vipType", json.optJSONObject("account")?.optInt("vipType", 0) ?: 0) > 0
+    return AccountInfo(
+      id = id,
+      nickname = profile.optString("nickname").ifBlank { "网易云用户" },
+      avatar = media(profile.optString("avatarUrl"), 180),
+      isVip = vip
+    )
+  }
+
+  suspend fun fetchDailyRecommendations(): List<Song> {
+    if (sessionCookie.isEmpty()) return emptyList()
+    val json = fetchApi("v3/discovery/recommend/songs?timestamp=${System.currentTimeMillis()}")
+    val arr = json.optJSONObject("data")?.optJSONArray("dailySongs") ?: json.optJSONArray("recommend") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { parseSong(arr.getJSONObject(it)) }
+  }
+
+  suspend fun fetchUserPlaylists(uid: Long): List<PlaylistSummary> {
+    if (sessionCookie.isEmpty() || uid <= 0L) return emptyList()
+    val arr = fetchApi("user/playlist?uid=$uid&limit=60&timestamp=${System.currentTimeMillis()}").optJSONArray("playlist")
+      ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { idx ->
+      val p = arr.optJSONObject(idx) ?: return@mapNotNull null
+      val pid = p.optLong("id", 0L)
+      val name = p.optString("name")
+      if (pid <= 0L || name.isBlank()) return@mapNotNull null
+      val owner = p.optJSONObject("creator")?.optLong("userId", 0L) ?: p.optLong("userId", 0L)
+      val group = when {
+        owner == uid && p.optInt("specialType") == 5 -> "liked"
+        owner == uid -> "created"
+        else -> "saved"
+      }
+      PlaylistSummary(
+        id = pid,
+        name = name,
+        cover = media(p.optString("coverImgUrl"), 360),
+        subtitle = "${p.optInt("trackCount")} 首歌曲",
+        playCount = p.optLong("playCount"),
+        group = group
+      )
+    }
+  }
+
+  suspend fun fetchLikedIds(uid: Long): Set<String> {
+    if (sessionCookie.isEmpty() || uid <= 0L) return emptySet()
+    val arr = fetchApi("song/like/get?uid=$uid&timestamp=${System.currentTimeMillis()}").optJSONArray("ids") ?: return emptySet()
+    return buildSet {
+      for (i in 0 until arr.length()) add(arr.optLong(i).toString())
+    }
+  }
+
+  suspend fun setCloudLiked(songId: String, liked: Boolean): Boolean {
+    if (sessionCookie.isEmpty()) return false
+    return runCatching {
+      fetchApi("song/like?trackId=$songId&like=$liked&timestamp=${System.currentTimeMillis()}")
+      true
+    }.getOrDefault(false)
+  }
+
+  suspend fun fetchHeartbeatTracks(seedSongId: String, likedPlaylistId: Long): List<Song> {
+    if (sessionCookie.isEmpty() || likedPlaylistId <= 0L) return emptyList()
+    val arr = fetchApi("playmode/intelligence/list?songId=$seedSongId&playlistId=$likedPlaylistId&type=fromPlayOne&timestamp=${System.currentTimeMillis()}")
+      .optJSONArray("data") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull {
+      val info = arr.optJSONObject(it)?.optJSONObject("songInfo") ?: return@mapNotNull null
+      parseSong(info)
+    }
+  }
+
+  // --- Discovery, Search & Artist ---
+
+  suspend fun fetchRecommendedPlaylists(limit: Int = 12): List<PlaylistSummary> {
+    val arr = fetchApi("personalized/playlist?limit=$limit").optJSONArray("result") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { idx ->
+      val item = arr.optJSONObject(idx) ?: return@mapNotNull null
+      val id = item.optLong("id", 0L)
+      val name = item.optString("name")
+      if (id <= 0L || name.isBlank()) return@mapNotNull null
+      val count = item.optLong("playCount")
+      PlaylistSummary(
+        id = id,
+        name = name,
+        cover = media(item.optString("picUrl"), 360),
+        subtitle = item.optString("copywriter").ifBlank { "${formatPlayCount(count)} 次播放" },
+        playCount = count
+      )
+    }
+  }
+
+  suspend fun fetchTopCharts(limit: Int = 8): List<PlaylistSummary> {
+    val arr = fetchApi("toplist").optJSONArray("list") ?: return emptyList()
+    return (0 until minOf(arr.length(), limit)).mapNotNull { idx ->
+      val item = arr.optJSONObject(idx) ?: return@mapNotNull null
+      val id = item.optLong("id", 0L)
+      val name = item.optString("name")
+      if (id <= 0L || name.isBlank()) return@mapNotNull null
+      PlaylistSummary(
+        id = id,
+        name = name,
+        cover = media(item.optString("coverImgUrl"), 360),
+        subtitle = item.optString("updateFrequency").ifBlank { "官方榜单" },
+        playCount = item.optLong("playCount")
+      )
+    }
+  }
+
+  suspend fun fetchNewSongs(limit: Int = 12): List<Song> {
+    val arr = fetchApi("personalized/newsong?limit=$limit").optJSONArray("result") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { idx ->
+      val item = arr.optJSONObject(idx) ?: return@mapNotNull null
+      val song = item.optJSONObject("song") ?: return@mapNotNull null
+      parseSong(song, item.optString("picUrl"))
+    }
+  }
+
+  suspend fun fetchPlaylistDetail(id: Long): PlaylistDetail {
+    var body = runCatching { fetchApi("v6/playlist/detail?id=$id").optJSONObject("playlist") }.getOrNull()
+    if (body == null || (body.optJSONArray("tracks")?.length() ?: 0) == 0) {
+      val fallback = fetchApi("playlist/detail?id=$id")
+      body = fallback.optJSONObject("result") ?: fallback.optJSONObject("playlist") ?: body
+    }
+    val arr = body?.optJSONArray("tracks") ?: JSONArray()
+    val tracks = (0 until arr.length()).mapNotNull { parseSong(arr.getJSONObject(it)) }
+    return PlaylistDetail(
+      id = body?.optLong("id", id) ?: id,
+      name = body?.optString("name").orEmpty().ifBlank { "精选歌单" },
+      cover = media(body?.optString("coverImgUrl"), 500),
+      description = body?.optString("description").orEmpty().replace(Regex("\\s+"), " ").trim(),
+      tracks = tracks
+    )
+  }
+
+  suspend fun searchSongs(query: String): List<Song> {
+    val arr = fetchApi("cloudsearch/pc?type=1&limit=30&s=${encode(query)}")
+      .optJSONObject("result")?.optJSONArray("songs") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { parseSong(arr.getJSONObject(it)) }
+  }
+
+  suspend fun searchArtists(query: String): List<ArtistRef> {
+    val arr = fetchApi("cloudsearch/pc?type=100&limit=24&s=${encode(query)}")
+      .optJSONObject("result")?.optJSONArray("artists") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { idx ->
+      val a = arr.optJSONObject(idx) ?: return@mapNotNull null
+      val id = a.optLong("id", 0L)
+      val name = a.optString("name")
+      if (id <= 0L || name.isBlank()) return@mapNotNull null
+      ArtistRef(
+        id = id,
+        name = name,
+        cover = media(a.optString("picUrl").ifBlank { a.optString("img1v1Url") }, 240),
+        description = a.optString("briefDesc")
+      )
+    }
+  }
+
+  suspend fun searchPlaylists(query: String): List<PlaylistSummary> {
+    val arr = fetchApi("cloudsearch/pc?type=1000&limit=24&s=${encode(query)}")
+      .optJSONObject("result")?.optJSONArray("playlists") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { idx ->
+      val p = arr.optJSONObject(idx) ?: return@mapNotNull null
+      val id = p.optLong("id", 0L)
+      val name = p.optString("name")
+      if (id <= 0L || name.isBlank()) return@mapNotNull null
+      val count = p.optLong("playCount")
+      PlaylistSummary(
+        id = id,
+        name = name,
+        cover = media(p.optString("coverImgUrl"), 360),
+        subtitle = "${p.optInt("trackCount")} 首 · ${formatPlayCount(count)} 次播放",
+        playCount = count
+      )
+    }
+  }
+
+  suspend fun fetchArtistDetail(id: Long): ArtistDetail {
+    val profile = runCatching { fetchApi("v1/artist/$id") }.getOrNull()
+    val top = runCatching { fetchApi("artist/top/song?id=$id") }.getOrNull()
+    val arr = top?.optJSONArray("songs")?.takeIf { it.length() > 0 }
+      ?: profile?.optJSONArray("hotSongs") ?: JSONArray()
+    val songs = (0 until arr.length()).mapNotNull { parseSong(arr.getJSONObject(it)) }
+    val artist = profile?.optJSONObject("artist")
+    return ArtistDetail(
+      id = artist?.optLong("id", id) ?: id,
+      name = artist?.optString("name").orEmpty().ifBlank { "艺人主页" },
+      cover = media(artist?.optString("picUrl").orEmpty().ifBlank { artist?.optString("img1v1Url").orEmpty() }, 400),
+      description = artist?.optString("briefDesc").orEmpty().replace(Regex("\\s+"), " ").trim(),
+      songs = songs
+    )
+  }
+
+  // --- Stream Resolution ---
+
+  private fun returnedQuality(level: String?, br: Int, fallback: AudioQuality): AudioQuality = when {
+    level in listOf("hires", "jyeffect", "sky", "jymaster") -> AudioQuality.HIRES
+    level == "lossless" || br >= 700_000 -> AudioQuality.LOSSLESS
+    level == "exhigh" || br >= 256_000 -> AudioQuality.EXHIGH
+    level == "standard" || br > 0 -> AudioQuality.STANDARD
+    else -> fallback
+  }
+
+  suspend fun resolveStream(id: String, quality: AudioQuality): StreamResolution? {
+    runCatching {
+      val v1 = fetchApi("song/enhance/player/url/v1?encodeType=flac&level=${quality.apiLevel}&ids=%5B$id%5D")
+      val entry = v1.optJSONArray("data")?.optJSONObject(0)
+      val url = media(entry?.optString("url"))
+      if (url != null) {
+        val trial = entry?.optJSONObject("freeTrialInfo")
+        val isTrial = trial != null && trial.optDouble("end", 0.0) > trial.optDouble("start", 0.0)
+        return StreamResolution(url, returnedQuality(entry?.optString("level"), entry?.optInt("br", 0) ?: 0, quality), isTrial)
+      }
+    }
+    val bitrates = if (quality == AudioQuality.STANDARD) listOf(128000) else listOf(quality.bitrate, 320000, 128000).distinct()
+    for (br in bitrates) {
+      runCatching {
+        val res = fetchApi("song/enhance/player/url?br=$br&ids=%5B$id%5D")
+        val entry = res.optJSONArray("data")?.optJSONObject(0)
+        val url = media(entry?.optString("url"))
+        if (url != null) {
+          val trial = entry?.optJSONObject("freeTrialInfo")
+          val isTrial = trial != null && trial.optDouble("end", 0.0) > trial.optDouble("start", 0.0)
+          return StreamResolution(url, returnedQuality(entry?.optString("level"), entry?.optInt("br", 0) ?: 0, quality), isTrial)
+        }
+      }
+    }
+    return null
+  }
+
+  // --- AMLL TTML + NetEase Lyrics ---
+
+  private fun decodeEntities(text: String): String = text
+    .replace("&amp;", "&")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&quot;", "\"")
+    .replace("&apos;", "'")
+    .replace("&#39;", "'")
+
+  internal fun parseTtmlTimestamp(raw: String): Long {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return 0L
+    if (clean.endsWith("ms")) return clean.dropLast(2).toDoubleOrNull()?.roundToInt()?.toLong() ?: 0L
+    if (clean.endsWith("s")) return ((clean.dropLast(1).toDoubleOrNull() ?: 0.0) * 1000.0).roundToInt().toLong()
+    val parts = clean.split(":")
+    return when (parts.size) {
+      3 -> (((parts[0].toDoubleOrNull() ?: 0.0) * 3600 + (parts[1].toDoubleOrNull() ?: 0.0) * 60 + (parts[2].toDoubleOrNull() ?: 0.0)) * 1000).toLong()
+      2 -> (((parts[0].toDoubleOrNull() ?: 0.0) * 60 + (parts[1].toDoubleOrNull() ?: 0.0)) * 1000).toLong()
+      else -> ((clean.toDoubleOrNull() ?: 0.0) * 1000).toLong()
+    }
+  }
+
+  private fun attrValue(attrs: String, name: String): String {
+    val regex = Regex("""(?:^|\s)(?:[\w-]+:)?$name\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+    return regex.find(attrs)?.groupValues?.getOrNull(1).orEmpty()
+  }
+
+  private fun stripTags(raw: String): String = decodeEntities(raw.replace(Regex("<[^>]+>"), ""))
+
+  internal fun parseTtmlLyrics(xml: String): List<LyricLine> {
+    val lines = mutableListOf<LyricLine>()
+    val pRegex = Regex("""<(?:\w+:)?p\b([^>]*)>([\s\S]*?)</(?:\w+:)?p>""", RegexOption.IGNORE_CASE)
+    val spanRegex = Regex("""<(?:\w+:)?span\b([^>]*)>([\s\S]*?)</(?:\w+:)?span>""", RegexOption.IGNORE_CASE)
+    for (pMatch in pRegex.findAll(xml)) {
+      val attrs = pMatch.groupValues[1]
+      val inner = pMatch.groupValues[2]
+      val beginRaw = attrValue(attrs, "begin")
+      if (beginRaw.isEmpty()) continue
+      val startMs = parseTtmlTimestamp(beginRaw)
+      val endRaw = attrValue(attrs, "end")
+      val endMs = if (endRaw.isNotEmpty()) parseTtmlTimestamp(endRaw) else startMs + 4000L
+      val agentRaw = attrValue(attrs, "agent").lowercase()
+      val agent = if (agentRaw == "v2" || agentRaw.endsWith("2")) "v2" else "v1"
+
+      var translation = ""
+      var romanization = ""
+      val words = mutableListOf<LyricWord>()
+      for (sMatch in spanRegex.findAll(inner)) {
+        val sAttrs = sMatch.groupValues[1]
+        val sBody = sMatch.groupValues[2]
+        val role = attrValue(sAttrs, "role").lowercase()
+        when (role) {
+          "x-translation" -> translation = stripTags(sBody).trim()
+          "x-roman" -> romanization = stripTags(sBody).trim()
+          "x-bg" -> Unit
+          else -> {
+            val wBegin = attrValue(sAttrs, "begin")
+            val wText = stripTags(sBody)
+            if (wBegin.isNotEmpty() && wText.isNotEmpty()) {
+              val ws = parseTtmlTimestamp(wBegin)
+              val wEnd = attrValue(sAttrs, "end")
+              val we = if (wEnd.isNotEmpty()) parseTtmlTimestamp(wEnd) else ws + 300L
+              words.add(LyricWord(ws, maxOf(we, ws + 60L), wText))
+            }
+          }
+        }
+      }
+
+      val lineText = if (words.isNotEmpty()) {
+        words.joinToString("") { it.text }.trim()
+      } else {
+        stripTags(
+          inner.replace(
+            Regex("""<(?:\w+:)?span\b[^>]*role\s*=\s*["']x-(?:translation|roman|bg)["'][^>]*>[\s\S]*?</(?:\w+:)?span>""", RegexOption.IGNORE_CASE),
+            ""
+          )
+        ).trim()
+      }
+      if (lineText.isNotEmpty()) {
+        lines.add(LyricLine(startMs, maxOf(endMs, startMs + 500L), lineText, translation, romanization, agent, words))
+      }
+    }
+    return lines.sortedBy { it.timeMs }
+  }
+
+  internal fun parseTimedLrc(raw: String): List<Pair<Long, String>> {
+    val entries = mutableListOf<Pair<Long, String>>()
+    val tagRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    for (row in raw.lineSequence()) {
+      val trimmed = row.trim()
+      if (trimmed.isEmpty()) continue
+      val matches = tagRegex.findAll(trimmed).toList()
+      if (matches.isEmpty()) continue
+      val text = trimmed.replace(Regex("""\[[^\]]*]"""), "").trim()
+      if (text.isEmpty()) continue
+      for (m in matches) {
+        val min = m.groupValues[1].toLong()
+        val sec = m.groupValues[2].toLong()
+        val frac = m.groupValues[3]
+        val ms = when (frac.length) {
+          0 -> 0L
+          1 -> frac.toLong() * 100L
+          2 -> frac.toLong() * 10L
+          else -> frac.take(3).toLong()
+        }
+        entries.add(min * 60_000L + sec * 1000L + ms to text)
+      }
+    }
+    return entries.sortedBy { it.first }
+  }
+
+  internal fun alignExtra(lines: List<LyricLine>, extras: List<Pair<Long, String>>, isTranslation: Boolean): List<LyricLine> {
+    if (extras.isEmpty()) return lines
+    var cursor = 0
+    return lines.map { line ->
+      while (cursor < extras.size && extras[cursor].first < line.timeMs - 180L) cursor++
+      if (cursor < extras.size && abs(extras[cursor].first - line.timeMs) <= 180L) {
+        val matched = extras[cursor++].second
+        if (isTranslation && line.translation.isEmpty()) line.copy(translation = matched)
+        else if (!isTranslation && line.romanization.isEmpty()) line.copy(romanization = matched)
+        else line
+      } else line
+    }
+  }
+
+  fun activeLyricIndex(lines: List<LyricLine>, elapsedMs: Long): Int {
+    if (lines.isEmpty()) return -1
+    var low = 0
+    var high = lines.lastIndex
+    var result = -1
+    while (low <= high) {
+      val mid = (low + high) ushr 1
+      if (lines[mid].timeMs <= elapsedMs + 180L) {
+        result = mid
+        low = mid + 1
+      } else {
+        high = mid - 1
+      }
+    }
+    return result
+  }
+
+  private suspend fun fetchAmllTtml(id: String): List<LyricLine> {
+    runCatching {
+      val box = fetchFull("https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/$id.ttml", false, 4500)
+      if (box.body.contains("<tt")) {
+        val parsed = parseTtmlLyrics(box.body)
+        if (parsed.isNotEmpty()) return parsed
+      }
+    }
+    runCatching {
+      val box = fetchFull("https://api.amll.dev/v1/lyrics/get?ncmMusicId=$id", false, 6000)
+      val xml = JSONObject(box.body).optJSONObject("data")?.optString("lyrics").orEmpty()
+      if (xml.contains("<tt")) return parseTtmlLyrics(xml)
+    }
+    return emptyList()
+  }
+
+  suspend fun fetchLyrics(id: String, sourcePref: LyricSourcePref = LyricSourcePref.AUTO): ParsedLyrics {
+    val netease = runCatching { fetchApi("song/lyric?lv=-1&tv=-1&rv=-1&id=$id") }.getOrNull()
+    val trans = parseTimedLrc(netease?.optJSONObject("tlyric")?.optString("lyric").orEmpty())
+    val roman = parseTimedLrc(netease?.optJSONObject("romalrc")?.optString("lyric").orEmpty())
+
+    if (sourcePref == LyricSourcePref.AUTO) {
+      val amll = fetchAmllTtml(id)
+      if (amll.isNotEmpty()) {
+        val enriched = alignExtra(alignExtra(amll, trans, true), roman, false)
+        return ParsedLyrics(enriched, "", synced = true, source = "amll")
+      }
+    }
+
+    val rawMain = netease?.optJSONObject("lrc")?.optString("lyric").orEmpty()
+    val timed = parseTimedLrc(rawMain)
+    if (timed.isNotEmpty()) {
+      val base = timed.mapIndexed { idx, (time, text) ->
+        val nextTime = timed.getOrNull(idx + 1)?.first ?: (time + 5000L)
+        LyricLine(time, maxOf(nextTime, time + 500L), text)
+      }
+      val enriched = alignExtra(alignExtra(base, trans, true), roman, false)
+      return ParsedLyrics(enriched, "", synced = true, source = "netease")
+    }
+
+    val plain = rawMain.replace(Regex("""\[[^\]]*]"""), "").trim()
+    return ParsedLyrics(emptyList(), plain.ifBlank { "暂无歌词" }, synced = false, source = "netease")
+  }
 }
