@@ -1,0 +1,200 @@
+import { common } from '@kit.AbilityKit'
+import { preferences } from '@kit.ArkData'
+import { fileIo } from '@kit.CoreFileKit'
+import { http } from '@kit.NetworkKit'
+import { AudioQuality, DownloadedItem, LyricSourcePref, Song } from './Catalog'
+
+export interface OpenedLocalFile {
+  fd: number
+  url: string
+}
+
+export interface UserPrefs {
+  cookie: string
+  playQuality: AudioQuality
+  downloadQuality: AudioQuality
+  lyricSource: LyricSourcePref
+  showTranslation: boolean
+  showRomanization: boolean
+  recentTracks: Song[]
+  localLikedSongs: Song[]
+  downloads: DownloadedItem[]
+}
+
+const PREFS_NAME = 'youtiaomusic_store'
+
+export function defaultUserPrefs(): UserPrefs {
+  return {
+    cookie: '',
+    playQuality: 'exhigh',
+    downloadQuality: 'lossless',
+    lyricSource: 'auto',
+    showTranslation: true,
+    showRomanization: false,
+    recentTracks: [],
+    localLikedSongs: [],
+    downloads: []
+  }
+}
+
+export class LocalStore {
+  private pref?: preferences.Preferences
+  private filesDir: string = ''
+
+  async init(context: common.UIAbilityContext): Promise<UserPrefs> {
+    this.filesDir = context.filesDir
+    try {
+      this.pref = await preferences.getPreferences(context, PREFS_NAME)
+      const defaults = defaultUserPrefs()
+      const cookie = (await this.pref.get('cookie', '')) as string
+      const playQuality = (await this.pref.get('playQuality', defaults.playQuality)) as AudioQuality
+      const downloadQuality = (await this.pref.get('downloadQuality', defaults.downloadQuality)) as AudioQuality
+      const lyricSource = (await this.pref.get('lyricSource', defaults.lyricSource)) as LyricSourcePref
+      const showTranslation = (await this.pref.get('showTranslation', true)) as boolean
+      const showRomanization = (await this.pref.get('showRomanization', false)) as boolean
+      const recentRaw = (await this.pref.get('recentTracks', '[]')) as string
+      const likedRaw = (await this.pref.get('localLikedSongs', '[]')) as string
+      const downloadsRaw = (await this.pref.get('downloads', '[]')) as string
+
+      let recentTracks: Song[] = []
+      let localLikedSongs: Song[] = []
+      let downloads: DownloadedItem[] = []
+      try {
+        recentTracks = JSON.parse(recentRaw) as Song[]
+      } catch {
+        recentTracks = []
+      }
+      try {
+        localLikedSongs = JSON.parse(likedRaw) as Song[]
+      } catch {
+        localLikedSongs = []
+      }
+      try {
+        const parsed = JSON.parse(downloadsRaw) as DownloadedItem[]
+        downloads = parsed.filter((item: DownloadedItem) => this.fileExists(item.filePath))
+      } catch {
+        downloads = []
+      }
+
+      return {
+        cookie: cookie,
+        playQuality: playQuality,
+        downloadQuality: downloadQuality,
+        lyricSource: lyricSource,
+        showTranslation: showTranslation,
+        showRomanization: showRomanization,
+        recentTracks: recentTracks,
+        localLikedSongs: localLikedSongs,
+        downloads: downloads
+      }
+    } catch {
+      return defaultUserPrefs()
+    }
+  }
+
+  private fileExists(path: string): boolean {
+    if (!path) return false
+    try {
+      return fileIo.accessSync(path)
+    } catch {
+      return false
+    }
+  }
+
+  async saveString(key: string, value: string): Promise<void> {
+    if (!this.pref) return
+    try {
+      await this.pref.put(key, value)
+      await this.pref.flush()
+    } catch {
+      // Ignore persistence write error.
+    }
+  }
+
+  async saveBool(key: string, value: boolean): Promise<void> {
+    if (!this.pref) return
+    try {
+      await this.pref.put(key, value)
+      await this.pref.flush()
+    } catch {
+      // Ignore persistence write error.
+    }
+  }
+
+  async downloadTrack(song: Song, streamUrl: string, quality: AudioQuality): Promise<DownloadedItem> {
+    const dir = this.filesDir + '/downloads'
+    try {
+      if (!fileIo.accessSync(dir)) {
+        fileIo.mkdirSync(dir)
+      }
+    } catch {
+      try {
+        fileIo.mkdirSync(dir)
+      } catch {
+        // Directory may already exist.
+      }
+    }
+
+    const ext = streamUrl.toLowerCase().includes('.flac') ? 'flac'
+      : streamUrl.toLowerCase().includes('.m4a') ? 'm4a' : 'mp3'
+    const filePath = `${dir}/${song.id}.${ext}`
+
+    const task = http.createHttp()
+    try {
+      const response = await task.request(streamUrl, {
+        header: { 'Referer': 'https://music.163.com/' },
+        connectTimeout: 10000,
+        readTimeout: 60000,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER
+      })
+      if (response.responseCode !== 200) {
+        throw new Error('下载音频流失败')
+      }
+      const buffer = response.result as ArrayBuffer
+      const file = fileIo.openSync(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC)
+      try {
+        fileIo.writeSync(file.fd, buffer)
+      } finally {
+        fileIo.closeSync(file.fd)
+      }
+      return {
+        song: song,
+        filePath: filePath,
+        quality: quality,
+        sizeBytes: buffer.byteLength
+      }
+    } finally {
+      task.destroy()
+    }
+  }
+
+  removeDownloadFile(filePath: string): void {
+    try {
+      if (fileIo.accessSync(filePath)) {
+        fileIo.unlinkSync(filePath)
+      }
+    } catch {
+      // Ignore unlink error.
+    }
+  }
+
+  openLocalFdUrl(filePath: string): OpenedLocalFile | null {
+    try {
+      if (!fileIo.accessSync(filePath)) return null
+      const file = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY)
+      const opened: OpenedLocalFile = { fd: file.fd, url: `fd://${file.fd}` }
+      return opened
+    } catch {
+      return null
+    }
+  }
+
+  closeFd(fd: number): void {
+    if (fd < 0) return
+    try {
+      fileIo.closeSync(fd)
+    } catch {
+      // Ignore close error.
+    }
+  }
+}

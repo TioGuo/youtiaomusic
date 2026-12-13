@@ -1,8 +1,34 @@
 import { http } from '@kit.NetworkKit'
 
+export type AudioQuality = 'standard' | 'exhigh' | 'lossless' | 'hires'
+export type LyricSourcePref = 'auto' | 'netease'
+export type SearchKind = 'tracks' | 'artists' | 'playlists'
+
+export interface QualityOption {
+  key: AudioQuality
+  label: string
+  bitrate: number
+}
+
+export const QUALITY_OPTIONS: QualityOption[] = [
+  { key: 'standard', label: '标准', bitrate: 128000 },
+  { key: 'exhigh', label: '极高', bitrate: 320000 },
+  { key: 'lossless', label: '无损', bitrate: 999000 },
+  { key: 'hires', label: 'Hi-Res', bitrate: 999000 }
+]
+
+export function qualityLabel(key: AudioQuality): string {
+  for (let i = 0; i < QUALITY_OPTIONS.length; i++) {
+    if (QUALITY_OPTIONS[i].key === key) return QUALITY_OPTIONS[i].label
+  }
+  return '标准'
+}
+
 export interface Artist {
   id?: number
   name: string
+  cover?: string
+  description?: string
 }
 
 export interface Album {
@@ -24,6 +50,7 @@ export interface PlaylistSummary {
   cover: string
   subtitle: string
   playCount: number
+  group?: 'liked' | 'created' | 'saved'
 }
 
 export interface PlaylistDetail {
@@ -34,16 +61,63 @@ export interface PlaylistDetail {
   tracks: Song[]
 }
 
+export interface ArtistDetail {
+  id: number
+  name: string
+  cover: string
+  description: string
+  songs: Song[]
+}
+
+export interface AccountInfo {
+  id: number
+  nickname: string
+  avatar: string
+  isVip: boolean
+}
+
+export interface QrCheckResult {
+  status: 'waiting' | 'scanned' | 'expired' | 'authorized'
+  cookie: string
+  nickname: string
+}
+
+export interface StreamResolution {
+  url: string
+  quality: AudioQuality
+  isTrial: boolean
+  trialStartSec: number
+  trialEndSec: number
+}
+
+export interface DownloadedItem {
+  song: Song
+  filePath: string
+  quality: AudioQuality
+  sizeBytes: number
+}
+
+export interface LyricWord {
+  startMs: number
+  endMs: number
+  text: string
+}
+
 export interface LyricLine {
   timeMs: number
+  endMs: number
   text: string
   translation: string
+  romanization: string
+  agent: 'v1' | 'v2'
+  words: LyricWord[]
 }
 
 export interface ParsedLyrics {
   lines: LyricLine[]
   plain: string
   synced: boolean
+  source: 'amll' | 'netease'
 }
 
 export interface BrowseCategory {
@@ -65,6 +139,14 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
   { title: '影视原声', subtitle: '经典电影与动漫', query: 'OST', startColor: '#6F346B', endColor: '#331736' }
 ]
 
+interface RawArtist {
+  id?: number
+  name?: string
+  picUrl?: string
+  img1v1Url?: string
+  briefDesc?: string
+}
+
 interface RawTrack {
   id?: number
   name?: string
@@ -78,14 +160,40 @@ interface RawTrack {
 
 interface SearchContainer {
   songs?: RawTrack[]
+  artists?: RawArtist[]
+  playlists?: RawSearchPlaylist[]
+}
+
+interface RawSearchPlaylist {
+  id?: number
+  name?: string
+  coverImgUrl?: string
+  playCount?: number
+  trackCount?: number
+  specialType?: number
+  userId?: number
+  creator?: RawCreator
+}
+
+interface RawCreator {
+  userId?: number
+  nickname?: string
 }
 
 interface SearchResult {
   result?: SearchContainer
 }
 
+interface FreeTrialInfo {
+  start?: number
+  end?: number
+}
+
 interface AudioSource {
   url?: string
+  level?: string
+  br?: number
+  freeTrialInfo?: FreeTrialInfo
 }
 
 interface StreamResult {
@@ -99,6 +207,7 @@ interface LyricBlock {
 interface LyricResult {
   lrc?: LyricBlock
   tlyric?: LyricBlock
+  romalrc?: LyricBlock
 }
 
 interface RawPersonalizedPlaylist {
@@ -149,30 +258,154 @@ interface PlaylistDetailV6Result {
   result?: RawPlaylistBody
 }
 
+interface QrKeyResponse {
+  code?: number
+  unikey?: string
+}
+
+interface QrCheckResponse {
+  code?: number
+  nickname?: string
+  message?: string
+}
+
+interface AccountProfile {
+  userId?: number
+  nickname?: string
+  avatarUrl?: string
+  vipType?: number
+}
+
+interface AccountInner {
+  vipType?: number
+}
+
+interface AccountResponse {
+  profile?: AccountProfile
+  account?: AccountInner
+}
+
+interface DailySongsData {
+  dailySongs?: RawTrack[]
+}
+
+interface DailySongsResponse {
+  data?: DailySongsData
+  recommend?: RawTrack[]
+}
+
+interface UserPlaylistsResponse {
+  playlist?: RawSearchPlaylist[]
+}
+
+interface LikedIdsResponse {
+  ids?: number[]
+}
+
+interface HeartbeatItem {
+  songInfo?: RawTrack
+}
+
+interface HeartbeatResponse {
+  data?: HeartbeatItem[]
+}
+
+interface ArtistProfileResponse {
+  artist?: RawArtist
+  hotSongs?: RawTrack[]
+}
+
+interface ArtistTopSongsResponse {
+  songs?: RawTrack[]
+}
+
+interface AmllApiData {
+  lyrics?: string
+}
+
+interface AmllApiResponse {
+  data?: AmllApiData
+}
+
 interface TimedEntry {
   timeMs: number
   text: string
 }
 
-async function request(path: string): Promise<string> {
+interface HttpResponseBox {
+  body: string
+  setCookie: string
+}
+
+let sessionCookie: string = ''
+
+export function setSessionCookie(cookie: string): void {
+  sessionCookie = cookie.trim()
+}
+
+export function getSessionCookie(): string {
+  return sessionCookie
+}
+
+function extractSetCookie(headerObj: Object | undefined): string {
+  if (!headerObj) return ''
+  try {
+    const rawJson = JSON.stringify(headerObj)
+    const parsed = JSON.parse(rawJson) as Record<string, Object>
+    const keys = Object.keys(parsed)
+    const parts: string[] = []
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]
+      if (key.toLowerCase() !== 'set-cookie') continue
+      const val = parsed[key]
+      if (typeof val === 'string') {
+        const pair = val.split(';')[0].trim()
+        if (pair) parts.push(pair)
+      } else if (Array.isArray(val)) {
+        const arr = val as string[]
+        for (let j = 0; j < arr.length; j++) {
+          const pair = String(arr[j]).split(';')[0].trim()
+          if (pair) parts.push(pair)
+        }
+      }
+    }
+    return parts.join('; ')
+  } catch {
+    return ''
+  }
+}
+
+async function requestFull(fullUrl: string, includeCookie: boolean = true, timeoutMs: number = 12000): Promise<HttpResponseBox> {
   const task = http.createHttp()
   try {
-    const response = await task.request('https://music.163.com/api/' + path, {
-      header: {
-        'Referer': 'https://music.163.com/',
-        'User-Agent': 'Mozilla/5.0 (Linux; HarmonyOS) AppleWebKit/537.36'
-      },
-      connectTimeout: 8000,
-      readTimeout: 12000,
+    const headers: Record<string, string> = {
+      'Referer': 'https://music.163.com/',
+      'User-Agent': 'Mozilla/5.0 (Linux; HarmonyOS) AppleWebKit/537.36'
+    }
+    if (includeCookie && sessionCookie) {
+      headers['Cookie'] = sessionCookie
+    }
+    const response = await task.request(fullUrl, {
+      header: headers,
+      connectTimeout: Math.min(timeoutMs, 8000),
+      readTimeout: timeoutMs,
       expectDataType: http.HttpDataType.STRING
     })
     if (response.responseCode !== 200) {
       throw new Error('网络请求失败')
     }
-    return response.result as string
+    return {
+      body: response.result as string,
+      setCookie: extractSetCookie(response.header)
+    }
   } finally {
     task.destroy()
   }
+}
+
+async function requestApi(path: string): Promise<string> {
+  const box = await requestFull('https://music.163.com/api/' + path, true)
+  return box.body
 }
 
 export function mediaUrl(raw: string, size: number = 0): string {
@@ -211,13 +444,14 @@ export function formatTime(ms: number): string {
 
 export function formatPlayCount(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return ''
-  if (count >= 100000000) {
-    return (count / 100000000).toFixed(1) + '亿'
-  }
-  if (count >= 10000) {
-    return Math.round(count / 10000) + '万'
-  }
+  if (count >= 100000000) return (count / 100000000).toFixed(1) + '亿'
+  if (count >= 10000) return Math.round(count / 10000) + '万'
   return String(Math.floor(count))
+}
+
+export function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return ''
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
 }
 
 function normalizeTrack(raw: RawTrack, fallbackCover: string = ''): Song | null {
@@ -238,8 +472,121 @@ function normalizeTrack(raw: RawTrack, fallbackCover: string = ''): Song | null 
   }
 }
 
+// --- QR Login & Account APIs ---
+
+export async function createQrKey(): Promise<string> {
+  const res = JSON.parse(await requestApi('login/qrcode/unikey?type=1&timestamp=' + Date.now())) as QrKeyResponse
+  return res.unikey ?? ''
+}
+
+export function qrLoginUrl(key: string): string {
+  return 'https://music.163.com/login?codekey=' + encodeURIComponent(key)
+}
+
+export async function checkQrLogin(key: string): Promise<QrCheckResult> {
+  const box = await requestFull(
+    'https://music.163.com/api/login/qrcode/client/login?type=1&key=' + encodeURIComponent(key) + '&timestamp=' + Date.now(),
+    false
+  )
+  const res = JSON.parse(box.body) as QrCheckResponse
+  if (res.code === 803) {
+    return { status: 'authorized', cookie: box.setCookie, nickname: res.nickname ?? '' }
+  }
+  if (res.code === 802) {
+    return { status: 'scanned', cookie: '', nickname: res.nickname ?? '' }
+  }
+  if (res.code === 800) {
+    return { status: 'expired', cookie: '', nickname: '' }
+  }
+  return { status: 'waiting', cookie: '', nickname: '' }
+}
+
+export async function fetchAccount(): Promise<AccountInfo | null> {
+  if (!sessionCookie) return null
+  const res = JSON.parse(await requestApi('nuser/account/get?timestamp=' + Date.now())) as AccountResponse
+  const profile = res.profile
+  if (!profile || !profile.userId) return null
+  const vip = (profile.vipType ?? res.account?.vipType ?? 0) > 0
+  return {
+    id: profile.userId,
+    nickname: profile.nickname ?? '网易云用户',
+    avatar: mediaUrl(profile.avatarUrl ?? '', 180),
+    isVip: vip
+  }
+}
+
+export async function fetchDailyRecommendations(): Promise<Song[]> {
+  if (!sessionCookie) return []
+  const res = JSON.parse(await requestApi('v3/discovery/recommend/songs?timestamp=' + Date.now())) as DailySongsResponse
+  const rawList = res.data?.dailySongs ?? res.recommend ?? []
+  const songs: Song[] = []
+  for (let i = 0; i < rawList.length; i++) {
+    const normalized = normalizeTrack(rawList[i])
+    if (normalized) songs.push(normalized)
+  }
+  return songs
+}
+
+export async function fetchUserPlaylists(uid: number): Promise<PlaylistSummary[]> {
+  if (!sessionCookie || uid <= 0) return []
+  const res = JSON.parse(await requestApi(`user/playlist?uid=${uid}&limit=60&timestamp=${Date.now()}`)) as UserPlaylistsResponse
+  const rawList = res.playlist ?? []
+  const list: PlaylistSummary[] = []
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i]
+    if (!item.id || !item.name) continue
+    const ownerId = item.creator?.userId ?? item.userId ?? 0
+    const group: 'liked' | 'created' | 'saved' = ownerId === uid
+      ? (item.specialType === 5 ? 'liked' : 'created')
+      : 'saved'
+    list.push({
+      id: item.id,
+      name: item.name,
+      cover: mediaUrl(item.coverImgUrl ?? '', 360),
+      subtitle: `${item.trackCount ?? 0} 首歌曲`,
+      playCount: item.playCount ?? 0,
+      group: group
+    })
+  }
+  return list
+}
+
+export async function fetchLikedIds(uid: number): Promise<number[]> {
+  if (!sessionCookie || uid <= 0) return []
+  const res = JSON.parse(await requestApi(`song/like/get?uid=${uid}&timestamp=${Date.now()}`)) as LikedIdsResponse
+  return res.ids ?? []
+}
+
+export async function setCloudLiked(songId: number, liked: boolean): Promise<boolean> {
+  if (!sessionCookie) return false
+  try {
+    await requestApi(`song/like?trackId=${songId}&like=${liked ? 'true' : 'false'}&timestamp=${Date.now()}`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function fetchHeartbeatTracks(seedSongId: number, likedPlaylistId: number): Promise<Song[]> {
+  if (!sessionCookie || seedSongId <= 0 || likedPlaylistId <= 0) return []
+  const res = JSON.parse(
+    await requestApi(`playmode/intelligence/list?songId=${seedSongId}&playlistId=${likedPlaylistId}&type=fromPlayOne&timestamp=${Date.now()}`)
+  ) as HeartbeatResponse
+  const items = res.data ?? []
+  const songs: Song[] = []
+  for (let i = 0; i < items.length; i++) {
+    const info = items[i].songInfo
+    if (!info) continue
+    const normalized = normalizeTrack(info)
+    if (normalized) songs.push(normalized)
+  }
+  return songs
+}
+
+// --- Discovery, Search & Artist APIs ---
+
 export async function searchSongs(query: string): Promise<Song[]> {
-  const response = JSON.parse(await request('cloudsearch/pc?type=1&limit=30&s=' + encodeURIComponent(query))) as SearchResult
+  const response = JSON.parse(await requestApi('cloudsearch/pc?type=1&limit=30&s=' + encodeURIComponent(query))) as SearchResult
   const rawList = response.result?.songs ?? []
   const songs: Song[] = []
   for (let i = 0; i < rawList.length; i++) {
@@ -249,8 +596,69 @@ export async function searchSongs(query: string): Promise<Song[]> {
   return songs
 }
 
+export async function searchArtists(query: string): Promise<Artist[]> {
+  const response = JSON.parse(await requestApi('cloudsearch/pc?type=100&limit=24&s=' + encodeURIComponent(query))) as SearchResult
+  const rawList = response.result?.artists ?? []
+  const artists: Artist[] = []
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i]
+    if (!item.id || !item.name) continue
+    artists.push({
+      id: item.id,
+      name: item.name,
+      cover: mediaUrl(item.picUrl ?? item.img1v1Url ?? '', 240),
+      description: item.briefDesc ?? ''
+    })
+  }
+  return artists
+}
+
+export async function searchPlaylists(query: string): Promise<PlaylistSummary[]> {
+  const response = JSON.parse(await requestApi('cloudsearch/pc?type=1000&limit=24&s=' + encodeURIComponent(query))) as SearchResult
+  const rawList = response.result?.playlists ?? []
+  const list: PlaylistSummary[] = []
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i]
+    if (!item.id || !item.name) continue
+    list.push({
+      id: item.id,
+      name: item.name,
+      cover: mediaUrl(item.coverImgUrl ?? '', 360),
+      subtitle: `${item.trackCount ?? 0} 首 · ${formatPlayCount(item.playCount ?? 0)} 次播放`,
+      playCount: item.playCount ?? 0
+    })
+  }
+  return list
+}
+
+export async function fetchArtistDetail(id: number): Promise<ArtistDetail> {
+  const profilePromise = requestApi('v1/artist/' + id)
+    .then((raw: string) => JSON.parse(raw) as ArtistProfileResponse)
+    .catch((): ArtistProfileResponse => ({}))
+  const topPromise = requestApi('artist/top/song?id=' + id)
+    .then((raw: string) => JSON.parse(raw) as ArtistTopSongsResponse)
+    .catch((): ArtistTopSongsResponse => ({}))
+
+  const profile = await profilePromise
+  const top = await topPromise
+  const rawTracks = (top.songs && top.songs.length > 0) ? top.songs : (profile.hotSongs ?? [])
+  const songs: Song[] = []
+  for (let i = 0; i < rawTracks.length; i++) {
+    const normalized = normalizeTrack(rawTracks[i])
+    if (normalized) songs.push(normalized)
+  }
+  const artist = profile.artist
+  return {
+    id: artist?.id ?? id,
+    name: artist?.name ?? '艺人主页',
+    cover: mediaUrl(artist?.picUrl ?? artist?.img1v1Url ?? '', 400),
+    description: (artist?.briefDesc ?? '').replace(/\s+/g, ' ').trim(),
+    songs: songs
+  }
+}
+
 export async function fetchRecommendedPlaylists(limit: number = 12): Promise<PlaylistSummary[]> {
-  const response = JSON.parse(await request('personalized/playlist?limit=' + limit)) as PersonalizedPlaylistResult
+  const response = JSON.parse(await requestApi('personalized/playlist?limit=' + limit)) as PersonalizedPlaylistResult
   const rawList = response.result ?? []
   const playlists: PlaylistSummary[] = []
   for (let i = 0; i < rawList.length; i++) {
@@ -268,7 +676,7 @@ export async function fetchRecommendedPlaylists(limit: number = 12): Promise<Pla
 }
 
 export async function fetchTopCharts(limit: number = 8): Promise<PlaylistSummary[]> {
-  const response = JSON.parse(await request('toplist')) as TopListResult
+  const response = JSON.parse(await requestApi('toplist')) as TopListResult
   const rawList = response.list ?? []
   const charts: PlaylistSummary[] = []
   for (let i = 0; i < rawList.length && charts.length < limit; i++) {
@@ -286,7 +694,7 @@ export async function fetchTopCharts(limit: number = 8): Promise<PlaylistSummary
 }
 
 export async function fetchNewSongs(limit: number = 12): Promise<Song[]> {
-  const response = JSON.parse(await request('personalized/newsong?limit=' + limit)) as NewSongResult
+  const response = JSON.parse(await requestApi('personalized/newsong?limit=' + limit)) as NewSongResult
   const rawList = response.result ?? []
   const songs: Song[] = []
   for (let i = 0; i < rawList.length; i++) {
@@ -301,13 +709,13 @@ export async function fetchNewSongs(limit: number = 12): Promise<Song[]> {
 export async function fetchPlaylistDetail(id: number): Promise<PlaylistDetail> {
   let body: RawPlaylistBody | undefined = undefined
   try {
-    const v6 = JSON.parse(await request('v6/playlist/detail?id=' + id)) as PlaylistDetailV6Result
+    const v6 = JSON.parse(await requestApi('v6/playlist/detail?id=' + id)) as PlaylistDetailV6Result
     body = v6.playlist
   } catch {
     body = undefined
   }
   if (!body || !body.tracks || body.tracks.length === 0) {
-    const fallback = JSON.parse(await request('playlist/detail?id=' + id)) as PlaylistDetailV6Result
+    const fallback = JSON.parse(await requestApi('playlist/detail?id=' + id)) as PlaylistDetailV6Result
     body = fallback.result ?? fallback.playlist ?? body
   }
   const rawTracks = body?.tracks ?? []
@@ -325,12 +733,218 @@ export async function fetchPlaylistDetail(id: number): Promise<PlaylistDetail> {
   }
 }
 
-export async function songUrl(id: number): Promise<string> {
-  const high = JSON.parse(await request('song/enhance/player/url?br=320000&ids=%5B' + id + '%5D')) as StreamResult
-  const highUrl = mediaUrl(high.data?.[0]?.url ?? '')
-  if (highUrl) return highUrl
-  const standard = JSON.parse(await request('song/enhance/player/url?br=128000&ids=%5B' + id + '%5D')) as StreamResult
-  return mediaUrl(standard.data?.[0]?.url ?? '')
+// --- Stream & Audio Quality Resolution ---
+
+function parseReturnedQuality(level: string | undefined, br: number | undefined, requested: AudioQuality): AudioQuality {
+  if (level === 'hires' || level === 'jyeffect' || level === 'sky' || level === 'jymaster') return 'hires'
+  if (level === 'lossless') return 'lossless'
+  if (level === 'exhigh') return 'exhigh'
+  if (level === 'standard') return 'standard'
+  if ((br ?? 0) >= 700000) return 'lossless'
+  if ((br ?? 0) >= 256000) return 'exhigh'
+  if ((br ?? 0) > 0) return 'standard'
+  return requested
+}
+
+function qualityBitrate(quality: AudioQuality): number {
+  for (let i = 0; i < QUALITY_OPTIONS.length; i++) {
+    if (QUALITY_OPTIONS[i].key === quality) return QUALITY_OPTIONS[i].bitrate
+  }
+  return 320000
+}
+
+export async function resolveStream(id: number, quality: AudioQuality): Promise<StreamResolution | null> {
+  // Try v1 quality-level endpoint first (supports lossless/hires for authorized accounts).
+  try {
+    const v1Raw = await requestApi(`song/enhance/player/url/v1?encodeType=flac&level=${quality}&ids=%5B${id}%5D`)
+    const v1 = JSON.parse(v1Raw) as StreamResult
+    const entry = v1.data?.[0]
+    const url = mediaUrl(entry?.url ?? '')
+    if (url) {
+      const start = entry?.freeTrialInfo?.start ?? 0
+      const end = entry?.freeTrialInfo?.end ?? 0
+      return {
+        url: url,
+        quality: parseReturnedQuality(entry?.level, entry?.br, quality),
+        isTrial: end > start,
+        trialStartSec: start,
+        trialEndSec: end
+      }
+    }
+  } catch {
+    // Fall through to bitrate endpoint.
+  }
+
+  const bitrates: number[] = quality === 'standard' ? [128000] : [qualityBitrate(quality), 320000, 128000]
+  for (let i = 0; i < bitrates.length; i++) {
+    try {
+      const raw = await requestApi(`song/enhance/player/url?br=${bitrates[i]}&ids=%5B${id}%5D`)
+      const res = JSON.parse(raw) as StreamResult
+      const entry = res.data?.[0]
+      const url = mediaUrl(entry?.url ?? '')
+      if (url) {
+        const start = entry?.freeTrialInfo?.start ?? 0
+        const end = entry?.freeTrialInfo?.end ?? 0
+        return {
+          url: url,
+          quality: parseReturnedQuality(entry?.level, entry?.br, quality),
+          isTrial: end > start,
+          trialStartSec: start,
+          trialEndSec: end
+        }
+      }
+    } catch {
+      // Try lower bitrate.
+    }
+  }
+  return null
+}
+
+// --- AMLL TTML + NetEase Synced Lyrics Engine ---
+
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, '\'')
+    .replace(/&#39;/g, '\'')
+}
+
+function parseTtmlTimestamp(raw: string): number {
+  const clean = raw.trim()
+  if (!clean) return 0
+  if (clean.endsWith('ms')) {
+    const val = parseFloat(clean.slice(0, -2))
+    return Number.isFinite(val) ? Math.round(val) : 0
+  }
+  if (clean.endsWith('s')) {
+    const val = parseFloat(clean.slice(0, -1))
+    return Number.isFinite(val) ? Math.round(val * 1000) : 0
+  }
+  const parts = clean.split(':')
+  if (parts.length === 3) {
+    const h = parseFloat(parts[0])
+    const m = parseFloat(parts[1])
+    const s = parseFloat(parts[2])
+    return Math.round(((h * 3600) + (m * 60) + s) * 1000)
+  }
+  if (parts.length === 2) {
+    const m = parseFloat(parts[0])
+    const s = parseFloat(parts[1])
+    return Math.round(((m * 60) + s) * 1000)
+  }
+  const sec = parseFloat(clean)
+  return Number.isFinite(sec) ? Math.round(sec * 1000) : 0
+}
+
+function attrValue(attrs: string, name: string): string {
+  const pattern = new RegExp(`(?:^|\\s)(?:[\\w-]+:)?${name}\\s*=\\s*["']([^"']*)["']`, 'i')
+  const match = pattern.exec(attrs)
+  return match ? match[1] : ''
+}
+
+function stripTags(raw: string): string {
+  return decodeXmlEntities(raw.replace(/<[^>]+>/g, ''))
+}
+
+function parseTtmlLyrics(xml: string): LyricLine[] {
+  const lines: LyricLine[] = []
+  const pPattern = /<(?:\w+:)?p\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?p>/gi
+  let pMatch: RegExpExecArray | null = pPattern.exec(xml)
+  while (pMatch !== null) {
+    const attrs = pMatch[1]
+    const inner = pMatch[2]
+    const beginRaw = attrValue(attrs, 'begin')
+    if (beginRaw) {
+      const startMs = parseTtmlTimestamp(beginRaw)
+      const endRaw = attrValue(attrs, 'end')
+      const endMs = endRaw ? parseTtmlTimestamp(endRaw) : startMs + 4000
+      const agentRaw = attrValue(attrs, 'agent').toLowerCase()
+      const agent: 'v1' | 'v2' = (agentRaw === 'v2' || agentRaw.endsWith('2')) ? 'v2' : 'v1'
+
+      let translation = ''
+      let romanization = ''
+      const words: LyricWord[] = []
+
+      const spanPattern = /<(?:\w+:)?span\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?span>/gi
+      let spanMatch: RegExpExecArray | null = spanPattern.exec(inner)
+      while (spanMatch !== null) {
+        const sAttrs = spanMatch[1]
+        const sBody = spanMatch[2]
+        const role = attrValue(sAttrs, 'role').toLowerCase()
+        if (role === 'x-translation') {
+          translation = stripTags(sBody).trim()
+        } else if (role === 'x-roman') {
+          romanization = stripTags(sBody).trim()
+        } else if (role !== 'x-bg') {
+          const wBegin = attrValue(sAttrs, 'begin')
+          const wEnd = attrValue(sAttrs, 'end')
+          const wText = stripTags(sBody)
+          if (wBegin && wText.length > 0) {
+            const ws = parseTtmlTimestamp(wBegin)
+            const we = wEnd ? parseTtmlTimestamp(wEnd) : ws + 300
+            words.push({ startMs: ws, endMs: Math.max(we, ws + 60), text: wText })
+          }
+        }
+        spanMatch = spanPattern.exec(inner)
+      }
+
+      let lineText = ''
+      if (words.length > 0) {
+        for (let i = 0; i < words.length; i++) {
+          lineText += words[i].text
+        }
+        lineText = lineText.trim()
+      } else {
+        const withoutExtras = inner.replace(/<(?:\w+:)?span\b[^>]*role\s*=\s*["']x-(?:translation|roman|bg)["'][^>]*>[\s\S]*?<\/(?:\w+:)?span>/gi, '')
+        lineText = stripTags(withoutExtras).trim()
+      }
+
+      if (lineText) {
+        lines.push({
+          timeMs: startMs,
+          endMs: Math.max(endMs, startMs + 500),
+          text: lineText,
+          translation: translation,
+          romanization: romanization,
+          agent: agent,
+          words: words
+        })
+      }
+    }
+    pMatch = pPattern.exec(xml)
+  }
+  lines.sort((a: LyricLine, b: LyricLine) => a.timeMs - b.timeMs)
+  return lines
+}
+
+async function fetchAmllTtml(id: number): Promise<LyricLine[]> {
+  try {
+    const raw = await requestFull(
+      `https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/${id}.ttml`,
+      false,
+      4500
+    )
+    if (raw.body.includes('<tt')) {
+      const parsed = parseTtmlLyrics(raw.body)
+      if (parsed.length > 0) return parsed
+    }
+  } catch {
+    // Fall back to AMLL API endpoint.
+  }
+  try {
+    const apiBox = await requestFull(`https://api.amll.dev/v1/lyrics/get?ncmMusicId=${id}`, false, 6000)
+    const json = JSON.parse(apiBox.body) as AmllApiResponse
+    const xml = json.data?.lyrics ?? ''
+    if (xml.includes('<tt')) {
+      return parseTtmlLyrics(xml)
+    }
+  } catch {
+    // Ignore AMLL network miss.
+  }
+  return []
 }
 
 function parseTimedLrc(raw: string): TimedEntry[] {
@@ -366,36 +980,70 @@ function parseTimedLrc(raw: string): TimedEntry[] {
   return entries
 }
 
-export async function fetchLyrics(id: number): Promise<ParsedLyrics> {
-  const result = JSON.parse(await request('song/lyric?lv=-1&tv=-1&id=' + id)) as LyricResult
+function alignExtras(target: LyricLine[], extras: TimedEntry[], field: 'translation' | 'romanization'): void {
+  if (extras.length === 0) return
+  let cursor = 0
+  for (let i = 0; i < target.length; i++) {
+    const line = target[i]
+    while (cursor < extras.length && extras[cursor].timeMs < line.timeMs - 180) {
+      cursor++
+    }
+    if (cursor < extras.length && Math.abs(extras[cursor].timeMs - line.timeMs) <= 180) {
+      if (field === 'translation' && !line.translation) {
+        line.translation = extras[cursor].text
+      } else if (field === 'romanization' && !line.romanization) {
+        line.romanization = extras[cursor].text
+      }
+      cursor++
+    }
+  }
+}
+
+export async function fetchLyrics(id: number, sourcePref: LyricSourcePref = 'auto'): Promise<ParsedLyrics> {
+  const neteasePromise = requestApi(`song/lyric?lv=-1&tv=-1&rv=-1&id=${id}`)
+    .then((raw: string) => JSON.parse(raw) as LyricResult)
+    .catch((): LyricResult => ({}))
+
+  if (sourcePref === 'auto') {
+    const amllLines = await fetchAmllTtml(id)
+    if (amllLines.length > 0) {
+      const netease = await neteasePromise
+      alignExtras(amllLines, parseTimedLrc(netease.tlyric?.lyric ?? ''), 'translation')
+      alignExtras(amllLines, parseTimedLrc(netease.romalrc?.lyric ?? ''), 'romanization')
+      return {
+        lines: amllLines,
+        plain: '',
+        synced: true,
+        source: 'amll'
+      }
+    }
+  }
+
+  const result = await neteasePromise
   const rawMain = result.lrc?.lyric ?? ''
-  const rawTrans = result.tlyric?.lyric ?? ''
   const mainEntries = parseTimedLrc(rawMain)
-  const transEntries = parseTimedLrc(rawTrans)
 
   if (mainEntries.length > 0) {
     const lines: LyricLine[] = []
-    let transCursor = 0
     for (let i = 0; i < mainEntries.length; i++) {
-      const item = mainEntries[i]
-      let matchedTrans = ''
-      while (transCursor < transEntries.length && transEntries[transCursor].timeMs < item.timeMs - 160) {
-        transCursor++
-      }
-      if (transCursor < transEntries.length && Math.abs(transEntries[transCursor].timeMs - item.timeMs) <= 160) {
-        matchedTrans = transEntries[transCursor].text
-        transCursor++
-      }
+      const nextTime = i + 1 < mainEntries.length ? mainEntries[i + 1].timeMs : mainEntries[i].timeMs + 5000
       lines.push({
-        timeMs: item.timeMs,
-        text: item.text,
-        translation: matchedTrans
+        timeMs: mainEntries[i].timeMs,
+        endMs: Math.max(nextTime, mainEntries[i].timeMs + 500),
+        text: mainEntries[i].text,
+        translation: '',
+        romanization: '',
+        agent: 'v1',
+        words: []
       })
     }
+    alignExtras(lines, parseTimedLrc(result.tlyric?.lyric ?? ''), 'translation')
+    alignExtras(lines, parseTimedLrc(result.romalrc?.lyric ?? ''), 'romanization')
     return {
       lines: lines,
       plain: '',
-      synced: true
+      synced: true,
+      source: 'netease'
     }
   }
 
@@ -403,7 +1051,8 @@ export async function fetchLyrics(id: number): Promise<ParsedLyrics> {
   return {
     lines: [],
     plain: plain || '暂无歌词',
-    synced: false
+    synced: false,
+    source: 'netease'
   }
 }
 

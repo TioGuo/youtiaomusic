@@ -3,6 +3,8 @@ import { window } from '@kit.ArkUI'
 
 export default class EntryAbility extends UIAbility {
   onWindowStageCreate(stage: window.WindowStage): void {
+    AppStorage.setOrCreate('abilityContext', this.context)
+
     stage.loadContent('pages/Index', () => {
       stage.getMainWindow().then((mainWindow: window.Window) => {
         mainWindow.setWindowLayoutFullScreen(true).catch(() => {})
