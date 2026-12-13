@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 extension Color {
   init(hex: UInt32) {
@@ -73,7 +74,7 @@ struct RootShell: View {
     }
     .sheet(isPresented: $model.qrOpen, onDismiss: { model.closeQrLogin() }) {
       QrLoginSheet(model: model)
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.banner)
@@ -209,10 +210,10 @@ struct HomeTab: View {
                     .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                  Text(model.account != nil ? "每日推荐" : "扫码登录网易云")
+                  Text(model.account != nil ? "每日推荐" : "登录网易云音乐")
                     .font(.subheadline.bold())
                     .foregroundStyle(.white)
-                  Text(model.account != nil ? "\(model.dailySongs.count) 首专属日推" : "同步日推、歌单与红心")
+                  Text(model.account != nil ? "\(model.dailySongs.count) 首专属日推" : "验证码 / 网页 / 扫码 / Cookie")
                     .font(.caption2)
                     .foregroundStyle(Color(hex: 0xC6C0D2))
                 }
@@ -1281,30 +1282,166 @@ struct NowPlayingStage: View {
   }
 }
 
-struct QrLoginSheet: View {
-  @ObservedObject var model: Player
+struct NeteaseLoginWebView: UIViewRepresentable {
+  let onCookies: (String) -> Void
 
-  var body: some View {
-    VStack(spacing: 18) {
-      Text("扫码登录网易云音乐").font(.title3.bold()).foregroundStyle(.white)
-      ZStack {
-        RoundedRectangle(cornerRadius: 20).fill(Color.white).frame(width: 216, height: 216)
-        if !model.qrUrl.isEmpty, let img = QrCodeRenderer.render(model.qrUrl) {
-          Image(uiImage: img)
-            .interpolation(.none)
-            .resizable()
-            .frame(width: 192, height: 192)
-        } else {
-          ProgressView().tint(model.palette.accent)
+  func makeCoordinator() -> Coordinator { Coordinator(onCookies: onCookies) }
+
+  func makeUIView(context: Context) -> WKWebView {
+    let config = WKWebViewConfiguration()
+    let webView = WKWebView(frame: .zero, configuration: config)
+    webView.navigationDelegate = context.coordinator
+    if let url = URL(string: "https://y.music.163.com/m/login") {
+      webView.load(URLRequest(url: url))
+    }
+    return webView
+  }
+
+  func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+  final class Coordinator: NSObject, WKNavigationDelegate {
+    let onCookies: (String) -> Void
+    init(onCookies: @escaping (String) -> Void) { self.onCookies = onCookies }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+      webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+        let joined = cookies
+          .filter { $0.domain.contains("music.163.com") }
+          .map { "\($0.name)=\($0.value)" }
+          .joined(separator: "; ")
+        let normalized = Catalog.normalizeAuthCookie(joined)
+        if !normalized.isEmpty {
+          DispatchQueue.main.async { self.onCookies(normalized) }
         }
       }
-      Text(model.qrStatus).font(.subheadline).foregroundStyle(Color(hex: 0xEAE6F2)).multilineTextAlignment(.center)
-      if model.qrExpired {
-        Button("刷新二维码") { model.openQrLogin() }
-          .buttonStyle(.borderedProminent)
-      }
     }
-    .padding(24)
+  }
+}
+
+struct QrLoginSheet: View {
+  @ObservedObject var model: Player
+  private let tabs = ["验证码", "网页", "扫码", "Cookie"]
+
+  var body: some View {
+    VStack(spacing: 14) {
+      Text("登录网易云音乐").font(.title3.bold()).foregroundStyle(.white)
+
+      HStack(spacing: 6) {
+        ForEach(Array(tabs.enumerated()), id: \.offset) { idx, label in
+          Button { model.switchLoginTab(idx) } label: {
+            Text(label)
+              .font(.caption.bold())
+              .foregroundStyle(model.loginTab == idx ? Color(hex: 0x141018) : Color(hex: 0xE6E2EE))
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 8)
+              .background(model.loginTab == idx ? model.palette.accent : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+          }
+        }
+      }
+
+      if model.loginTab == 0 {
+        VStack(spacing: 12) {
+          TextField("输入 11 位中国大陆手机号", text: $model.phoneInput)
+            .keyboardType(.phonePad)
+            .padding(12)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+          HStack(spacing: 8) {
+            TextField("短信验证码", text: $model.captchaInput)
+              .keyboardType(.numberPad)
+              .padding(12)
+              .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            Button(model.smsCooldown > 0 ? "\(model.smsCooldown)s" : "获取验证码") {
+              model.requestSmsCode()
+            }
+            .disabled(model.smsCooldown > 0 || model.loginBusy)
+            .font(.caption.bold())
+            .foregroundStyle(Color(hex: 0x141018))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(model.smsCooldown > 0 ? Color.white.opacity(0.2) : model.palette.accent, in: RoundedRectangle(cornerRadius: 12))
+          }
+          Button(model.loginBusy ? "正在登录…" : "验证码登录") { model.submitSmsLogin() }
+            .disabled(model.loginBusy)
+            .font(.subheadline.bold())
+            .foregroundStyle(Color(hex: 0x141018))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(model.palette.accent, in: RoundedRectangle(cornerRadius: 14))
+          Text("若遇滑块验证，可切到「网页」直接完成官方登录")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+      } else if model.loginTab == 1 {
+        VStack(spacing: 10) {
+          NeteaseLoginWebView { cookie in
+            Task { await model.completeLoginWithCookie(cookie) }
+          }
+          .frame(height: 360)
+          .clipShape(RoundedRectangle(cornerRadius: 16))
+
+          Button("我已完成登录 · 同步账号") {
+            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+              let joined = cookies
+                .filter { $0.domain.contains("music.163.com") }
+                .map { "\($0.name)=\($0.value)" }
+                .joined(separator: "; ")
+              let normalized = Catalog.normalizeAuthCookie(joined)
+              Task { @MainActor in
+                if normalized.isEmpty {
+                  model.loginError = "暂未检测到登录状态，请先在网页中完成登录"
+                } else {
+                  await model.completeLoginWithCookie(normalized)
+                }
+              }
+            }
+          }
+          .font(.subheadline.bold())
+          .foregroundStyle(Color(hex: 0x141018))
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 11)
+          .background(model.palette.accent, in: RoundedRectangle(cornerRadius: 14))
+        }
+      } else if model.loginTab == 2 {
+        VStack(spacing: 14) {
+          ZStack {
+            RoundedRectangle(cornerRadius: 20).fill(Color.white).frame(width: 210, height: 210)
+            if !model.qrUrl.isEmpty, let img = QrCodeRenderer.render(model.qrUrl) {
+              Image(uiImage: img)
+                .interpolation(.none)
+                .resizable()
+                .frame(width: 186, height: 186)
+            } else {
+              ProgressView().tint(model.palette.accent)
+            }
+          }
+          Text(model.qrStatus).font(.footnote).foregroundStyle(Color(hex: 0xEAE6F2)).multilineTextAlignment(.center)
+          Button(model.qrExpired ? "刷新二维码" : "重新生成") { model.startQrFlow() }
+            .buttonStyle(.borderedProminent)
+        }
+      } else {
+        VStack(spacing: 12) {
+          TextEditor(text: $model.cookieInput)
+            .frame(height: 110)
+            .padding(8)
+            .scrollContentBackground(.hidden)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+          Text("粘贴 MUSIC_U 值或完整网易云 Cookie").font(.caption2).foregroundStyle(.secondary)
+          Button(model.loginBusy ? "正在验证…" : "导入并登录") { model.submitCookieLogin() }
+            .disabled(model.loginBusy)
+            .font(.subheadline.bold())
+            .foregroundStyle(Color(hex: 0x141018))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(model.palette.accent, in: RoundedRectangle(cornerRadius: 14))
+        }
+      }
+
+      if !model.loginError.isEmpty {
+        Text(model.loginError).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
+      }
+      Spacer()
+    }
+    .padding(20)
   }
 }
 

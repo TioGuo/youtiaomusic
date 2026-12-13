@@ -104,6 +104,19 @@ struct QrCheckResult {
   let nickname: String
 }
 
+struct SmsLoginResult {
+  let ok: Bool
+  let cookie: String
+  let message: String
+}
+
+struct CookieLoginResult {
+  let ok: Bool
+  let cookie: String
+  let account: AccountInfo?
+  let message: String
+}
+
 struct StreamResolution {
   let url: URL
   let quality: AudioQuality
@@ -207,13 +220,51 @@ enum Catalog {
     let setCookie: String
   }
 
-  private static func fetchURL(_ url: URL, includeCookie: Bool = true, timeout: TimeInterval = 12) async throws -> HttpBox {
+  private static let authCookieKeys: Set<String> = ["MUSIC_U", "__csrf", "MUSIC_R_T"]
+
+  static func normalizeAuthCookie(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return "" }
+    var pairs: [String: String] = [:]
+    var order: [String] = []
+    for frag in trimmed.components(separatedBy: CharacterSet(charactersIn: ";\r\n")) {
+      let clean = frag.trimmingCharacters(in: .whitespaces)
+      guard let eq = clean.firstIndex(of: "=") else { continue }
+      let k = String(clean[..<eq]).trimmingCharacters(in: .whitespaces)
+      let v = String(clean[clean.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+      if authCookieKeys.contains(k), !v.isEmpty, pairs[k] == nil {
+        pairs[k] = "\(k)=\(v)"
+        order.append(k)
+      }
+    }
+    if pairs["MUSIC_U"] == nil, !trimmed.contains("="), trimmed.count >= 24, trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
+      pairs["MUSIC_U"] = "MUSIC_U=\(trimmed)"
+      order.append("MUSIC_U")
+    }
+    guard pairs["MUSIC_U"] != nil else { return "" }
+    return order.compactMap { pairs[$0] }.joined(separator: "; ")
+  }
+
+  private static func fetchURL(
+    _ url: URL,
+    includeCookie: Bool = true,
+    timeout: TimeInterval = 12,
+    method: String = "GET",
+    formBody: String? = nil
+  ) async throws -> HttpBox {
     var request = URLRequest(url: url, timeoutInterval: timeout)
+    request.httpMethod = method
     request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
-    request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+    request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
     let cookie = getSessionCookie()
     if includeCookie && !cookie.isEmpty {
-      request.setValue(cookie, forHTTPHeaderField: "Cookie")
+      request.setValue("\(cookie); os=pc; appver=3.1.3.203419", forHTTPHeaderField: "Cookie")
+    } else if !includeCookie && method == "POST" {
+      request.setValue("os=pc; appver=3.1.3.203419", forHTTPHeaderField: "Cookie")
+    }
+    if method == "POST" {
+      request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+      request.httpBody = (formBody ?? "").data(using: .utf8)
     }
     let (data, response) = try await URLSession.shared.data(for: request)
     guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
@@ -224,10 +275,16 @@ enum Catalog {
       let cookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url)
       cookieParts = cookies.map { "\($0.name)=\($0.value)" }
     }
-    return HttpBox(data: data, setCookie: cookieParts.joined(separator: "; "))
+    return HttpBox(data: data, setCookie: normalizeAuthCookie(cookieParts.joined(separator: "; ")))
   }
 
-  private static func fetchJSON(_ path: String, _ params: [String: String] = [:], includeCookie: Bool = true) async throws -> ([String: Any], String) {
+  private static func fetchJSON(
+    _ path: String,
+    _ params: [String: String] = [:],
+    includeCookie: Bool = true,
+    method: String = "GET",
+    formBody: String? = nil
+  ) async throws -> ([String: Any], String) {
     var comps = URLComponents()
     comps.scheme = "https"
     comps.host = "music.163.com"
@@ -236,7 +293,7 @@ enum Catalog {
       comps.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
     }
     guard let target = comps.url else { throw URLError(.badURL) }
-    let box = try await fetchURL(target, includeCookie: includeCookie)
+    let box = try await fetchURL(target, includeCookie: includeCookie, method: method, formBody: formBody)
     let json = (try JSONSerialization.jsonObject(with: box.data) as? [String: Any]) ?? [:]
     return (json, box.setCookie)
   }
@@ -268,10 +325,16 @@ enum Catalog {
     )
   }
 
-  // --- QR Login & Account ---
+  // --- QR, SMS & Cookie Login ---
 
   static func createQrKey() async throws -> String {
-    let (json, _) = try await fetchJSON("login/qrcode/unikey", ["type": "1", "timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"], includeCookie: false)
+    let (json, _) = try await fetchJSON(
+      "login/qrcode/unikey",
+      ["type": "3", "timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+      includeCookie: false,
+      method: "POST",
+      formBody: "type=3"
+    )
     return (json["unikey"] as? String) ?? ""
   }
 
@@ -281,17 +344,83 @@ enum Catalog {
   }
 
   static func checkQrLogin(_ key: String) async throws -> QrCheckResult {
+    let encoded = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
     let (json, cookie) = try await fetchJSON(
       "login/qrcode/client/login",
-      ["type": "1", "key": key, "timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
-      includeCookie: false
+      ["type": "3", "key": key, "timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+      includeCookie: false,
+      method: "POST",
+      formBody: "type=3&key=\(encoded)"
     )
     let code = int64(json["code"])
     let nick = (json["nickname"] as? String) ?? ""
-    if code == 803 { return QrCheckResult(status: "authorized", cookie: cookie, nickname: nick) }
+    if code == 803 {
+      let merged = normalizeAuthCookie("\(cookie);\((json["cookie"] as? String) ?? "")")
+      return QrCheckResult(status: "authorized", cookie: merged, nickname: nick)
+    }
     if code == 802 { return QrCheckResult(status: "scanned", cookie: "", nickname: nick) }
     if code == 800 { return QrCheckResult(status: "expired", cookie: "", nickname: "") }
     return QrCheckResult(status: "waiting", cookie: "", nickname: "")
+  }
+
+  static func sendSmsCaptcha(phone: String) async -> String {
+    let clean = phone.filter(\.isNumber)
+    guard clean.count >= 7 else { return "请输入正确的手机号" }
+    let body = "cellphone=\(clean)&ctcode=86"
+    do {
+      let (json, _) = try await fetchJSON(
+        "sms/captcha/sent",
+        ["cellphone": clean, "ctcode": "86", "timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+        includeCookie: false,
+        method: "POST",
+        formBody: body
+      )
+      if int64(json["code"]) == 200 { return "" }
+      return (json["message"] as? String) ?? (json["msg"] as? String) ?? "验证码发送失败，可切到网页登录"
+    } catch {
+      return "发送失败，请检查网络"
+    }
+  }
+
+  static func loginWithSms(phone: String, captcha: String) async -> SmsLoginResult {
+    let cleanPhone = phone.filter(\.isNumber)
+    let cleanCode = captcha.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard cleanPhone.count >= 7, cleanCode.count >= 4 else {
+      return SmsLoginResult(ok: false, cookie: "", message: "请填写手机号和验证码")
+    }
+    let body = "phone=\(cleanPhone)&countrycode=86&captcha=\(cleanCode)&remember=true&type=1&https=true"
+    do {
+      let (json, cookie) = try await fetchJSON(
+        "login/cellphone",
+        ["timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+        includeCookie: false,
+        method: "POST",
+        formBody: body
+      )
+      if int64(json["code"]) == 200 {
+        let merged = normalizeAuthCookie("\(cookie);\((json["cookie"] as? String) ?? "")")
+        if !merged.isEmpty { return SmsLoginResult(ok: true, cookie: merged, message: "") }
+        return SmsLoginResult(ok: false, cookie: "", message: "未获取到登录凭证，请改用网页登录")
+      }
+      let msg = (json["message"] as? String) ?? (json["msg"] as? String) ?? "验证码登录失败，可切到网页登录"
+      return SmsLoginResult(ok: false, cookie: "", message: msg)
+    } catch {
+      return SmsLoginResult(ok: false, cookie: "", message: "登录请求失败，请检查网络")
+    }
+  }
+
+  static func loginWithCookie(_ rawInput: String) async -> CookieLoginResult {
+    let normalized = normalizeAuthCookie(rawInput)
+    guard !normalized.isEmpty else {
+      return CookieLoginResult(ok: false, cookie: "", account: nil, message: "未识别到有效的 MUSIC_U 凭证")
+    }
+    let previous = getSessionCookie()
+    setSessionCookie(normalized)
+    if let account = try? await fetchAccount() {
+      return CookieLoginResult(ok: true, cookie: normalized, account: account, message: "")
+    }
+    setSessionCookie(previous)
+    return CookieLoginResult(ok: false, cookie: "", account: nil, message: "Cookie 已失效或无法验证账号")
   }
 
   static func fetchAccount() async throws -> AccountInfo? {

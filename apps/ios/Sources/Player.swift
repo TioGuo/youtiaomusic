@@ -13,12 +13,19 @@ final class Player: ObservableObject {
   @Published var librarySegment = 0
   @Published var searchKind: SearchKind = .tracks
 
-  // Account & QR
+  // Account & Multi-method Login
   @Published var account: AccountInfo?
   @Published var qrOpen = false
+  @Published var loginTab = 0
   @Published var qrUrl = ""
   @Published var qrStatus = "正在生成登录二维码…"
   @Published var qrExpired = false
+  @Published var phoneInput = ""
+  @Published var captchaInput = ""
+  @Published var smsCooldown = 0
+  @Published var cookieInput = ""
+  @Published var loginBusy = false
+  @Published var loginError = ""
   @Published var settingsOpen = false
   @Published var dailySongs: [Song] = []
   @Published var userPlaylists: [PlaylistSummary] = []
@@ -238,40 +245,117 @@ final class Player: ObservableObject {
     }
   }
 
-  func openQrLogin() {
+  func openQrLogin(initialTab: Int = 0) {
     settingsOpen = false
     qrOpen = true
+    loginTab = initialTab
+    loginError = ""
+    loginBusy = false
+    if initialTab == 2 { startQrFlow() } else { qrTask?.cancel() }
+  }
+
+  func switchLoginTab(_ tab: Int) {
+    loginTab = tab
+    loginError = ""
+    if tab == 2 { startQrFlow() } else { qrTask?.cancel() }
+  }
+
+  func startQrFlow() {
     qrExpired = false
     qrUrl = ""
     qrStatus = "正在生成登录二维码…"
     qrTask?.cancel()
     qrTask = Task {
       guard let key = try? await Catalog.createQrKey(), !key.isEmpty else {
-        qrStatus = "获取二维码失败，请重试"
-        qrExpired = true
+        self.qrStatus = "获取二维码失败，请重试"
+        self.qrExpired = true
         return
       }
-      qrUrl = Catalog.qrLoginUrl(key)
-      qrStatus = "请用网易云音乐 App 扫码登录"
-      while !Task.isCancelled && qrOpen {
+      self.qrUrl = Catalog.qrLoginUrl(key)
+      self.qrStatus = "请用网易云音乐 App 扫码登录"
+      while !Task.isCancelled && self.qrOpen && self.loginTab == 2 {
         try? await Task.sleep(nanoseconds: 2_200_000_000)
         guard let res = try? await Catalog.checkQrLogin(key) else { continue }
         if res.status == "scanned" {
-          qrStatus = res.nickname.isEmpty ? "已扫码，请在手机确认" : "已扫码（\(res.nickname)），请在手机确认"
+          self.qrStatus = res.nickname.isEmpty ? "已扫码，请在手机确认" : "已扫码（\(res.nickname)），请在手机确认"
         } else if res.status == "expired" {
-          qrStatus = "二维码已过期，点击刷新"
-          qrExpired = true
+          self.qrStatus = "二维码已过期，点击刷新"
+          self.qrExpired = true
           break
         } else if res.status == "authorized" {
-          if !res.cookie.isEmpty {
-            Catalog.setSessionCookie(res.cookie)
-            store.saveCookie(res.cookie)
-          }
-          qrOpen = false
-          await restoreAccount()
-          showBanner(account.map { "欢迎回来，\($0.nickname)" } ?? "登录成功")
+          await self.completeLoginWithCookie(res.cookie)
           break
         }
+      }
+    }
+  }
+
+  func completeLoginWithCookie(_ cookie: String) async {
+    guard !cookie.isEmpty else {
+      loginError = "未获取到登录凭证（MUSIC_U），请改用网页或 Cookie 登录"
+      return
+    }
+    Catalog.setSessionCookie(cookie)
+    store.saveCookie(cookie)
+    await restoreAccount()
+    if let acc = account {
+      closeQrLogin()
+      showBanner("欢迎回来，\(acc.nickname)")
+    } else {
+      loginError = "登录状态校验未通过，请重试"
+    }
+  }
+
+  func requestSmsCode() {
+    guard smsCooldown == 0, !loginBusy else { return }
+    loginError = ""
+    loginBusy = true
+    Task {
+      let err = await Catalog.sendSmsCaptcha(phone: self.phoneInput)
+      self.loginBusy = false
+      if !err.isEmpty {
+        self.loginError = err
+      } else {
+        self.showBanner("验证码已发送，请查收短信")
+        self.smsCooldown = 60
+        while self.smsCooldown > 0 {
+          try? await Task.sleep(nanoseconds: 1_000_000_000)
+          self.smsCooldown -= 1
+        }
+      }
+    }
+  }
+
+  func submitSmsLogin() {
+    guard !loginBusy else { return }
+    loginError = ""
+    loginBusy = true
+    Task {
+      let res = await Catalog.loginWithSms(phone: self.phoneInput, captcha: self.captchaInput)
+      self.loginBusy = false
+      if res.ok && !res.cookie.isEmpty {
+        await self.completeLoginWithCookie(res.cookie)
+      } else {
+        self.loginError = res.message
+      }
+    }
+  }
+
+  func submitCookieLogin() {
+    guard !loginBusy else { return }
+    loginError = ""
+    loginBusy = true
+    Task {
+      let res = await Catalog.loginWithCookie(self.cookieInput)
+      self.loginBusy = false
+      if res.ok, let acc = res.account {
+        self.store.saveCookie(res.cookie)
+        self.account = acc
+        await self.restoreAccount()
+        self.closeQrLogin()
+        self.showBanner("欢迎回来，\(acc.nickname)")
+      } else {
+        self.loginError = res.message
       }
     }
   }
@@ -279,6 +363,7 @@ final class Player: ObservableObject {
   func closeQrLogin() {
     qrTask?.cancel()
     qrOpen = false
+    loginError = ""
   }
 
   func logout() {
