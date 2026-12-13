@@ -206,6 +206,69 @@ export async function checkLogin(id: string): Promise<LoginCheck> {
   return { status: 'authorized', account: nextAccount }
 }
 
+function normalizeRawCookie(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const keys = new Set(['MUSIC_U', '__csrf', 'MUSIC_R_T'])
+  const pairs = new Map<string, string>()
+  for (const fragment of trimmed.split(/[;\r\n]+/)) {
+    const pair = fragment.trim()
+    const separator = pair.indexOf('=')
+    const key = pair.slice(0, separator).trim()
+    const value = pair.slice(separator + 1).trim()
+    if (separator > 0 && keys.has(key) && value && !pairs.has(key)) pairs.set(key, `${key}=${value}`)
+  }
+  if (!pairs.has('MUSIC_U') && !trimmed.includes('=') && trimmed.length >= 24 && !/\s/.test(trimmed)) {
+    pairs.set('MUSIC_U', `MUSIC_U=${trimmed}`)
+  }
+  if (!pairs.get('MUSIC_U')?.slice('MUSIC_U='.length)) return ''
+  return [...pairs.values()].join('; ')
+}
+
+async function authorizeCookie(nextCookie: string, isCurrent: () => boolean): Promise<Account> {
+  const nextAccount = accountOf(bodyOf(await callNetease('user_account', {}, nextCookie), '无法验证该登录会话，请检查后重试。'))
+  if (!isCurrent()) throw new Error('登录状态已更新，请重试。')
+  if (!nextAccount) throw new Error('暂时无法读取登录账号，请重试。')
+  if (!await canStoreSession()) {
+    throw new Error(process.platform === 'linux'
+      ? '请启用并解锁系统密钥环后重新登录。'
+      : '本机加密存储暂不可用，请重试。')
+  }
+  const saved = await saveStoredSession(nextCookie, nextAccount, isCurrent)
+  if (!saved) throw new Error('登录状态已取消，请重试。')
+  cookie = nextCookie
+  account = nextAccount
+  login = null
+  return nextAccount
+}
+
+export async function sendSmsCaptcha(phone: string): Promise<void> {
+  const clean = phone.replace(/\D/g, '')
+  if (clean.length < 7 || clean.length > 15) throw new Error('请输入正确的手机号。')
+  bodyOf(await callNetease('captcha_sent', { phone: clean, ctcode: '86' }), '验证码发送失败，请稍后重试。')
+}
+
+export async function loginWithSms(phone: string, captcha: string): Promise<Account> {
+  const cleanPhone = phone.replace(/\D/g, '')
+  const cleanCaptcha = captcha.trim()
+  if (cleanPhone.length < 7 || cleanCaptcha.length < 4) throw new Error('请填写手机号和验证码。')
+  const generation = ++loginGeneration
+  login = null
+  const response = await callNetease('login_cellphone', { phone: cleanPhone, countrycode: '86', captcha: cleanCaptcha })
+  bodyOf(response, string(record(response.body).message || record(response.body).msg) || '验证码登录失败，请检查验证码或改用扫码登录。')
+  const nextCookie = cookieFrom(response)
+  if (!nextCookie) throw new Error('登录未返回有效凭证，请改用扫码或 Cookie 登录。')
+  return authorizeCookie(nextCookie, () => generation === loginGeneration)
+}
+
+export async function loginWithCookie(rawCookie: string): Promise<Account> {
+  const nextCookie = normalizeRawCookie(rawCookie)
+  if (!nextCookie) throw new Error('未识别到有效的 MUSIC_U 凭证。')
+  const generation = ++loginGeneration
+  login = null
+  return authorizeCookie(nextCookie, () => generation === loginGeneration)
+}
+
 export async function cancelLogin(id: string): Promise<void> {
   if (login?.id === id) {
     ++loginGeneration

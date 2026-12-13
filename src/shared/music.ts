@@ -119,6 +119,9 @@ export interface MusicApi {
   beginLogin(): Promise<{ id: string; image: string }>
   checkLogin(id: string): Promise<LoginCheck>
   cancelLogin(id: string): Promise<void>
+  sendSmsCaptcha(phone: string): Promise<void>
+  loginWithSms(phone: string, captcha: string): Promise<Account>
+  loginWithCookie(rawCookie: string): Promise<Account>
   logout(): Promise<void>
   likedIds(): Promise<string[]>
   setLiked(id: string, liked: boolean): Promise<void>
@@ -157,6 +160,9 @@ export const channels = {
   beginLogin: 'music:login-begin',
   checkLogin: 'music:login-check',
   cancelLogin: 'music:login-cancel',
+  sendSmsCaptcha: 'music:login-sms-send',
+  loginWithSms: 'music:login-sms-verify',
+  loginWithCookie: 'music:login-cookie',
   logout: 'music:logout',
   likedIds: 'music:liked-ids',
   setLiked: 'music:set-liked',

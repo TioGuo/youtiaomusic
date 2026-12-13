@@ -15,7 +15,7 @@ import { MemoryCache } from './memory-cache'
 import {
   artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, trackOf, tracksOf, upstreamId,
 } from './netease'
-import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, logout, requireSession, session } from './session'
+import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, loginWithCookie, loginWithSms, logout, requireSession, sendSmsCaptcha, session } from './session'
 
 const rendererFile = join(__dirname, '../renderer/index.html')
 const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
@@ -229,6 +229,18 @@ const endpoints: MusicApi = {
     return checkLogin(id)
   },
   cancelLogin,
+  sendSmsCaptcha(phone) {
+    if (typeof phone !== 'string') throw new Error('请输入有效的手机号。')
+    return sendSmsCaptcha(phone)
+  },
+  loginWithSms(phone, captcha) {
+    if (typeof phone !== 'string' || typeof captcha !== 'string') throw new Error('请输入手机号和验证码。')
+    return loginWithSms(phone, captcha)
+  },
+  loginWithCookie(rawCookie) {
+    if (typeof rawCookie !== 'string') throw new Error('请输入 Cookie。')
+    return loginWithCookie(rawCookie)
+  },
   async logout() {
     await logout()
     catalogFor(null)
