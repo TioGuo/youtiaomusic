@@ -119,6 +119,30 @@ const SLEEP_OPTIONS: SleepOption[] = [
   { key: 'track', label: '本首后' }
 ]
 
+interface FadeOption {
+  sec: number
+  label: string
+}
+
+const FADE_OPTIONS: FadeOption[] = [
+  { sec: 0, label: '关闭' },
+  { sec: 2, label: '2秒' },
+  { sec: 4, label: '4秒' },
+  { sec: 6, label: '6秒' }
+]
+
+interface SpeedOption {
+  rate: number
+  label: string
+}
+
+const SPEED_OPTIONS: SpeedOption[] = [
+  { rate: 0.75, label: '0.75x' },
+  { rate: 1.0, label: '1.0x' },
+  { rate: 1.25, label: '1.25x' },
+  { rate: 1.5, label: '1.5x' }
+]
+
 const TABS: TabItem[] = [
   { index: 0, label: '首页', icon: $r('sys.symbol.house'), activeIcon: $r('sys.symbol.house_fill') },
   { index: 1, label: '音乐库', icon: $r('sys.symbol.music_note_list'), activeIcon: $r('sys.symbol.music_note_list_fill') }
@@ -235,9 +259,11 @@ struct Index {
   @State private playlistPickerBatch: Song[] = []
   @State private playlistActionBusy: boolean = false
 
-  // Sleep timer
+  // Sleep timer, fade & speed
   @State private sleepMode: string = 'off'
   @State private sleepRemainingSec: number = 0
+  @State private fadeSeconds: number = 2
+  @State private playbackSpeed: number = 1.0
 
   // Cover-derived dynamic theme
   @State private palette: CoverPalette = DEFAULT_PALETTE
@@ -252,6 +278,7 @@ struct Index {
   private qrKey: string = ''
   private bannerTimer: number = -1
   private sleepTimer: number = -1
+  private fadeTimer: number = -1
   private interruptedWhilePlaying: boolean = false
   private consecutivePlayFailures: number = 0
   private lyricClockTimer: number = -1
@@ -291,6 +318,7 @@ struct Index {
       this.bannerTimer = -1
     }
     this.stopSleepTimer()
+    this.stopFadeTimer()
     this.stopLyricClock()
     this.store.closeFd(this.openLocalFd)
     this.openLocalFd = -1
@@ -308,6 +336,7 @@ struct Index {
       this.lyricSourcePref = prefs.lyricSource
       this.showTranslation = prefs.showTranslation
       this.showRomanization = prefs.showRomanization
+      this.fadeSeconds = prefs.fadeSeconds
       this.recentTracks = prefs.recentTracks
       this.likedSongs = prefs.localLikedSongs
       this.syncDownloads(prefs.downloads)
@@ -1560,6 +1589,77 @@ struct Index {
     }
   }
 
+  private async exportDownloadedSong(song: Song): Promise<void> {
+    const item = this.findDownload(song.id)
+    if (item === null) {
+      this.showBanner('未找到本地音频文件')
+      return
+    }
+    const context = AppStorage.get<common.UIAbilityContext>('abilityContext')
+    if (!context) {
+      this.showBanner('当前环境不支持导出')
+      return
+    }
+    try {
+      const ok = await this.store.exportDownloadFile(context, item, `${artistText(song)} - ${song.name}`)
+      if (ok) this.showBanner('已导出音频文件')
+    } catch {
+      this.showBanner('导出失败，请重试')
+    }
+  }
+
+  private stopFadeTimer(): void {
+    if (this.fadeTimer >= 0) {
+      clearInterval(this.fadeTimer)
+      this.fadeTimer = -1
+    }
+  }
+
+  private setFadeSeconds(sec: number): void {
+    this.fadeSeconds = sec
+    this.store.saveString('fadeSeconds', String(sec)).catch(() => {})
+    this.showBanner(sec > 0 ? `平滑淡入淡出：${sec} 秒` : '已关闭淡入淡出')
+  }
+
+  private speedToEnum(rate: number): media.PlaybackSpeed {
+    if (rate <= 0.8) return media.PlaybackSpeed.SPEED_FORWARD_0_75_X
+    if (rate >= 1.45) return media.PlaybackSpeed.SPEED_FORWARD_1_50_X
+    if (rate >= 1.2) return media.PlaybackSpeed.SPEED_FORWARD_1_25_X
+    return media.PlaybackSpeed.SPEED_FORWARD_1_00_X
+  }
+
+  private setPlaybackSpeed(rate: number): void {
+    this.playbackSpeed = rate
+    const p = this.player
+    if (p && (p.state === 'prepared' || p.state === 'playing' || p.state === 'paused' || p.state === 'completed')) {
+      try { p.setSpeed(this.speedToEnum(rate)) } catch {}
+    }
+    this.syncSmoothClock(this.elapsedMs, true)
+    this.showBanner(`播放倍速：${rate}x`)
+  }
+
+  private rampVolumeIn(player: media.AVPlayer): void {
+    this.stopFadeTimer()
+    if (this.fadeSeconds <= 0) {
+      try { player.setVolume(1.0) } catch {}
+      return
+    }
+    const totalMs = Math.min(this.fadeSeconds * 400, 1400)
+    const startWall = Date.now()
+    try { player.setVolume(0.06) } catch {}
+    this.fadeTimer = setInterval(() => {
+      if (this.player !== player || player.state !== 'playing') {
+        this.stopFadeTimer()
+        return
+      }
+      const ratio = Math.min(1, (Date.now() - startWall) / totalMs)
+      try { player.setVolume(0.06 + 0.94 * ratio) } catch {}
+      if (ratio >= 1) {
+        this.stopFadeTimer()
+      }
+    }, 50)
+  }
+
   private stopSleepTimer(): void {
     if (this.sleepTimer >= 0) {
       clearInterval(this.sleepTimer)
@@ -1795,7 +1895,10 @@ struct Index {
             this.stopLyricClock()
             return
           }
-          const projected = Math.min(Math.max(this.duration, 1), this.lyricAnchorMs + Math.max(0, Date.now() - this.lyricAnchorWall))
+          const projected = Math.min(
+            Math.max(this.duration, 1),
+            this.lyricAnchorMs + Math.max(0, Date.now() - this.lyricAnchorWall) * this.playbackSpeed
+          )
           this.smoothElapsedMs = projected
           this.syncLyricCursor(projected)
         }, 16)
@@ -2030,6 +2133,14 @@ struct Index {
         if (!this.seeking) {
           this.seekValue = time
         }
+        if (this.fadeSeconds > 0 && this.playing && this.fadeTimer < 0 && this.duration > this.fadeSeconds * 2000) {
+          const remaining = this.duration - time
+          const windowMs = this.fadeSeconds * 1000
+          if (remaining > 0 && remaining <= windowMs) {
+            const vol = Math.max(0.04, Math.min(1.0, remaining / windowMs))
+            try { player.setVolume(vol) } catch {}
+          }
+        }
         this.syncLyricCursor(time)
       })
       player.on('stateChange', (state: media.AVPlayerState) => {
@@ -2058,10 +2169,18 @@ struct Index {
         if (state === 'prepared') {
           if (player.duration > 0) this.duration = player.duration
           this.bgMedia.updateMetadata(song, this.duration).catch(() => {})
+          if (this.playbackSpeed !== 1.0) {
+            try { player.setSpeed(this.speedToEnum(this.playbackSpeed)) } catch {}
+          }
           if (resumeSeekMs > 0) {
             player.seek(Math.floor(resumeSeekMs))
           }
-          player.play().catch(() => fail())
+          if (this.fadeSeconds > 0) {
+            try { player.setVolume(0.06) } catch {}
+          }
+          player.play().then(() => {
+            this.rampVolumeIn(player)
+          }).catch(() => fail())
         }
         if (state === 'completed') {
           if (this.sleepMode === 'track') {
@@ -2093,6 +2212,7 @@ struct Index {
   }
 
   private pausePlayback(): void {
+    this.stopFadeTimer()
     const player = this.player
     if (player?.state === 'playing') {
       player.pause().catch(() => this.showBanner('暂停失败'))
@@ -2102,7 +2222,9 @@ struct Index {
   private resumePlayback(): void {
     const player = this.player
     if (player?.state === 'paused' || player?.state === 'completed') {
-      player.play().catch(() => this.showBanner('继续播放失败'))
+      player.play().then(() => {
+        this.rampVolumeIn(player)
+      }).catch(() => this.showBanner('继续播放失败'))
     } else if (this.currentIndex >= 0) {
       this.playAt(this.currentIndex)
     }
@@ -2921,6 +3043,17 @@ struct Index {
                   this.trackRow(song, idx, this.playlistDataSource.getDataList(), true)
                 }
                 .layoutWeight(1)
+                if (this.activePlaylist?.id === -103) {
+                  Column() {
+                    SymbolGlyph($r('sys.symbol.share'))
+                      .fontSize(17)
+                      .fontColor([this.palette.accent])
+                  }
+                  .width(32)
+                  .height(36)
+                  .justifyContent(FlexAlign.Center)
+                  .onClick(() => { this.exportDownloadedSong(song) })
+                }
                 if (this.isActiveCreatedPlaylist() || this.activePlaylist?.id === -103) {
                   Column() {
                     SymbolGlyph($r('sys.symbol.minus_circle'))
@@ -5063,6 +5196,46 @@ struct Index {
                 .borderRadius(14)
                 .backgroundColor(this.showRomanization ? this.palette.accent : '#20FFFFFF')
                 .onClick(() => { this.toggleRomanization() })
+            }
+            .width('100%')
+          }
+
+          // Smooth Fade Section
+          Column({ space: 8 }) {
+            Text('平滑淡入淡出').fontSize(14).fontWeight(FontWeight.Bold).fontColor('#EAE6F2').width('100%')
+            Row({ space: 6 }) {
+              ForEach(FADE_OPTIONS, (opt: FadeOption) => {
+                Text(opt.label)
+                  .fontSize(12)
+                  .fontWeight(this.fadeSeconds === opt.sec ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.fadeSeconds === opt.sec ? '#141018' : '#E8E4F0')
+                  .layoutWeight(1)
+                  .height(34)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(12)
+                  .backgroundColor(this.fadeSeconds === opt.sec ? this.palette.accent : '#20FFFFFF')
+                  .onClick(() => { this.setFadeSeconds(opt.sec) })
+              }, (opt: FadeOption) => 'fd-' + opt.sec)
+            }
+            .width('100%')
+          }
+
+          // Playback Speed Section
+          Column({ space: 8 }) {
+            Text('播放倍速').fontSize(14).fontWeight(FontWeight.Bold).fontColor('#EAE6F2').width('100%')
+            Row({ space: 6 }) {
+              ForEach(SPEED_OPTIONS, (opt: SpeedOption) => {
+                Text(opt.label)
+                  .fontSize(12)
+                  .fontWeight(this.playbackSpeed === opt.rate ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.playbackSpeed === opt.rate ? '#141018' : '#E8E4F0')
+                  .layoutWeight(1)
+                  .height(34)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(12)
+                  .backgroundColor(this.playbackSpeed === opt.rate ? this.palette.accent : '#20FFFFFF')
+                  .onClick(() => { this.setPlaybackSpeed(opt.rate) })
+              }, (opt: SpeedOption) => 'sp-' + opt.rate)
             }
             .width('100%')
           }

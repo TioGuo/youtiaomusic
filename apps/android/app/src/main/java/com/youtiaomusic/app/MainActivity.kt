@@ -192,9 +192,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var playlistPickerBatch by mutableStateOf<List<Song>>(emptyList())
   var playlistActionBusy by mutableStateOf(false)
 
-  // Sleep timer
+  // Sleep timer, fade & speed
   var sleepMode by mutableStateOf("off")
   var sleepRemainingSec by mutableIntStateOf(0)
+  var fadeSeconds by mutableIntStateOf(2)
+  var playbackSpeed by mutableFloatStateOf(1f)
 
   private var playJob: Job? = null
   private var lyricJob: Job? = null
@@ -203,6 +205,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   private var qrJob: Job? = null
   private var bannerJob: Job? = null
   private var sleepJob: Job? = null
+  private var fadeJob: Job? = null
   private var consecutiveFailures = 0
 
   init {
@@ -213,6 +216,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     lyricSourcePref = prefs.lyricSource
     showTranslation = prefs.showTranslation
     showRomanization = prefs.showRomanization
+    fadeSeconds = prefs.fadeSeconds
     recentTracks = prefs.recentTracks
     likedSongs = prefs.localLikedSongs
     likedIds = prefs.localLikedSongs.map { it.id }.toSet()
@@ -250,6 +254,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
           playing = ctrl.isPlaying
           elapsedMs = ctrl.currentPosition.coerceAtLeast(0L)
           if (ctrl.duration > 0L) durationMs = ctrl.duration
+          if (fadeSeconds > 0 && playing && fadeJob?.isActive != true && durationMs > fadeSeconds * 2000L) {
+            val remaining = durationMs - elapsedMs
+            val windowMs = fadeSeconds * 1000L
+            if (remaining in 1L..windowMs) {
+              ctrl.volume = (remaining.toFloat() / windowMs).coerceIn(0.04f, 1f)
+            }
+          }
         }
         delay(if (playing && lyricsSynced && (expanded || lyricsMode)) 16L else 220L)
       }
@@ -811,6 +822,47 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     showBanner("已清空待播队列")
   }
 
+  fun exportDownloadedSong(song: Song) {
+    val item = findDownload(song.id) ?: run { showBanner("未找到本地音频文件"); return }
+    viewModelScope.launch(Dispatchers.IO) {
+      val ok = store.exportDownloadToMusic(item, "${song.artists} - ${song.title}")
+      withContext(Dispatchers.Main) {
+        showBanner(if (ok) "已导出到系统 Music/YoutiaoMusic 目录" else "导出失败")
+      }
+    }
+  }
+
+  fun updateFadeSeconds(sec: Int) {
+    fadeSeconds = sec
+    store.saveFadeSeconds(sec)
+    showBanner(if (sec > 0) "平滑淡入淡出：$sec 秒" else "已关闭淡入淡出")
+  }
+
+  fun updatePlaybackSpeed(rate: Float) {
+    playbackSpeed = rate
+    controller?.setPlaybackSpeed(rate)
+    showBanner("播放倍速：${rate}x")
+  }
+
+  private fun rampVolumeIn(ctrl: MediaController) {
+    fadeJob?.cancel()
+    if (fadeSeconds <= 0) {
+      ctrl.volume = 1f
+      return
+    }
+    val totalMs = (fadeSeconds * 400L).coerceAtMost(1400L)
+    ctrl.volume = 0.06f
+    fadeJob = viewModelScope.launch {
+      val start = System.currentTimeMillis()
+      while (isActive && ctrl.isPlaying) {
+        val ratio = ((System.currentTimeMillis() - start).toFloat() / totalMs).coerceIn(0f, 1f)
+        ctrl.volume = 0.06f + 0.94f * ratio
+        if (ratio >= 1f) break
+        delay(50L)
+      }
+    }
+  }
+
   fun setSleepTimer(mode: String) {
     sleepJob?.cancel()
     sleepMode = mode
@@ -1161,16 +1213,23 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         .setMediaMetadata(meta.build())
         .build()
       ctrl.setMediaItem(item, resumeMs)
+      ctrl.setPlaybackSpeed(playbackSpeed)
+      if (fadeSeconds > 0) ctrl.volume = 0.06f else ctrl.volume = 1f
       ctrl.prepare()
       ctrl.play()
+      rampVolumeIn(ctrl)
     }
   }
 
   fun togglePlay() {
     val ctrl = controller ?: return
-    if (ctrl.isPlaying) ctrl.pause()
-    else if (ctrl.currentMediaItem != null) ctrl.play()
-    else if (currentIndex >= 0) playAt(currentIndex)
+    if (ctrl.isPlaying) {
+      fadeJob?.cancel()
+      ctrl.pause()
+    } else if (ctrl.currentMediaItem != null) {
+      ctrl.play()
+      rampVolumeIn(ctrl)
+    } else if (currentIndex >= 0) playAt(currentIndex)
   }
 
   fun seekTo(ms: Long) {
@@ -1735,6 +1794,11 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
           Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
               TrackRow(song, idx, visibleTracks, showIndex = true, model = model, accent = accent)
+            }
+            if (detail.id == -103L) {
+              IconButton(onClick = { model.exportDownloadedSong(song) }, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.IosShare, null, tint = accent, modifier = Modifier.size(17.dp))
+              }
             }
             if (model.isActiveCreatedPlaylist() || detail.id == -103L) {
               IconButton(onClick = { model.removeSongFromActivePlaylist(song) }, modifier = Modifier.size(34.dp)) {
@@ -3137,6 +3201,32 @@ private fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
           contentAlignment = Alignment.Center
         ) {
           Text(if (model.showRomanization) "罗马音：开" else "罗马音：关", color = if (model.showRomanization) Color(0xFF141018) else Color.White, fontSize = 12.sp)
+        }
+      }
+
+      Text("平滑淡入淡出", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(0 to "关闭", 2 to "2秒", 4 to "4秒", 6 to "6秒").forEach { (sec, label) ->
+          val active = model.fadeSeconds == sec
+          Box(
+            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.updateFadeSeconds(sec) }.padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+
+      Text("播放倍速", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(0.75f to "0.75x", 1.0f to "1.0x", 1.25f to "1.25x", 1.5f to "1.5x").forEach { (rate, label) ->
+          val active = model.playbackSpeed == rate
+          Box(
+            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.updatePlaybackSpeed(rate) }.padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
         }
       }
 

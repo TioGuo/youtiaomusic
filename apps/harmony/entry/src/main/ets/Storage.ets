@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
-import { fileIo } from '@kit.CoreFileKit'
+import { fileIo, picker } from '@kit.CoreFileKit'
 import { http } from '@kit.NetworkKit'
 import { AudioQuality, DownloadedItem, LyricSourcePref, ParsedLyrics, Song } from './Catalog'
 
@@ -21,6 +21,7 @@ export interface UserPrefs {
   downloads: DownloadedItem[]
   lastQueue: Song[]
   lastQueueIndex: number
+  fadeSeconds: number
 }
 
 const PREFS_NAME = 'youtiaomusic_store'
@@ -37,7 +38,8 @@ export function defaultUserPrefs(): UserPrefs {
     localLikedSongs: [],
     downloads: [],
     lastQueue: [],
-    lastQueueIndex: -1
+    lastQueueIndex: -1,
+    fadeSeconds: 2
   }
 }
 
@@ -63,6 +65,9 @@ export class LocalStore {
       const downloadsRaw = (await this.pref.get('downloads', '[]')) as string
       const lastQueueRaw = (await this.pref.get('lastQueue', '[]')) as string
       const lastQueueIndexRaw = (await this.pref.get('lastQueueIndex', '-1')) as string
+      const fadeRaw = (await this.pref.get('fadeSeconds', '2')) as string
+      const parsedFade = Number(fadeRaw)
+      const fadeSeconds = (!isNaN(parsedFade) && parsedFade >= 0 && parsedFade <= 6) ? parsedFade : 2
 
       let recentTracks: Song[] = []
       let localLikedSongs: Song[] = []
@@ -107,7 +112,8 @@ export class LocalStore {
         localLikedSongs: localLikedSongs,
         downloads: downloads,
         lastQueue: lastQueue,
-        lastQueueIndex: lastQueueIndex
+        lastQueueIndex: lastQueueIndex,
+        fadeSeconds: fadeSeconds
       }
     } catch {
       return defaultUserPrefs()
@@ -197,6 +203,27 @@ export class LocalStore {
       }
     } catch {
       // Ignore unlink error.
+    }
+  }
+
+  async exportDownloadFile(context: common.UIAbilityContext, item: DownloadedItem, displayName: string): Promise<boolean> {
+    if (!this.fileExists(item.filePath)) return false
+    const ext = item.filePath.toLowerCase().endsWith('.flac') ? 'flac'
+      : item.filePath.toLowerCase().endsWith('.m4a') ? 'm4a' : 'mp3'
+    const safeName = displayName.replace(/[\\/:*?"<>|]/g, '_').trim() || String(item.song.id)
+    const opts = new picker.DocumentSaveOptions()
+    opts.newFileNames = [`${safeName}.${ext}`]
+    const viewPicker = new picker.DocumentViewPicker(context)
+    const uris = await viewPicker.save(opts)
+    if (!uris || uris.length === 0) return false
+    const src = fileIo.openSync(item.filePath, fileIo.OpenMode.READ_ONLY)
+    const dst = fileIo.openSync(uris[0], fileIo.OpenMode.WRITE_ONLY)
+    try {
+      fileIo.copyFileSync(src.fd, dst.fd)
+      return true
+    } finally {
+      try { fileIo.closeSync(src.fd) } catch {}
+      try { fileIo.closeSync(dst.fd) } catch {}
     }
   }
 

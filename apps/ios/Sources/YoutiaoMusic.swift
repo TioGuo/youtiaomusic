@@ -536,6 +536,13 @@ struct PlaylistDetailView: View {
               } else {
                 HStack(spacing: 2) {
                   TrackRow(song: song, index: idx, list: visibleTracks, showIndex: true, model: model)
+                  if detail.id == -103, let exportUrl = model.downloadFileURL(for: song.id) {
+                    ShareLink(item: exportUrl) {
+                      Image(systemName: "square.and.arrow.up")
+                        .foregroundStyle(model.palette.accent)
+                        .frame(width: 30, height: 36)
+                    }
+                  }
                   if model.isActiveCreatedPlaylist() || detail.id == -103 {
                     Button { model.removeSongFromActivePlaylist(song) } label: {
                       Image(systemName: "minus.circle")
@@ -1875,6 +1882,20 @@ struct SettingsSheet: View {
           }
           Toggle("显示译文", isOn: Binding(get: { model.showTranslation }, set: { _ in model.toggleTranslation() }))
           Toggle("显示罗马音", isOn: Binding(get: { model.showRomanization }, set: { _ in model.toggleRomanization() }))
+        }
+        Section("播放体验") {
+          Picker("平滑淡入淡出", selection: Binding(get: { model.fadeSeconds }, set: { model.setFadeSeconds($0) })) {
+            Text("关闭").tag(0)
+            Text("2 秒").tag(2)
+            Text("4 秒").tag(4)
+            Text("6 秒").tag(6)
+          }
+          Picker("播放倍速", selection: Binding(get: { model.playbackSpeed }, set: { model.setPlaybackSpeed($0) })) {
+            Text("0.75x").tag(Float(0.75))
+            Text("1.0x").tag(Float(1.0))
+            Text("1.25x").tag(Float(1.25))
+            Text("1.5x").tag(Float(1.5))
+          }
         }
         Section("定时关闭") {
           Picker(model.sleepTimerBadge().isEmpty ? "定时停止播放" : "剩余 \(model.sleepTimerBadge())", selection: Binding(get: { model.sleepMode }, set: { model.setSleepTimer($0) })) {

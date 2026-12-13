@@ -20,7 +20,8 @@ data class UserPrefs(
   val localLikedSongs: List<Song> = emptyList(),
   val downloads: List<DownloadedItem> = emptyList(),
   val lastQueue: List<Song> = emptyList(),
-  val lastQueueIndex: Int = -1
+  val lastQueueIndex: Int = -1,
+  val fadeSeconds: Int = 2
 )
 
 class LocalStore(private val context: Context) {
@@ -39,7 +40,8 @@ class LocalStore(private val context: Context) {
       .filter { File(it.filePath).exists() }
     val lastQueue = decodeSongs(prefs.getString("lastQueue", "[]").orEmpty())
     val lastIdx = prefs.getInt("lastQueueIndex", -1).takeIf { it in lastQueue.indices } ?: -1
-    return UserPrefs(cookie, playQuality, downloadQuality, lyricSource, showTranslation, showRomanization, recent, liked, downloads, lastQueue, lastIdx)
+    val fadeSec = prefs.getInt("fadeSeconds", 2).coerceIn(0, 6)
+    return UserPrefs(cookie, playQuality, downloadQuality, lyricSource, showTranslation, showRomanization, recent, liked, downloads, lastQueue, lastIdx, fadeSec)
   }
 
   fun saveCookie(value: String) { prefs.edit().putString("cookie", value).apply() }
@@ -54,6 +56,7 @@ class LocalStore(private val context: Context) {
   fun saveLastQueue(songs: List<Song>, index: Int) {
     prefs.edit().putString("lastQueue", encodeSongs(songs)).putInt("lastQueueIndex", index).apply()
   }
+  fun saveFadeSeconds(sec: Int) { prefs.edit().putInt("fadeSeconds", sec).apply() }
 
   suspend fun downloadTrack(song: Song, url: String, quality: AudioQuality): DownloadedItem =
     withContext(Dispatchers.IO) {
@@ -82,6 +85,27 @@ class LocalStore(private val context: Context) {
   fun deleteDownloadFile(path: String) {
     runCatching { File(path).delete() }
   }
+
+  fun exportDownloadToMusic(item: DownloadedItem, displayName: String): Boolean = runCatching {
+    val src = File(item.filePath)
+    if (!src.exists()) return false
+    val ext = src.extension.ifBlank { "mp3" }
+    val safeName = displayName.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().ifBlank { item.song.id }
+    val mime = when (ext.lowercase()) {
+      "flac" -> "audio/flac"
+      "m4a" -> "audio/mp4"
+      else -> "audio/mpeg"
+    }
+    val values = android.content.ContentValues().apply {
+      put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, "$safeName.$ext")
+      put(android.provider.MediaStore.Audio.Media.MIME_TYPE, mime)
+      put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_MUSIC + "/YoutiaoMusic")
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+    resolver.openOutputStream(uri)?.use { out -> src.inputStream().use { it.copyTo(out) } } ?: return false
+    true
+  }.getOrDefault(false)
 
   private fun lyricCacheDir(): File = File(context.cacheDir, "lyrics_cache").apply { mkdirs() }
 

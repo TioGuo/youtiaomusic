@@ -96,9 +96,11 @@ final class Player: ObservableObject {
   @Published var playlistPickerBatch: [Song] = []
   @Published var playlistActionBusy = false
 
-  // Sleep timer
+  // Sleep timer, fade & speed
   @Published var sleepMode = "off"
   @Published var sleepRemainingSec = 0
+  @Published var fadeSeconds = 2
+  @Published var playbackSpeed: Float = 1.0
 
   private let audio = AVPlayer()
   private var loadingTask: Task<Void, Never>?
@@ -108,6 +110,7 @@ final class Player: ObservableObject {
   private var qrTask: Task<Void, Never>?
   private var bannerTask: Task<Void, Never>?
   private var sleepTask: Task<Void, Never>?
+  private var fadeTask: Task<Void, Never>?
   private var consecutiveFailures = 0
   private var clock: Any?
   private var endedObserver: NSObjectProtocol?
@@ -125,6 +128,7 @@ final class Player: ObservableObject {
     lyricSourcePref = prefs.lyricSource
     showTranslation = prefs.showTranslation
     showRomanization = prefs.showRomanization
+    fadeSeconds = prefs.fadeSeconds
     recentTracks = prefs.recentTracks
     likedSongs = prefs.localLikedSongs
     likedIds = Set(prefs.localLikedSongs.map(\.id))
@@ -159,6 +163,13 @@ final class Player: ObservableObject {
         if time.seconds.isFinite { self.elapsed = max(0, time.seconds) }
         if let len = self.audio.currentItem?.duration.seconds, len.isFinite, len > 0 {
           self.duration = len
+        }
+        if self.fadeSeconds > 0 && self.playing && self.fadeTask == nil && self.duration > Double(self.fadeSeconds * 2) {
+          let remaining = self.duration - self.elapsed
+          let window = Double(self.fadeSeconds)
+          if remaining > 0 && remaining <= window {
+            self.audio.volume = Float(max(0.04, min(1.0, remaining / window)))
+          }
         }
       }
     }
@@ -709,6 +720,45 @@ final class Player: ObservableObject {
     showBanner("已清空待播队列")
   }
 
+  func setFadeSeconds(_ sec: Int) {
+    fadeSeconds = sec
+    store.saveFadeSeconds(sec)
+    showBanner(sec > 0 ? "平滑淡入淡出：\(sec) 秒" : "已关闭淡入淡出")
+  }
+
+  func setPlaybackSpeed(_ rate: Float) {
+    playbackSpeed = rate
+    if playing { audio.rate = rate }
+    showBanner("播放倍速：\(rate)x")
+  }
+
+  private func rampVolumeIn() {
+    fadeTask?.cancel()
+    fadeTask = nil
+    guard fadeSeconds > 0 else {
+      audio.volume = 1.0
+      return
+    }
+    let total = min(Double(fadeSeconds) * 0.4, 1.4)
+    audio.volume = 0.06
+    let start = Date()
+    fadeTask = Task {
+      while !Task.isCancelled && self.playing {
+        let ratio = min(1.0, Date().timeIntervalSince(start) / total)
+        self.audio.volume = Float(0.06 + 0.94 * ratio)
+        if ratio >= 1.0 { break }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+      }
+      self.fadeTask = nil
+    }
+  }
+
+  func downloadFileURL(for songId: Int64) -> URL? {
+    guard let item = findDownload(songId) else { return nil }
+    let url = store.fileURL(for: item)
+    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+  }
+
   func setSleepTimer(_ mode: String) {
     sleepTask?.cancel()
     sleepMode = mode
@@ -972,10 +1022,14 @@ final class Player: ObservableObject {
     if audio.currentItem == nil || audio.currentItem?.status == .failed {
       if currentIndex >= 0 { playAt(currentIndex) }
     } else if playing {
+      fadeTask?.cancel()
+      fadeTask = nil
       audio.pause()
     } else {
       if duration > 0 && elapsed >= duration - 0.25 { seek(0) }
       audio.play()
+      if playbackSpeed != 1.0 { audio.rate = playbackSpeed }
+      rampVolumeIn()
     }
   }
 
@@ -1150,7 +1204,10 @@ final class Player: ObservableObject {
       if resumeSeconds > 0 {
         await audio.seek(to: CMTime(seconds: resumeSeconds, preferredTimescale: 600))
       }
+      audio.volume = fadeSeconds > 0 ? 0.06 : 1.0
       audio.play()
+      if playbackSpeed != 1.0 { audio.rate = playbackSpeed }
+      rampVolumeIn()
       updateNowPlayingInfo()
     }
   }

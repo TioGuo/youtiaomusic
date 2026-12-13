@@ -117,6 +117,7 @@ struct UserPrefs {
   var downloads: [DownloadedItem] = []
   var lastQueue: [Song] = []
   var lastQueueIndex: Int = -1
+  var fadeSeconds: Int = 2
 }
 
 final class LocalStore {
@@ -153,6 +154,9 @@ final class LocalStore {
       let idx = defaults.integer(forKey: "yt_lastQueueIdx")
       prefs.lastQueueIndex = list.indices.contains(idx) ? idx : -1
     }
+    if defaults.object(forKey: "yt_fadeSeconds") != nil {
+      prefs.fadeSeconds = max(0, min(6, defaults.integer(forKey: "yt_fadeSeconds")))
+    }
     return prefs
   }
 
@@ -171,6 +175,7 @@ final class LocalStore {
       defaults.set(index, forKey: "yt_lastQueueIdx")
     }
   }
+  func saveFadeSeconds(_ sec: Int) { defaults.set(sec, forKey: "yt_fadeSeconds") }
 
   func downloadTrack(song: Song, url: URL, quality: AudioQuality) async throws -> DownloadedItem {
     var req = URLRequest(url: url, timeoutInterval: 60)
