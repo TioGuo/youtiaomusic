@@ -96,11 +96,20 @@ final class Player: ObservableObject {
   @Published var playlistPickerBatch: [Song] = []
   @Published var playlistActionBusy = false
 
-  // Sleep timer, fade & speed
+  // Sleep timer, fade, speed & theme
   @Published var sleepMode = "off"
   @Published var sleepRemainingSec = 0
   @Published var fadeSeconds = 2
   @Published var playbackSpeed: Float = 1.0
+  @Published var themeMode = "system"
+
+  var preferredColorScheme: ColorScheme? {
+    switch themeMode {
+    case "light": return .light
+    case "dark": return .dark
+    default: return nil
+    }
+  }
 
   private let audio = AVPlayer()
   private var loadingTask: Task<Void, Never>?
@@ -129,6 +138,7 @@ final class Player: ObservableObject {
     showTranslation = prefs.showTranslation
     showRomanization = prefs.showRomanization
     fadeSeconds = prefs.fadeSeconds
+    themeMode = prefs.themeMode
     recentTracks = prefs.recentTracks
     likedSongs = prefs.localLikedSongs
     likedIds = Set(prefs.localLikedSongs.map(\.id))
@@ -730,6 +740,13 @@ final class Player: ObservableObject {
     playbackSpeed = rate
     if playing { audio.rate = rate }
     showBanner("播放倍速：\(rate)x")
+  }
+
+  func setThemeMode(_ mode: String) {
+    themeMode = mode
+    store.saveThemeMode(mode)
+    let label = mode == "light" ? "浅色模式" : (mode == "dark" ? "深色模式" : "跟随系统")
+    showBanner("外观主题：\(label)")
   }
 
   private func rampVolumeIn() {

@@ -16,7 +16,12 @@ data class CoverPalette(
   val glowTop: Color = Color(0xFF4A2438),
   val glowMid: Color = Color(0xFF21121C),
   val glassTint: Color = Color(0xCC281B25),
-  val dockTint: Color = Color(0xE018131C)
+  val dockTint: Color = Color(0xE018131C),
+  val lightAccent: Color = Color(0xFFD63E62),
+  val lightGlowTop: Color = Color(0xFFF7E0E7),
+  val lightGlowMid: Color = Color(0xFFF6F0F3),
+  val lightGlassTint: Color = Color(0xE6FAF6F8),
+  val lightDockTint: Color = Color(0xEEFCFAFC)
 )
 
 object CoverThemeExtractor {
@@ -106,12 +111,47 @@ object CoverThemeExtractor {
     val mg = (green * 0.2f + 10f).coerceIn(0f, 255f).roundToInt()
     val mb = (blue * 0.2f + 14f).coerceIn(0f, 255f).roundToInt()
 
+    var lar = (avg + (red - avg) * 1.32f).coerceIn(0f, 255f)
+    var lag = (avg + (green - avg) * 1.32f).coerceIn(0f, 255f)
+    var lab = (avg + (blue - avg) * 1.32f).coerceIn(0f, 255f)
+    val luma = 0.299f * lar + 0.587f * lag + 0.114f * lab
+    if (luma > 136f) {
+      val s = 126f / luma.coerceAtLeast(1f)
+      lar *= s; lag *= s; lab *= s
+    } else if (luma < 64f) {
+      val b = 76f / luma.coerceAtLeast(1f)
+      lar = (lar * b + 12f).coerceAtMost(220f)
+      lag = (lag * b + 12f).coerceAtMost(220f)
+      lab = (lab * b + 12f).coerceAtMost(220f)
+    }
+
+    val lgr = (red * 0.16f + 255f * 0.84f).coerceIn(0f, 255f).roundToInt()
+    val lgg = (green * 0.16f + 255f * 0.84f).coerceIn(0f, 255f).roundToInt()
+    val lgb = (blue * 0.16f + 255f * 0.84f).coerceIn(0f, 255f).roundToInt()
+
+    val lmr = (red * 0.06f + 246f * 0.94f).coerceIn(0f, 255f).roundToInt()
+    val lmg = (green * 0.06f + 246f * 0.94f).coerceIn(0f, 255f).roundToInt()
+    val lmb = (blue * 0.06f + 248f * 0.94f).coerceIn(0f, 255f).roundToInt()
+
+    val glr = (red * 0.07f + 237f).coerceIn(0f, 255f).roundToInt()
+    val glg = (green * 0.07f + 237f).coerceIn(0f, 255f).roundToInt()
+    val glb = (blue * 0.07f + 239f).coerceIn(0f, 255f).roundToInt()
+
+    val dlr = (red * 0.05f + 242f).coerceIn(0f, 255f).roundToInt()
+    val dlg = (green * 0.05f + 242f).coerceIn(0f, 255f).roundToInt()
+    val dlb = (blue * 0.05f + 244f).coerceIn(0f, 255f).roundToInt()
+
     return CoverPalette(
       accent = Color(ar.coerceIn(0f, 255f).roundToInt(), ag.coerceIn(0f, 255f).roundToInt(), ab.coerceIn(0f, 255f).roundToInt()),
       glowTop = Color(gr, gg, gb),
       glowMid = Color(mr, mg, mb),
       glassTint = Color(gr, gg, gb, 212),
-      dockTint = Color(mr, mg, mb, 232)
+      dockTint = Color(mr, mg, mb, 232),
+      lightAccent = Color(lar.coerceIn(0f, 255f).roundToInt(), lag.coerceIn(0f, 255f).roundToInt(), lab.coerceIn(0f, 255f).roundToInt()),
+      lightGlowTop = Color(lgr, lgg, lgb),
+      lightGlowMid = Color(lmr, lmg, lmb),
+      lightGlassTint = Color(glr, glg, glb, 232),
+      lightDockTint = Color(dlr, dlg, dlb, 240)
     )
   }
 }

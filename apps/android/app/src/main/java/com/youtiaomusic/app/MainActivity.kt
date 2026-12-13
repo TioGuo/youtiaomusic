@@ -24,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -192,11 +194,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var playlistPickerBatch by mutableStateOf<List<Song>>(emptyList())
   var playlistActionBusy by mutableStateOf(false)
 
-  // Sleep timer, fade & speed
+  // Sleep timer, fade, speed & theme
   var sleepMode by mutableStateOf("off")
   var sleepRemainingSec by mutableIntStateOf(0)
   var fadeSeconds by mutableIntStateOf(2)
   var playbackSpeed by mutableFloatStateOf(1f)
+  var themeMode by mutableStateOf("system")
 
   private var playJob: Job? = null
   private var lyricJob: Job? = null
@@ -217,6 +220,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     showTranslation = prefs.showTranslation
     showRomanization = prefs.showRomanization
     fadeSeconds = prefs.fadeSeconds
+    themeMode = prefs.themeMode
     recentTracks = prefs.recentTracks
     likedSongs = prefs.localLikedSongs
     likedIds = prefs.localLikedSongs.map { it.id }.toSet()
@@ -844,6 +848,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     showBanner("播放倍速：${rate}x")
   }
 
+  fun updateThemeMode(mode: String) {
+    themeMode = mode
+    store.saveThemeMode(mode)
+    val label = when (mode) {
+      "light" -> "浅色模式"
+      "dark" -> "深色模式"
+      else -> "跟随系统"
+    }
+    showBanner("外观主题：$label")
+  }
+
   private fun rampVolumeIn(ctrl: MediaController) {
     fadeJob?.cancel()
     if (fadeSeconds <= 0) {
@@ -1253,19 +1268,126 @@ private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_
   else -> "晚上好"
 }
 
+private val LocalIsDarkTheme = compositionLocalOf { true }
+
+private val LIGHT_COLOR_MAP: Map<Color, Color> = mapOf(
+  Color(0xFF0B0A0E) to Color(0xFFF6F6F7),
+  Color(0xFF0A090E) to Color(0xFFF3F2F6),
+  Color(0xFF14121A) to Color(0xFFFFFFFF),
+  Color(0xCC0B0A0E) to Color(0xD0F6F6F7),
+  Color(0xF50B0A0E) to Color(0xF6F6F6F7),
+  Color.White to Color(0xFF16161A),
+  Color(0xFFF7F5FA) to Color(0xFF16161A),
+  Color(0xFFF6F3FB) to Color(0xFF16161A),
+  Color(0xFFF2EFF7) to Color(0xFF1A1820),
+  Color(0xFFECE8F3) to Color(0xFF1C1A24),
+  Color(0xFFEAE6F2) to Color(0xFF1C1A24),
+  Color(0xFFE8E4F0) to Color(0xFF201E28),
+  Color(0xFFE7E3EF) to Color(0xFF201E28),
+  Color(0xFFE6E2EE) to Color(0xFF22202A),
+  Color(0xFFDFDAE8) to Color(0xFF2A2734),
+  Color(0xFFDCE5F5) to Color(0xFF283142),
+  Color(0xFFD8D2E2) to Color(0xFF34303F),
+  Color(0xFFD4CEE0) to Color(0xFF3A3646),
+  Color(0xFFD4CEDE) to Color(0xFF3A3646),
+  Color(0xFFCFC9DA) to Color(0xFF4A4656),
+  Color(0xFFCBC5D6) to Color(0xFF504C5C),
+  Color(0xFFC8C2D8) to Color(0xFF524E60),
+  Color(0xFFC6C0D2) to Color(0xFF565262),
+  Color(0xFFC4BED0) to Color(0xFF585464),
+  Color(0xFFB8B2C4) to Color(0xFF5C5868),
+  Color(0xFFB5AFC1) to Color(0xFF605C6C),
+  Color(0xFFB0AAB9) to Color(0xFF625E6E),
+  Color(0xFFA8A2B3) to Color(0xFF666272),
+  Color(0xFF9F99AD) to Color(0xFF6C6878),
+  Color(0xFF9E98AA) to Color(0xFF6E6A7A),
+  Color(0xFF9B95A6) to Color(0xFF706C7C),
+  Color(0xFF9A94A6) to Color(0xFF706C7C),
+  Color(0xFF8E889C) to Color(0xFF7C7889),
+  Color(0xFF8A8694) to Color(0xFF7E7A8A),
+  Color(0xFF8A8497) to Color(0xFF807C8D),
+  Color(0xFF7E788C) to Color(0xFF868292),
+  Color(0xFF7C7689) to Color(0xFF888494),
+  Color(0xFF7A7586) to Color(0xFF8A8696),
+  Color(0xFF7A7488) to Color(0xFF8A8696),
+  Color(0x78FFFFFF) to Color(0x6E16161A),
+  Color(0x70FFFFFF) to Color(0x6816161A),
+  Color(0xFF141018) to Color.White,
+  Color(0x12FFFFFF) to Color(0x0B16161A),
+  Color(0x14FFFFFF) to Color(0x0D16161A),
+  Color(0x16FFFFFF) to Color(0x0E16161A),
+  Color(0x18FFFFFF) to Color(0x0F16161A),
+  Color(0x1AFFFFFF) to Color(0x1116161A),
+  Color(0x1CFFFFFF) to Color(0x1216161A),
+  Color(0x1EFFFFFF) to Color(0x1316161A),
+  Color(0x20FFFFFF) to Color(0x1416161A),
+  Color(0x22FFFFFF) to Color(0x1516161A),
+  Color(0x24FFFFFF) to Color(0x1716161A),
+  Color(0x26FFFFFF) to Color(0x1816161A),
+  Color(0x28FFFFFF) to Color(0x1A16161A),
+  Color(0x2EFFFFFF) to Color(0x1E16161A),
+  Color(0x30FFFFFF) to Color(0x2016161A),
+  Color(0x32FFFFFF) to Color(0x2216161A),
+  Color(0x38FFFFFF) to Color(0x2416161A),
+  Color(0x3CFFFFFF) to Color(0x2616161A),
+  Color(0xFF231F2B) to Color(0xFFE8E6EE),
+  Color(0xFF221E2A) to Color(0xFFE8E6EE),
+  Color(0xFF221E28) to Color(0xFFE8E6EE),
+  Color(0xFF221D2A) to Color(0xFFE8E6EE),
+  Color(0xFF1E1B24) to Color(0xFFEAE8F0),
+  Color(0xF016131D) to Color(0xF7FCFBFC),
+  Color(0xD81A1522) to Color(0xF2FFFFFF),
+  Color(0x80000000) to Color(0x22000000),
+  Color(0xFF5EDB99) to Color(0xFF137D4B),
+  Color(0xFFFF9E9E) to Color(0xFFC62828),
+  Color(0xFFFF8F8F) to Color(0xFFC62828),
+  Color(0xFFFFD180) to Color(0xFFB26A00),
+  Color(0x38FF5252) to Color(0x24D32F2F),
+  Color(0x28FF5252) to Color(0x1FD32F2F),
+  Color(0x28FFB74D) to Color(0x22E69500),
+  Color(0xFF6E2D4C) to Color(0xFFE06D8D)
+)
+
+@Composable
+private fun tc(dark: Color): Color {
+  if (LocalIsDarkTheme.current) return dark
+  return LIGHT_COLOR_MAP[dark] ?: dark
+}
+
 @Composable
 fun YoutiaoApp(model: MusicModel = viewModel()) {
-  val accent by animateColorAsState(model.palette.accent, tween(450), label = "accent")
-  val glowTop by animateColorAsState(model.palette.glowTop, tween(550), label = "glowTop")
-  val glowMid by animateColorAsState(model.palette.glowMid, tween(550), label = "glowMid")
-  val glassTint by animateColorAsState(model.palette.glassTint, tween(450), label = "glassTint")
-  val dockTint by animateColorAsState(model.palette.dockTint, tween(450), label = "dockTint")
+  val systemDark = isSystemInDarkTheme()
+  val isDark = when (model.themeMode) {
+    "light" -> false
+    "dark" -> true
+    else -> systemDark
+  }
+  val activity = LocalContext.current as? ComponentActivity
+  LaunchedEffect(isDark) {
+    activity?.enableEdgeToEdge(
+      statusBarStyle = if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+      navigationBarStyle = if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+    )
+  }
 
-  MaterialTheme(colorScheme = darkColorScheme(primary = accent, background = Color(0xFF0B0A0E), surface = Color(0xFF14121A))) {
+  val accent by animateColorAsState(if (isDark) model.palette.accent else model.palette.lightAccent, tween(450), label = "accent")
+  val glowTop by animateColorAsState(if (isDark) model.palette.glowTop else model.palette.lightGlowTop, tween(550), label = "glowTop")
+  val glowMid by animateColorAsState(if (isDark) model.palette.glowMid else model.palette.lightGlowMid, tween(550), label = "glowMid")
+  val glassTint by animateColorAsState(if (isDark) model.palette.glassTint else model.palette.lightGlassTint, tween(450), label = "glassTint")
+  val dockTint by animateColorAsState(if (isDark) model.palette.dockTint else model.palette.lightDockTint, tween(450), label = "dockTint")
+
+  val scheme = if (isDark) {
+    darkColorScheme(primary = accent, background = Color(0xFF0B0A0E), surface = Color(0xFF14121A))
+  } else {
+    lightColorScheme(primary = accent, background = Color(0xFFF6F6F7), surface = Color(0xFFFFFFFF))
+  }
+
+  CompositionLocalProvider(LocalIsDarkTheme provides isDark) {
+  MaterialTheme(colorScheme = scheme) {
     BoxWithConstraints(
       Modifier
         .fillMaxSize()
-        .background(Color(0xFF0B0A0E))
+        .background(tc(Color(0xFF0B0A0E)))
     ) {
       val isLandscapePhone = maxWidth > maxHeight && maxHeight < 520.dp
       val wide = maxWidth >= 700.dp && maxHeight >= 520.dp
@@ -1301,7 +1423,7 @@ fun YoutiaoApp(model: MusicModel = viewModel()) {
             Modifier
               .width(420.dp)
               .fillMaxHeight()
-              .border(0.8.dp, Color(0x22FFFFFF))
+              .border(0.8.dp, tc(Color(0x22FFFFFF)))
           ) {
             NowPlayingStage(model, accent, glowTop, glowMid, glassTint, dockTint, isSplitPane = true, isLandscapePhone = false)
           }
@@ -1328,14 +1450,15 @@ fun YoutiaoApp(model: MusicModel = viewModel()) {
             .statusBarsPadding()
             .padding(top = 10.dp)
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xD81A1522))
-            .border(0.8.dp, Color(0x38FFFFFF), RoundedCornerShape(20.dp))
+            .background(tc(Color(0xD81A1522)))
+            .border(0.8.dp, tc(Color(0x38FFFFFF)), RoundedCornerShape(20.dp))
             .padding(horizontal = 16.dp, vertical = 9.dp)
         ) {
-          Text(model.banner, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+          Text(model.banner, color = tc(Color.White), fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
       }
     }
+  }
   }
 }
 
@@ -1370,7 +1493,7 @@ private fun MainBrowser(
         .align(Alignment.BottomCenter)
         .fillMaxWidth()
         .height(if (!wide && model.currentSong != null) 204.dp else 132.dp)
-        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC0B0A0E), Color(0xF50B0A0E))))
+        .background(Brush.verticalGradient(listOf(Color.Transparent, tc(Color(0xCC0B0A0E)), tc(Color(0xF50B0A0E)))))
     )
 
     Column(
@@ -1403,23 +1526,23 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
-        Text(greeting(), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(greeting(), color = tc(Color.White), fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (model.account != null) {
           IconButton(
             onClick = { model.settingsOpen = true },
-            modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x1AFFFFFF))
+            modifier = Modifier.size(34.dp).clip(CircleShape).background(tc(Color(0x1AFFFFFF)))
           ) {
             if (model.account?.avatar != null) {
               AsyncImage(model.account!!.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
-              Icon(Icons.Rounded.Settings, null, tint = Color.White, modifier = Modifier.size(18.dp))
+              Icon(Icons.Rounded.Settings, null, tint = tc(Color.White), modifier = Modifier.size(18.dp))
             }
           }
         } else {
           Box(
             Modifier.clip(RoundedCornerShape(16.dp)).background(accent).clickable { model.openQrLogin() }.padding(horizontal = 14.dp, vertical = 7.dp)
           ) {
-            Text("登录", color = Color(0xFF141018), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("登录", color = tc(Color(0xFF141018)), fontSize = 13.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
@@ -1432,14 +1555,14 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
           .padding(horizontal = 20.dp)
           .height(42.dp)
           .clip(RoundedCornerShape(21.dp))
-          .background(Color(0x16FFFFFF))
+          .background(tc(Color(0x16FFFFFF)))
           .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        Icon(Icons.Rounded.Search, null, tint = Color(0xFF9E98AA), modifier = Modifier.size(18.dp))
+        Icon(Icons.Rounded.Search, null, tint = tc(Color(0xFF9E98AA)), modifier = Modifier.size(18.dp))
         Box(Modifier.weight(1f)) {
-          if (model.query.isEmpty()) Text("搜索歌曲、歌手或歌单", color = Color(0xFF8A8497), fontSize = 14.sp)
+          if (model.query.isEmpty()) Text("搜索歌曲、歌手或歌单", color = tc(Color(0xFF8A8497)), fontSize = 14.sp)
           BasicTextField(
             value = model.query,
             onValueChange = {
@@ -1452,7 +1575,7 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
               }
             },
             singleLine = true,
-            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+            textStyle = TextStyle(color = tc(Color.White), fontSize = 14.sp),
             cursorBrush = SolidColor(accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { model.runSearch() }),
@@ -1460,7 +1583,7 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
           )
         }
         if (model.query.isNotEmpty()) {
-          Icon(Icons.Rounded.Cancel, null, tint = Color(0xFF8E889C), modifier = Modifier.size(18.dp).clickable { model.clearSearch() })
+          Icon(Icons.Rounded.Cancel, null, tint = tc(Color(0xFF8E889C)), modifier = Modifier.size(18.dp).clickable { model.clearSearch() })
         }
       }
     }
@@ -1473,14 +1596,14 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
             Box(
               Modifier
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (active) accent else Color(0x1AFFFFFF))
+                .background(if (active) accent else tc(Color(0x1AFFFFFF)))
                 .clickable {
                   model.searchKind = kind
                   model.runSearch()
                 }
                 .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
-              Text(kind.label, color = if (active) Color(0xFF141018) else Color(0xFFE6E2EE), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+              Text(kind.label, color = if (active) tc(Color(0xFF141018)) else tc(Color(0xFFE6E2EE)), fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
           }
         }
@@ -1490,7 +1613,7 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
           Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
         }
         model.searchMessage.isNotEmpty() -> item {
-          Text(model.searchMessage, color = Color(0xFF9E98AA), fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center)
+          Text(model.searchMessage, color = tc(Color(0xFF9E98AA)), fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center)
         }
         model.searchKind == SearchKind.TRACKS && model.songResults.isNotEmpty() -> {
           itemsIndexed(model.songResults, key = { _, s -> "hs-${s.id}" }) { idx, song ->
@@ -1506,9 +1629,9 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-              AsyncImage(artist.cover, null, Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF231F2B)), contentScale = ContentScale.Crop)
-              Text(artist.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
-              Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF7C7689))
+              AsyncImage(artist.cover, null, Modifier.size(48.dp).clip(CircleShape).background(tc(Color(0xFF231F2B))), contentScale = ContentScale.Crop)
+              Text(artist.name, color = tc(Color.White), fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1)
+              Icon(Icons.Rounded.ChevronRight, null, tint = tc(Color(0xFF7C7689)))
             }
           }
         }
@@ -1521,15 +1644,15 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
             ) {
               AsyncImage(pl.cover, null, Modifier.size(50.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
               Column(Modifier.weight(1f)) {
-                Text(pl.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(pl.subtitle, color = Color(0xFF9B95A6), fontSize = 12.sp, maxLines = 1)
+                Text(pl.name, color = tc(Color.White), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(pl.subtitle, color = tc(Color(0xFF9B95A6)), fontSize = 12.sp, maxLines = 1)
               }
-              Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF7C7689))
+              Icon(Icons.Rounded.ChevronRight, null, tint = tc(Color(0xFF7C7689)))
             }
           }
         }
         else -> item {
-          Text("按键盘搜索键开始查找", color = Color(0xFF8A8497), fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center)
+          Text("按键盘搜索键开始查找", color = tc(Color(0xFF8A8497)), fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center)
         }
       }
     } else {
@@ -1543,7 +1666,7 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
             .weight(1f)
             .height(62.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x14FFFFFF))
+            .background(tc(Color(0x14FFFFFF)))
             .clickable { if (model.account != null) model.openDailyPlaylist() else model.openQrLogin() }
             .padding(horizontal = 10.dp),
           verticalAlignment = Alignment.CenterVertically,
@@ -1552,15 +1675,15 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
           if (model.dailySongs.isNotEmpty()) {
             AsyncImage(model.dailySongs.first().cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
           } else {
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x1EFFFFFF)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(tc(Color(0x1EFFFFFF))), contentAlignment = Alignment.Center) {
               Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = accent)
             }
           }
           Column(Modifier.weight(1f)) {
-            Text(if (model.account != null) "每日推荐" else "登录网易云", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+            Text(if (model.account != null) "每日推荐" else "登录网易云", color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
             Text(
               if (model.account != null) "${model.dailySongs.size} 首专属日推" else "同步歌单与红心",
-              color = Color(0xFF9E98AA),
+              color = tc(Color(0xFF9E98AA)),
               fontSize = 11.sp,
               maxLines = 1
             )
@@ -1571,14 +1694,14 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
           Modifier
             .height(62.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (model.heartbeatActive) accent else Color(0x14FFFFFF))
+            .background(if (model.heartbeatActive) accent else tc(Color(0x14FFFFFF)))
             .clickable { model.startHeartbeat() }
             .padding(horizontal = 16.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-          Icon(Icons.Rounded.Favorite, null, tint = if (model.heartbeatActive) Color(0xFF141018) else accent, modifier = Modifier.size(18.dp))
-          Text("心动", color = if (model.heartbeatActive) Color(0xFF141018) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+          Icon(Icons.Rounded.Favorite, null, tint = if (model.heartbeatActive) tc(Color(0xFF141018)) else accent, modifier = Modifier.size(18.dp))
+          Text("心动", color = if (model.heartbeatActive) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -1592,8 +1715,8 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
     } else if (model.homeError.isNotEmpty()) {
       item {
         Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          Text(model.homeError, color = Color(0xFFD4CEDE))
-          Button(onClick = { model.loadHome() }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))) {
+          Text(model.homeError, color = tc(Color(0xFFD4CEDE)))
+          Button(onClick = { model.loadHome() }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tc(Color(0xFF141018)))) {
             Text("重试")
           }
         }
@@ -1608,7 +1731,7 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
       if (model.newSongs.isNotEmpty()) {
         item {
           Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("新歌推荐", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("新歌推荐", color = tc(Color.White), fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text("播放全部", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { model.playFromList(model.newSongs, 0) })
           }
         }
@@ -1626,17 +1749,17 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
 @Composable
 private fun PlaylistShelf(title: String, items: List<PlaylistSummary>, onClick: (PlaylistSummary) -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
+    Text(title, color = tc(Color.White), fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
     LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
       items(items, key = { it.id }) { pl ->
         Column(Modifier.width(142.dp).clickable { onClick(pl) }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
           AsyncImage(
             pl.cover,
             null,
-            Modifier.size(142.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1E1B24)),
+            Modifier.size(142.dp).clip(RoundedCornerShape(14.dp)).background(tc(Color(0xFF1E1B24))),
             contentScale = ContentScale.Crop
           )
-          Text(pl.name, color = Color(0xFFE8E4F0), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(pl.name, color = tc(Color(0xFFE8E4F0)), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
       }
     }
@@ -1652,15 +1775,15 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
   ) {
     item {
       Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconButton(onClick = { model.activePlaylist = null }, modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x38FFFFFF))) {
-          Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White)
+        IconButton(onClick = { model.activePlaylist = null }, modifier = Modifier.size(38.dp).clip(CircleShape).background(tc(Color(0x38FFFFFF)))) {
+          Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = tc(Color.White))
         }
-        Text(detail.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(detail.name, color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (detail.tracks.isNotEmpty()) {
           Box(
             Modifier
               .clip(RoundedCornerShape(16.dp))
-              .background(if (model.playlistSelectMode) accent else Color(0x20FFFFFF))
+              .background(if (model.playlistSelectMode) accent else tc(Color(0x20FFFFFF)))
               .clickable {
                 if (model.playlistSelectMode) model.exitPlaylistSelectMode()
                 else {
@@ -1670,33 +1793,33 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
               }
               .padding(horizontal = 12.dp, vertical = 7.dp)
           ) {
-            Text(if (model.playlistSelectMode) "完成" else "多选", color = if (model.playlistSelectMode) Color(0xFF141018) else Color(0xFFECE8F3), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(if (model.playlistSelectMode) "完成" else "多选", color = if (model.playlistSelectMode) tc(Color(0xFF141018)) else tc(Color(0xFFECE8F3)), fontSize = 13.sp, fontWeight = FontWeight.Medium)
           }
         }
         if (model.isActiveCreatedPlaylist() && !model.playlistSelectMode) {
-          IconButton(onClick = { model.deleteActivePlaylist() }, modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x30FFFFFF))) {
-            Icon(Icons.Rounded.DeleteOutline, null, tint = Color(0xFFFF8F8F))
+          IconButton(onClick = { model.deleteActivePlaylist() }, modifier = Modifier.size(38.dp).clip(CircleShape).background(tc(Color(0x30FFFFFF)))) {
+            Icon(Icons.Rounded.DeleteOutline, null, tint = tc(Color(0xFFFF8F8F)))
           }
         }
       }
     }
     item {
       Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        AsyncImage(detail.cover, null, Modifier.size(190.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF221E2A)), contentScale = ContentScale.Crop)
-        Text(detail.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2)
+        AsyncImage(detail.cover, null, Modifier.size(190.dp).clip(RoundedCornerShape(18.dp)).background(tc(Color(0xFF221E2A))), contentScale = ContentScale.Crop)
+        Text(detail.name, color = tc(Color.White), fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2)
         if (detail.description.isNotEmpty()) {
-          Text(detail.description, color = Color(0xFFB0AAB9), fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(detail.description, color = tc(Color(0xFFB0AAB9)), fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          Button(onClick = { model.playFromList(detail.tracks, 0) }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))) {
+          Button(onClick = { model.playFromList(detail.tracks, 0) }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tc(Color(0xFF141018)))) {
             Icon(Icons.Rounded.PlayArrow, null)
             Spacer(Modifier.width(4.dp))
             Text("播放全部", fontWeight = FontWeight.Bold)
           }
           OutlinedButton(onClick = { model.playFromList(detail.tracks, 0, shuffleStart = true) }) {
-            Icon(Icons.Rounded.Shuffle, null, tint = Color.White)
+            Icon(Icons.Rounded.Shuffle, null, tint = tc(Color.White))
             Spacer(Modifier.width(4.dp))
-            Text("随机播放", color = Color.White)
+            Text("随机播放", color = tc(Color.White))
           }
         }
       }
@@ -1713,25 +1836,25 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
               .padding(horizontal = 16.dp)
               .height(38.dp)
               .clip(RoundedCornerShape(19.dp))
-              .background(Color(0x16FFFFFF))
+              .background(tc(Color(0x16FFFFFF)))
               .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            Icon(Icons.Rounded.Search, null, tint = Color(0xFF9E98AA), modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.Search, null, tint = tc(Color(0xFF9E98AA)), modifier = Modifier.size(16.dp))
             Box(Modifier.weight(1f)) {
-              if (model.playlistFilter.isEmpty()) Text("在 ${detail.tracks.size} 首歌曲中筛选…", color = Color(0xFF8A8497), fontSize = 13.sp)
+              if (model.playlistFilter.isEmpty()) Text("在 ${detail.tracks.size} 首歌曲中筛选…", color = tc(Color(0xFF8A8497)), fontSize = 13.sp)
               BasicTextField(
                 value = model.playlistFilter,
                 onValueChange = { model.playlistFilter = it },
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                textStyle = TextStyle(color = tc(Color.White), fontSize = 13.sp),
                 cursorBrush = SolidColor(accent),
                 modifier = Modifier.fillMaxWidth()
               )
             }
             if (model.playlistFilter.isNotEmpty()) {
-              Icon(Icons.Rounded.Cancel, null, tint = Color(0xFF8E889C), modifier = Modifier.size(16.dp).clickable { model.playlistFilter = "" })
+              Icon(Icons.Rounded.Cancel, null, tint = tc(Color(0xFF8E889C)), modifier = Modifier.size(16.dp).clickable { model.playlistFilter = "" })
             }
           }
         }
@@ -1745,7 +1868,7 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
           ) {
             Text(
               if (model.selectedTrackIds.isNotEmpty()) "已选 ${model.selectedTrackIds.size} 首" else "点击多选",
-              color = Color.White,
+              color = tc(Color.White),
               fontSize = 13.sp,
               fontWeight = FontWeight.Medium,
               modifier = Modifier.weight(1f)
@@ -1756,9 +1879,9 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
             MiniToggle("下载", false, accent) { model.batchDownloadSelected() }
             if (model.isActiveCreatedPlaylist() || detail.id == -103L) {
               Box(
-                Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x28FF5252)).clickable { model.batchRemoveSelected() }.padding(horizontal = 9.dp, vertical = 5.dp)
+                Modifier.clip(RoundedCornerShape(12.dp)).background(tc(Color(0x28FF5252))).clickable { model.batchRemoveSelected() }.padding(horizontal = 9.dp, vertical = 5.dp)
               ) {
-                Text("移出", color = Color(0xFFFF9E9E), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("移出", color = tc(Color(0xFFFF9E9E)), fontSize = 11.sp, fontWeight = FontWeight.Bold)
               }
             }
           }
@@ -1772,7 +1895,7 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
               .fillMaxWidth()
               .padding(horizontal = 12.dp)
               .clip(RoundedCornerShape(12.dp))
-              .background(if (picked) Color(0x20FFFFFF) else Color.Transparent)
+              .background(if (picked) tc(Color(0x20FFFFFF)) else Color.Transparent)
               .clickable { model.toggleTrackSelection(song.id) }
               .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1781,13 +1904,13 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
             Icon(
               if (picked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
               null,
-              tint = if (picked) accent else Color(0xFF7E788C),
+              tint = if (picked) accent else tc(Color(0xFF7E788C)),
               modifier = Modifier.size(20.dp)
             )
-            AsyncImage(song.cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF221E28)), contentScale = ContentScale.Crop)
+            AsyncImage(song.cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(9.dp)).background(tc(Color(0xFF221E28))), contentScale = ContentScale.Crop)
             Column(Modifier.weight(1f)) {
-              Text(song.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-              Text(song.artists, color = Color(0xFF9B95A6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(song.title, color = tc(Color.White), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(song.artists, color = tc(Color(0xFF9B95A6)), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
           }
         } else {
@@ -1802,7 +1925,7 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
             }
             if (model.isActiveCreatedPlaylist() || detail.id == -103L) {
               IconButton(onClick = { model.removeSongFromActivePlaylist(song) }, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.RemoveCircleOutline, null, tint = Color(0xFFFF8F8F), modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.RemoveCircleOutline, null, tint = tc(Color(0xFFFF8F8F)), modifier = Modifier.size(18.dp))
               }
             }
           }
@@ -1821,27 +1944,27 @@ private fun ArtistDetailScreen(model: MusicModel, detail: ArtistDetail, accent: 
   ) {
     item {
       Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconButton(onClick = { model.activeArtist = null }, modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x38FFFFFF))) {
-          Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White)
+        IconButton(onClick = { model.activeArtist = null }, modifier = Modifier.size(38.dp).clip(CircleShape).background(tc(Color(0x38FFFFFF)))) {
+          Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = tc(Color.White))
         }
-        Text(detail.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f))
+        Text(detail.name, color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f))
       }
     }
     item {
       Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AsyncImage(detail.cover, null, Modifier.size(140.dp).clip(CircleShape).background(Color(0xFF221E2A)), contentScale = ContentScale.Crop)
-        Text(detail.name, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        AsyncImage(detail.cover, null, Modifier.size(140.dp).clip(CircleShape).background(tc(Color(0xFF221E2A))), contentScale = ContentScale.Crop)
+        Text(detail.name, color = tc(Color.White), fontSize = 24.sp, fontWeight = FontWeight.Bold)
         if (detail.description.isNotEmpty()) {
-          Text(detail.description, color = Color(0xFFB0AAB9), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+          Text(detail.description, color = tc(Color(0xFFB0AAB9)), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          Button(onClick = { model.playFromList(detail.songs, 0) }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))) {
+          Button(onClick = { model.playFromList(detail.songs, 0) }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tc(Color(0xFF141018)))) {
             Icon(Icons.Rounded.PlayArrow, null)
             Text("播放热门单曲", fontWeight = FontWeight.Bold)
           }
           OutlinedButton(onClick = { model.playFromList(detail.songs, 0, shuffleStart = true) }) {
-            Icon(Icons.Rounded.Shuffle, null, tint = Color.White)
-            Text("随机", color = Color.White)
+            Icon(Icons.Rounded.Shuffle, null, tint = tc(Color.White))
+            Text("随机", color = tc(Color.White))
           }
         }
       }
@@ -1861,7 +1984,7 @@ private fun ArtistDetailScreen(model: MusicModel, detail: ArtistDetail, accent: 
 @Composable
 private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottomPad: androidx.compose.ui.unit.Dp) {
   Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Text("搜索", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+    Text("搜索", color = tc(Color.White), fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
 
     Row(
       Modifier
@@ -1870,14 +1993,14 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
         .height(50.dp)
         .clip(RoundedCornerShape(25.dp))
         .background(glassTint)
-        .border(0.8.dp, Color(0x2EFFFFFF), RoundedCornerShape(25.dp))
+        .border(0.8.dp, tc(Color(0x2EFFFFFF)), RoundedCornerShape(25.dp))
         .padding(start = 14.dp, end = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-      Icon(Icons.Rounded.Search, null, tint = Color(0xFFC4BED0))
+      Icon(Icons.Rounded.Search, null, tint = tc(Color(0xFFC4BED0)))
       Box(Modifier.weight(1f)) {
-        if (model.query.isEmpty()) Text("搜索歌曲、艺人或歌单", color = Color(0xFF8A8497), fontSize = 15.sp)
+        if (model.query.isEmpty()) Text("搜索歌曲、艺人或歌单", color = tc(Color(0xFF8A8497)), fontSize = 15.sp)
         BasicTextField(
           value = model.query,
           onValueChange = {
@@ -1890,7 +2013,7 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
             }
           },
           singleLine = true,
-          textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+          textStyle = TextStyle(color = tc(Color.White), fontSize = 15.sp),
           cursorBrush = SolidColor(accent),
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
           keyboardActions = KeyboardActions(onSearch = { model.runSearch() }),
@@ -1898,7 +2021,7 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
         )
       }
       if (model.query.isNotEmpty()) {
-        Icon(Icons.Rounded.Cancel, null, tint = Color(0xFF8E889C), modifier = Modifier.size(19.dp).clickable {
+        Icon(Icons.Rounded.Cancel, null, tint = tc(Color(0xFF8E889C)), modifier = Modifier.size(19.dp).clickable {
           model.query = ""
           model.songResults = emptyList()
           model.artistResults = emptyList()
@@ -1908,7 +2031,7 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
       Box(
         Modifier.clip(RoundedCornerShape(16.dp)).background(accent).clickable { model.runSearch() }.padding(horizontal = 14.dp, vertical = 7.dp)
       ) {
-        Text("搜索", color = Color(0xFF141018), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("搜索", color = tc(Color(0xFF141018)), fontSize = 13.sp, fontWeight = FontWeight.Bold)
       }
     }
 
@@ -1918,14 +2041,14 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
         Box(
           Modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(if (active) accent else Color(0x20FFFFFF))
+            .background(if (active) accent else tc(Color(0x20FFFFFF)))
             .clickable {
               model.searchKind = kind
               if (model.query.isNotBlank()) model.runSearch()
             }
             .padding(horizontal = 15.dp, vertical = 6.dp)
         ) {
-          Text(kind.label, color = if (active) Color(0xFF141018) else Color(0xFFE6E2EE), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+          Text(kind.label, color = if (active) tc(Color(0xFF141018)) else tc(Color(0xFFE6E2EE)), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -1946,18 +2069,18 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
               Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0x14FFFFFF))
+                .background(tc(Color(0x14FFFFFF)))
                 .clickable { model.openArtist(artist.id, artist.name, artist.cover) }
                 .padding(10.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-              AsyncImage(artist.cover, null, Modifier.size(52.dp).clip(CircleShape).background(Color(0xFF231F2B)), contentScale = ContentScale.Crop)
+              AsyncImage(artist.cover, null, Modifier.size(52.dp).clip(CircleShape).background(tc(Color(0xFF231F2B))), contentScale = ContentScale.Crop)
               Column(Modifier.weight(1f)) {
-                Text(artist.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("查看艺人热门作品", color = Color(0xFF9B95A6), fontSize = 12.sp)
+                Text(artist.name, color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("查看艺人热门作品", color = tc(Color(0xFF9B95A6)), fontSize = 12.sp)
               }
-              Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF8A8497))
+              Icon(Icons.Rounded.ChevronRight, null, tint = tc(Color(0xFF8A8497)))
             }
           }
         }
@@ -1969,7 +2092,7 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
               Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0x14FFFFFF))
+                .background(tc(Color(0x14FFFFFF)))
                 .clickable { model.openPlaylist(pl) }
                 .padding(10.dp),
               verticalAlignment = Alignment.CenterVertically,
@@ -1977,10 +2100,10 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
             ) {
               AsyncImage(pl.cover, null, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
               Column(Modifier.weight(1f)) {
-                Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(pl.subtitle, color = Color(0xFF9B95A6), fontSize = 12.sp, maxLines = 1)
+                Text(pl.name, color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(pl.subtitle, color = tc(Color(0xFF9B95A6)), fontSize = 12.sp, maxLines = 1)
               }
-              Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF8A8497))
+              Icon(Icons.Rounded.ChevronRight, null, tint = tc(Color(0xFF8A8497)))
             }
           }
         }
@@ -1988,21 +2111,21 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
       else -> {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPad), verticalArrangement = Arrangement.spacedBy(16.dp)) {
           if (model.searchMessage.isNotEmpty()) {
-            item { Text(model.searchMessage, color = Color(0xFFD4CEDE), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
+            item { Text(model.searchMessage, color = tc(Color(0xFFD4CEDE)), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
           }
           item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              Text("大家在搜 / 最近搜索", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+              Text("大家在搜 / 最近搜索", color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 16.sp)
               Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 model.recentQueries.forEach { term ->
                   Box(
                     Modifier
                       .clip(RoundedCornerShape(18.dp))
-                      .background(Color(0x1EFFFFFF))
+                      .background(tc(Color(0x1EFFFFFF)))
                       .clickable { model.runSearch(term) }
                       .padding(horizontal = 14.dp, vertical = 7.dp)
                   ) {
-                    Text(term, color = Color(0xFFECE8F3), fontSize = 13.sp)
+                    Text(term, color = tc(Color(0xFFECE8F3)), fontSize = 13.sp)
                   }
                 }
               }
@@ -2010,7 +2133,7 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
           }
           item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-              Text("浏览全部风格", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+              Text("浏览全部风格", color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 18.sp)
               BROWSE_CATEGORIES.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                   pair.forEach { cat ->
@@ -2027,8 +2150,8 @@ private fun SearchTab(model: MusicModel, accent: Color, glassTint: Color, bottom
                         .padding(14.dp)
                     ) {
                       Column {
-                        Text(cat.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text(cat.subtitle, color = Color(0xFFDCE5F5), fontSize = 11.sp, maxLines = 1)
+                        Text(cat.title, color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text(cat.subtitle, color = tc(Color(0xFFDCE5F5)), fontSize = 11.sp, maxLines = 1)
                       }
                     }
                   }
@@ -2055,21 +2178,21 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
   ) {
     item {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("音乐库", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("音乐库", color = tc(Color.White), fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (model.account == null) {
           Box(
             Modifier.clip(RoundedCornerShape(16.dp)).background(accent).clickable { model.openQrLogin() }.padding(horizontal = 14.dp, vertical = 7.dp)
           ) {
-            Text("登录", color = Color(0xFF141018), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("登录", color = tc(Color(0xFF141018)), fontSize = 13.sp, fontWeight = FontWeight.Bold)
           }
         } else {
           Row(
-            Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0x18FFFFFF)).clickable { model.createPlaylistOpen = true }.padding(horizontal = 12.dp, vertical = 7.dp),
+            Modifier.clip(RoundedCornerShape(16.dp)).background(tc(Color(0x18FFFFFF))).clickable { model.createPlaylistOpen = true }.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
           ) {
-            Icon(Icons.Rounded.Add, null, tint = Color(0xFFECE8F3), modifier = Modifier.size(15.dp))
-            Text("新建", color = Color(0xFFECE8F3), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Icon(Icons.Rounded.Add, null, tint = tc(Color(0xFFECE8F3)), modifier = Modifier.size(15.dp))
+            Text("新建", color = tc(Color(0xFFECE8F3)), fontSize = 13.sp, fontWeight = FontWeight.Medium)
           }
           if (model.account?.avatar != null) {
             AsyncImage(model.account!!.avatar, null, Modifier.size(34.dp).clip(CircleShape).clickable { model.settingsOpen = true }, contentScale = ContentScale.Crop)
@@ -2084,7 +2207,7 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
         Modifier
           .fillMaxWidth()
           .clip(RoundedCornerShape(16.dp))
-          .background(Color(0x14FFFFFF))
+          .background(tc(Color(0x14FFFFFF)))
           .clickable {
             if (cloudLiked != null) model.openPlaylist(cloudLiked)
             else model.openVirtualPlaylist(-101L, "我喜欢的音乐", "本机收藏的红心歌曲", model.likedSongs)
@@ -2094,27 +2217,27 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
         horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         Box(
-          Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(accent, Color(0xFF6E2D4C)))),
+          Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(accent, tc(Color(0xFF6E2D4C))))),
           contentAlignment = Alignment.Center
         ) {
           if (cloudLiked?.cover != null) {
             AsyncImage(cloudLiked.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(Color(0x4D000000)))
+            Box(Modifier.fillMaxSize().background(tc(Color(0x4D000000))))
           }
           Icon(Icons.Rounded.Favorite, null, tint = Color.White)
         }
         Column(Modifier.weight(1f)) {
-          Text("我喜欢的音乐", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-          Text(cloudLiked?.subtitle ?: "${model.likedSongs.size} 首本机红心", color = Color(0xFF9E98AA), fontSize = 12.sp)
+          Text("我喜欢的音乐", color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+          Text(cloudLiked?.subtitle ?: "${model.likedSongs.size} 首本机红心", color = tc(Color(0xFF9E98AA)), fontSize = 12.sp)
         }
         Box(
           Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (model.heartbeatActive) accent else Color(0x1CFFFFFF))
+            .background(if (model.heartbeatActive) accent else tc(Color(0x1CFFFFFF)))
             .clickable { model.startHeartbeat() }
             .padding(horizontal = 11.dp, vertical = 6.dp)
         ) {
-          Text("心动", color = if (model.heartbeatActive) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          Text("心动", color = if (model.heartbeatActive) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -2123,7 +2246,7 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
     item {
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-          Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x12FFFFFF)).clickable {
+          Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(12.dp)).background(tc(Color(0x12FFFFFF))).clickable {
             model.openVirtualPlaylist(-102L, "最近播放", "按最近播放时间排序（最多 100 首）", model.recentTracks)
           },
           verticalAlignment = Alignment.CenterVertically,
@@ -2131,30 +2254,30 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
         ) {
           Icon(Icons.Rounded.History, null, tint = accent, modifier = Modifier.size(15.dp))
           Spacer(Modifier.width(5.dp))
-          Text("最近 ${model.recentTracks.size}", color = Color(0xFFE8E4F0), fontSize = 12.sp)
+          Text("最近 ${model.recentTracks.size}", color = tc(Color(0xFFE8E4F0)), fontSize = 12.sp)
         }
         Row(
-          Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x12FFFFFF)).clickable {
+          Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(12.dp)).background(tc(Color(0x12FFFFFF))).clickable {
             model.openVirtualPlaylist(-103L, "离线下载", "已下载到本机的离线曲目", model.downloads.map { it.song })
           },
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.Center
         ) {
-          Icon(Icons.Rounded.DownloadDone, null, tint = Color(0xFF5EDB99), modifier = Modifier.size(15.dp))
+          Icon(Icons.Rounded.DownloadDone, null, tint = tc(Color(0xFF5EDB99)), modifier = Modifier.size(15.dp))
           Spacer(Modifier.width(5.dp))
-          Text("下载 ${model.downloads.size}", color = Color(0xFFE8E4F0), fontSize = 12.sp)
+          Text("下载 ${model.downloads.size}", color = tc(Color(0xFFE8E4F0)), fontSize = 12.sp)
         }
       }
     }
 
     if (created.isNotEmpty()) {
-      item { Text("创建的歌单 (${created.size})", color = Color(0xFFB0AAB9), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
+      item { Text("创建的歌单 (${created.size})", color = tc(Color(0xFFB0AAB9)), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
       items(created, key = { "c-${it.id}" }) { pl ->
         LibraryPlaylistRow(pl) { model.openPlaylist(pl) }
       }
     }
     if (saved.isNotEmpty()) {
-      item { Text("收藏的歌单 (${saved.size})", color = Color(0xFFB0AAB9), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
+      item { Text("收藏的歌单 (${saved.size})", color = tc(Color(0xFFB0AAB9)), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
       items(saved, key = { "s-${it.id}" }) { pl ->
         LibraryPlaylistRow(pl) { model.openPlaylist(pl) }
       }
@@ -2173,12 +2296,12 @@ private fun LibraryPlaylistRow(pl: PlaylistSummary, onClick: () -> Unit) {
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp)
   ) {
-    AsyncImage(pl.cover, null, Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1E1B24)), contentScale = ContentScale.Crop)
+    AsyncImage(pl.cover, null, Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(tc(Color(0xFF1E1B24))), contentScale = ContentScale.Crop)
     Column(Modifier.weight(1f)) {
-      Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      Text(pl.subtitle, color = Color(0xFF9B95A6), fontSize = 12.sp, maxLines = 1)
+      Text(pl.name, color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(pl.subtitle, color = tc(Color(0xFF9B95A6)), fontSize = 12.sp, maxLines = 1)
     }
-    Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF7C7689))
+    Icon(Icons.Rounded.ChevronRight, null, tint = tc(Color(0xFF7C7689)))
   }
 }
 
@@ -2205,7 +2328,7 @@ private fun ColumnScope.TrackListOrEmpty(
 @Composable
 private fun ColumnScope.EmptyBox(text: String) {
   Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 120.dp), contentAlignment = Alignment.Center) {
-    Text(text, color = Color(0xFF9A94A6), fontSize = 15.sp)
+    Text(text, color = tc(Color(0xFF9A94A6)), fontSize = 15.sp)
   }
 }
 
@@ -2216,7 +2339,7 @@ private fun TrackRow(song: Song, index: Int, list: List<Song>, showIndex: Boolea
     Modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(14.dp))
-      .background(if (active) Color(0x1AFFFFFF) else Color.Transparent)
+      .background(if (active) tc(Color(0x1AFFFFFF)) else Color.Transparent)
       .clickable { model.playFromList(list, index) }
       .padding(horizontal = 10.dp, vertical = 7.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -2224,14 +2347,14 @@ private fun TrackRow(song: Song, index: Int, list: List<Song>, showIndex: Boolea
   ) {
     if (showIndex) {
       if (active) Icon(Icons.Rounded.GraphicEq, null, tint = accent, modifier = Modifier.width(36.dp))
-      else Text("${index + 1}", color = Color(0xFF8A8694), fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.width(36.dp), textAlign = TextAlign.Center)
+      else Text("${index + 1}", color = tc(Color(0xFF8A8694)), fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.width(36.dp), textAlign = TextAlign.Center)
     }
-    AsyncImage(song.cover, null, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF221E28)), contentScale = ContentScale.Crop)
+    AsyncImage(song.cover, null, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(tc(Color(0xFF221E28))), contentScale = ContentScale.Crop)
     Column(Modifier.weight(1f)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
           song.title,
-          color = if (active) accent else Color(0xFFF7F5FA),
+          color = if (active) accent else tc(Color(0xFFF7F5FA)),
           fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
           fontSize = 15.sp,
           maxLines = 1,
@@ -2239,25 +2362,25 @@ private fun TrackRow(song: Song, index: Int, list: List<Song>, showIndex: Boolea
           modifier = Modifier.weight(1f, fill = false)
         )
         if (model.findDownload(song.id) != null) {
-          Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF5EDB99), modifier = Modifier.size(14.dp))
+          Icon(Icons.Rounded.CheckCircle, null, tint = tc(Color(0xFF5EDB99)), modifier = Modifier.size(14.dp))
         }
       }
       Text(
         if (song.album.isNotEmpty()) "${song.artists} · ${song.album}" else song.artists,
-        color = Color(0xFF9B95A6),
+        color = tc(Color(0xFF9B95A6)),
         fontSize = 12.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis
       )
     }
     IconButton(onClick = { model.enqueueNext(song) }, modifier = Modifier.size(32.dp)) {
-      Icon(Icons.Rounded.AddCircleOutline, null, tint = Color(0xFF8E889C), modifier = Modifier.size(19.dp))
+      Icon(Icons.Rounded.AddCircleOutline, null, tint = tc(Color(0xFF8E889C)), modifier = Modifier.size(19.dp))
     }
     IconButton(onClick = { model.toggleLike(song) }, modifier = Modifier.size(32.dp)) {
       Icon(
         if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
         null,
-        tint = if (model.isLiked(song.id)) accent else Color(0xFF7A7586),
+        tint = if (model.isLiked(song.id)) accent else tc(Color(0xFF7A7586)),
         modifier = Modifier.size(19.dp)
       )
     }
@@ -2274,7 +2397,7 @@ private fun FloatingMiniPlayer(model: MusicModel, accent: Color, glassTint: Colo
       .height(62.dp)
       .clip(RoundedCornerShape(20.dp))
       .background(glassTint)
-      .border(0.9.dp, Color(0x3CFFFFFF), RoundedCornerShape(20.dp))
+      .border(0.9.dp, tc(Color(0x3CFFFFFF)), RoundedCornerShape(20.dp))
       .clickable { model.expanded = true }
   ) {
     Row(
@@ -2284,20 +2407,20 @@ private fun FloatingMiniPlayer(model: MusicModel, accent: Color, glassTint: Colo
     ) {
       AsyncImage(song.cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
       Column(Modifier.weight(1f)) {
-        Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(song.artists, color = Color(0xFFCBC5D6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(song.title, color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(song.artists, color = tc(Color(0xFFCBC5D6)), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
       IconButton(onClick = { model.toggleLike(song) }, modifier = Modifier.size(34.dp)) {
-        Icon(if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (model.isLiked(song.id)) accent else Color.White, modifier = Modifier.size(20.dp))
+        Icon(if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (model.isLiked(song.id)) accent else tc(Color.White), modifier = Modifier.size(20.dp))
       }
-      IconButton(onClick = { model.togglePlay() }, modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x24FFFFFF))) {
-        Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White)
+      IconButton(onClick = { model.togglePlay() }, modifier = Modifier.size(38.dp).clip(CircleShape).background(tc(Color(0x24FFFFFF)))) {
+        Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = tc(Color.White))
       }
       IconButton(onClick = { model.stepTrack(1) }, modifier = Modifier.size(34.dp)) {
-        Icon(Icons.Rounded.SkipNext, null, tint = Color.White)
+        Icon(Icons.Rounded.SkipNext, null, tint = tc(Color.White))
       }
     }
-    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 14.dp).height(2.5.dp).background(Color(0x1EFFFFFF))) {
+    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 14.dp).height(2.5.dp).background(tc(Color(0x1EFFFFFF)))) {
       Box(Modifier.fillMaxWidth(ratio).fillMaxHeight().background(accent, RoundedCornerShape(2.dp)))
     }
   }
@@ -2315,7 +2438,7 @@ private fun FloatingGlassDock(model: MusicModel, accent: Color, dockTint: Color)
       .height(62.dp)
       .clip(RoundedCornerShape(31.dp))
       .background(dockTint)
-      .border(0.9.dp, Color(0x3CFFFFFF), RoundedCornerShape(31.dp))
+      .border(0.9.dp, tc(Color(0x3CFFFFFF)), RoundedCornerShape(31.dp))
       .padding(6.dp),
     verticalAlignment = Alignment.CenterVertically
   ) {
@@ -2326,7 +2449,7 @@ private fun FloatingGlassDock(model: MusicModel, accent: Color, dockTint: Color)
           .weight(1f)
           .fillMaxHeight()
           .clip(RoundedCornerShape(25.dp))
-          .background(if (active) Color(0x28FFFFFF) else Color.Transparent)
+          .background(if (active) tc(Color(0x28FFFFFF)) else Color.Transparent)
           .clickable {
             model.activeTab = idx
             model.activePlaylist = null
@@ -2335,8 +2458,8 @@ private fun FloatingGlassDock(model: MusicModel, accent: Color, dockTint: Color)
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
       ) {
-        Icon(icon, null, tint = if (active) accent else Color(0xFFCFC9DA), modifier = Modifier.size(21.dp))
-        Text(label, color = if (active) Color.White else Color(0xFFB5AFC1), fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+        Icon(icon, null, tint = if (active) accent else tc(Color(0xFFCFC9DA)), modifier = Modifier.size(21.dp))
+        Text(label, color = if (active) tc(Color.White) else tc(Color(0xFFB5AFC1)), fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
       }
     }
   }
@@ -2420,7 +2543,7 @@ private fun SyncedLyricList(
                 val popScale = 1f + 0.045f * sinP
                 Text(
                   text = w.text,
-                  color = Color.White.copy(alpha = wordAlpha),
+                  color = tc(Color.White).copy(alpha = wordAlpha),
                   fontSize = if (compact) 21.sp else 24.sp,
                   fontWeight = FontWeight.Bold,
                   lineHeight = if (compact) 30.sp else 35.sp,
@@ -2435,7 +2558,7 @@ private fun SyncedLyricList(
           } else {
             Text(
               line.text,
-              color = Color.White,
+              color = tc(Color.White),
               fontSize = if (isCurrent) (if (compact) 21.sp else 24.sp) else (if (compact) 16.sp else 18.sp),
               fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
               lineHeight = if (isCurrent) (if (compact) 30.sp else 34.sp) else (if (compact) 24.sp else 26.sp),
@@ -2444,10 +2567,10 @@ private fun SyncedLyricList(
             )
           }
           if (model.showRomanization && line.romanization.isNotEmpty()) {
-            Text(line.romanization, color = if (isCurrent) Color(0xFFC8C2D8) else Color(0x70FFFFFF), fontSize = 12.sp, textAlign = align, modifier = Modifier.fillMaxWidth())
+            Text(line.romanization, color = if (isCurrent) tc(Color(0xFFC8C2D8)) else tc(Color(0x70FFFFFF)), fontSize = 12.sp, textAlign = align, modifier = Modifier.fillMaxWidth())
           }
           if (model.showTranslation && line.translation.isNotEmpty()) {
-            Text(line.translation, color = if (isCurrent) accent else Color(0x78FFFFFF), fontSize = if (isCurrent) 14.sp else 13.sp, textAlign = align, modifier = Modifier.fillMaxWidth())
+            Text(line.translation, color = if (isCurrent) accent else tc(Color(0x78FFFFFF)), fontSize = if (isCurrent) 14.sp else 13.sp, textAlign = align, modifier = Modifier.fillMaxWidth())
           }
         }
       }
@@ -2479,12 +2602,12 @@ private fun LandscapeNowPlayingContent(
     Column(Modifier.weight(0.54f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         IconButton(onClick = { model.expanded = false }, modifier = Modifier.size(34.dp)) {
-          Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Color(0xFFD8D2E2))
+          Icon(Icons.Rounded.KeyboardArrowDown, null, tint = tc(Color(0xFFD8D2E2)))
         }
         Spacer(Modifier.weight(1f))
         Text(
           if (model.lyricSourcePref == LyricSourcePref.AUTO) (if (model.activeLyricSource == "amll") "AMLL" else "自动") else "网易云",
-          color = if (model.activeLyricSource == "amll") accent else Color(0xFF9E98AA),
+          color = if (model.activeLyricSource == "amll") accent else tc(Color(0xFF9E98AA)),
           fontSize = 11.sp,
           fontWeight = FontWeight.Medium,
           modifier = Modifier.clickable {
@@ -2493,14 +2616,14 @@ private fun LandscapeNowPlayingContent(
         )
         Text(
           "译",
-          color = if (model.showTranslation) accent else Color(0xFF7A7488),
+          color = if (model.showTranslation) accent else tc(Color(0xFF7A7488)),
           fontSize = 12.sp,
           fontWeight = if (model.showTranslation) FontWeight.Bold else FontWeight.Normal,
           modifier = Modifier.clickable { model.toggleTranslation() }.padding(horizontal = 5.dp, vertical = 4.dp)
         )
         Text(
           "音",
-          color = if (model.showRomanization) accent else Color(0xFF7A7488),
+          color = if (model.showRomanization) accent else tc(Color(0xFF7A7488)),
           fontSize = 12.sp,
           fontWeight = if (model.showRomanization) FontWeight.Bold else FontWeight.Normal,
           modifier = Modifier.clickable { model.toggleRomanization() }.padding(horizontal = 5.dp, vertical = 4.dp)
@@ -2512,7 +2635,7 @@ private fun LandscapeNowPlayingContent(
         SyncedLyricList(model, activeIdx, accent, compact = true, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp))
       } else {
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
-          Text(model.plainLyric.ifBlank { "暂无歌词" }, color = Color(0xFFD4CEE0), fontSize = 16.sp, lineHeight = 28.sp)
+          Text(model.plainLyric.ifBlank { "暂无歌词" }, color = tc(Color(0xFFD4CEE0)), fontSize = 16.sp, lineHeight = 28.sp)
         }
       }
     }
@@ -2526,14 +2649,14 @@ private fun LandscapeNowPlayingContent(
         AsyncImage(
           song.cover,
           null,
-          Modifier.size(112.dp).scale(coverScale).clip(RoundedCornerShape(16.dp)).background(Color(0xFF221D2A)),
+          Modifier.size(112.dp).scale(coverScale).clip(RoundedCornerShape(16.dp)).background(tc(Color(0xFF221D2A))),
           contentScale = ContentScale.Crop
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(song.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(song.title, color = tc(Color.White), fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
           Text(
             song.artists,
-            color = Color(0xFFB8B2C4),
+            color = tc(Color(0xFFB8B2C4)),
             fontSize = 13.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -2548,13 +2671,13 @@ private fun LandscapeNowPlayingContent(
             Icon(
               if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
               null,
-              tint = if (model.isLiked(song.id)) accent else Color(0xFFB8B2C4),
+              tint = if (model.isLiked(song.id)) accent else tc(Color(0xFFB8B2C4)),
               modifier = Modifier.size(20.dp).clickable { model.toggleLike(song) }
             )
             Icon(
               Icons.Rounded.PlaylistAdd,
               null,
-              tint = Color(0xFFB8B2C4),
+              tint = tc(Color(0xFFB8B2C4)),
               modifier = Modifier.size(20.dp).clickable { model.openPlaylistPicker(song) }
             )
             if (song.id in model.downloadingIds) {
@@ -2563,12 +2686,12 @@ private fun LandscapeNowPlayingContent(
               Icon(
                 if (model.findDownload(song.id) != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                 null,
-                tint = if (model.findDownload(song.id) != null) Color(0xFF5EDB99) else Color(0xFFB8B2C4),
+                tint = if (model.findDownload(song.id) != null) tc(Color(0xFF5EDB99)) else tc(Color(0xFFB8B2C4)),
                 modifier = Modifier.size(20.dp).clickable { model.downloadSong(song) }
               )
             }
             Box(
-              Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x1AFFFFFF)).clickable { model.qualitySheetOpen = true }.padding(horizontal = 8.dp, vertical = 3.dp)
+              Modifier.clip(RoundedCornerShape(10.dp)).background(tc(Color(0x1AFFFFFF))).clickable { model.qualitySheetOpen = true }.padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
               Text((if (model.isLocalPlayback) "本地 · ${model.actualQuality.label}" else model.actualQuality.label) + " ▾", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
@@ -2582,12 +2705,12 @@ private fun LandscapeNowPlayingContent(
           onValueChange = { dragging = true; dragPos = it },
           valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
           onValueChangeFinished = { model.seekTo(dragPos.toLong()); dragging = false },
-          colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x28FFFFFF))
+          colors = SliderDefaults.colors(thumbColor = tc(Color.White), activeTrackColor = tc(Color.White), inactiveTrackColor = tc(Color(0x28FFFFFF)))
         )
         Row(Modifier.fillMaxWidth()) {
-          Text(Catalog.formatTime(shownPos.toLong()), color = Color(0xFF9E98AA), fontSize = 10.sp)
+          Text(Catalog.formatTime(shownPos.toLong()), color = tc(Color(0xFF9E98AA)), fontSize = 10.sp)
           Spacer(Modifier.weight(1f))
-          Text(Catalog.formatTime(model.durationMs), color = Color(0xFF9E98AA), fontSize = 10.sp)
+          Text(Catalog.formatTime(model.durationMs), color = tc(Color(0xFF9E98AA)), fontSize = 10.sp)
         }
       }
 
@@ -2601,20 +2724,20 @@ private fun LandscapeNowPlayingContent(
               PlayMode.LOOP -> Icons.Rounded.Repeat
             },
             null,
-            tint = if (model.playMode == PlayMode.LOOP && !model.heartbeatActive) Color(0xFF9E98AA) else accent
+            tint = if (model.playMode == PlayMode.LOOP && !model.heartbeatActive) tc(Color(0xFF9E98AA)) else accent
           )
         }
         IconButton(onClick = { model.stepTrack(-1) }, modifier = Modifier.size(44.dp)) {
-          Icon(Icons.Rounded.SkipPrevious, null, tint = Color(0xFFF2EFF7), modifier = Modifier.size(28.dp))
+          Icon(Icons.Rounded.SkipPrevious, null, tint = tc(Color(0xFFF2EFF7)), modifier = Modifier.size(28.dp))
         }
-        IconButton(onClick = { model.togglePlay() }, modifier = Modifier.size(50.dp).clip(CircleShape).background(Color.White)) {
-          Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color(0xFF141018), modifier = Modifier.size(26.dp))
+        IconButton(onClick = { model.togglePlay() }, modifier = Modifier.size(50.dp).clip(CircleShape).background(tc(Color.White))) {
+          Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = tc(Color(0xFF141018)), modifier = Modifier.size(26.dp))
         }
         IconButton(onClick = { model.stepTrack(1) }, modifier = Modifier.size(44.dp)) {
-          Icon(Icons.Rounded.SkipNext, null, tint = Color(0xFFF2EFF7), modifier = Modifier.size(28.dp))
+          Icon(Icons.Rounded.SkipNext, null, tint = tc(Color(0xFFF2EFF7)), modifier = Modifier.size(28.dp))
         }
         IconButton(onClick = { model.queueSheetOpen = true }, modifier = Modifier.size(38.dp)) {
-          Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (model.queueSheetOpen) accent else Color(0xFF9E98AA))
+          Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (model.queueSheetOpen) accent else tc(Color(0xFF9E98AA)))
         }
       }
     }
@@ -2648,7 +2771,7 @@ private fun NowPlayingStage(
   Box(
     Modifier
       .fillMaxSize()
-      .background(Brush.verticalGradient(listOf(glowTop, glowMid, Color(0xFF0A090E))))
+      .background(Brush.verticalGradient(listOf(glowTop, glowMid, tc(Color(0xFF0A090E)))))
   ) {
     if (isLandscapePhone && !isSplitPane && song != null) {
       LandscapeNowPlayingContent(model, song, activeIdx, accent, coverScale)
@@ -2663,8 +2786,8 @@ private fun NowPlayingStage(
     ) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (!isSplitPane) {
-          IconButton(onClick = { model.expanded = false }, modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x32FFFFFF))) {
-            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Color.White)
+          IconButton(onClick = { model.expanded = false }, modifier = Modifier.size(38.dp).clip(CircleShape).background(tc(Color(0x32FFFFFF)))) {
+            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = tc(Color.White))
           }
         } else {
           Spacer(Modifier.size(38.dp))
@@ -2675,7 +2798,7 @@ private fun NowPlayingStage(
             .width(124.dp)
             .height(36.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0x30FFFFFF))
+            .background(tc(Color(0x30FFFFFF)))
             .padding(4.dp)
         ) {
           Box(
@@ -2684,7 +2807,7 @@ private fun NowPlayingStage(
               .width(58.dp)
               .height(28.dp)
               .clip(RoundedCornerShape(14.dp))
-              .background(Color.White)
+              .background(tc(Color.White))
           )
           Row(Modifier.fillMaxSize()) {
             listOf(false to "封面", true to "歌词").forEach { (isLyric, label) ->
@@ -2696,7 +2819,7 @@ private fun NowPlayingStage(
                   .clickable { model.lyricsMode = isLyric },
                 contentAlignment = Alignment.Center
               ) {
-                Text(label, color = if (selected) Color(0xFF141018) else Color(0xFFE7E3EF), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(label, color = if (selected) tc(Color(0xFF141018)) else tc(Color(0xFFE7E3EF)), fontSize = 13.sp, fontWeight = FontWeight.Bold)
               }
             }
           }
@@ -2707,7 +2830,7 @@ private fun NowPlayingStage(
 
       if (song == null) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-          Text("选择一首喜欢的歌开始播放", color = Color(0xFFB5AFC1))
+          Text("选择一首喜欢的歌开始播放", color = tc(Color(0xFFB5AFC1)))
         }
       } else {
         val pagerState = rememberPagerState(initialPage = if (model.lyricsMode) 1 else 0, pageCount = { 2 })
@@ -2729,17 +2852,17 @@ private fun NowPlayingStage(
                     .size(if (isSplitPane) 250.dp else 290.dp)
                     .scale(coverScale)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF221D2A))
+                    .background(tc(Color(0xFF221D2A)))
                     .clickable { model.lyricsMode = true },
                   contentScale = ContentScale.Crop
                 )
               }
               Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
-                  Text(song.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(song.title, color = tc(Color.White), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                   Text(
                     song.artists,
-                    color = Color(0xFFD4CEE0),
+                    color = tc(Color(0xFFD4CEE0)),
                     fontSize = 14.sp,
                     maxLines = 1,
                     modifier = Modifier.clickable {
@@ -2752,13 +2875,13 @@ private fun NowPlayingStage(
                 }
                 IconButton(
                   onClick = { model.openPlaylistPicker(song) },
-                  modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x24FFFFFF))
+                  modifier = Modifier.size(38.dp).clip(CircleShape).background(tc(Color(0x24FFFFFF)))
                 ) {
-                  Icon(Icons.Rounded.PlaylistAdd, null, tint = Color.White)
+                  Icon(Icons.Rounded.PlaylistAdd, null, tint = tc(Color.White))
                 }
                 IconButton(
                   onClick = { model.downloadSong(song) },
-                  modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x24FFFFFF))
+                  modifier = Modifier.size(38.dp).clip(CircleShape).background(tc(Color(0x24FFFFFF)))
                 ) {
                   if (song.id in model.downloadingIds) {
                     CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
@@ -2766,15 +2889,15 @@ private fun NowPlayingStage(
                     Icon(
                       if (model.findDownload(song.id) != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                       null,
-                      tint = if (model.findDownload(song.id) != null) Color(0xFF5EDB99) else Color.White
+                      tint = if (model.findDownload(song.id) != null) tc(Color(0xFF5EDB99)) else tc(Color.White)
                     )
                   }
                 }
                 IconButton(
                   onClick = { model.toggleLike(song) },
-                  modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x24FFFFFF))
+                  modifier = Modifier.size(38.dp).clip(CircleShape).background(tc(Color(0x24FFFFFF)))
                 ) {
-                  Icon(if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (model.isLiked(song.id)) accent else Color.White)
+                  Icon(if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (model.isLiked(song.id)) accent else tc(Color.White))
                 }
               }
 
@@ -2782,7 +2905,7 @@ private fun NowPlayingStage(
                 Box(
                   Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x24FFFFFF))
+                    .background(tc(Color(0x24FFFFFF)))
                     .clickable { model.qualitySheetOpen = true }
                     .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
@@ -2794,18 +2917,18 @@ private fun NowPlayingStage(
                   )
                 }
                 if (model.isTrialStream) {
-                  Box(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x28FFB74D)).padding(horizontal = 9.dp, vertical = 4.dp)) {
-                    Text("试听片段", color = Color(0xFFFFD180), fontSize = 11.sp)
+                  Box(Modifier.clip(RoundedCornerShape(12.dp)).background(tc(Color(0x28FFB74D))).padding(horizontal = 9.dp, vertical = 4.dp)) {
+                    Text("试听片段", color = tc(Color(0xFFFFD180)), fontSize = 11.sp)
                   }
                 }
                 Box(
                   Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x1AFFFFFF))
+                    .background(tc(Color(0x1AFFFFFF)))
                     .clickable { model.lyricsMode = true }
                     .padding(horizontal = 9.dp, vertical = 4.dp)
                 ) {
-                  Text(if (model.activeLyricSource == "amll") "AMLL 逐字" else "网易云歌词", color = Color(0xFFC6C0D2), fontSize = 11.sp)
+                  Text(if (model.activeLyricSource == "amll") "AMLL 逐字" else "网易云歌词", color = tc(Color(0xFFC6C0D2)), fontSize = 11.sp)
                 }
               }
 
@@ -2819,11 +2942,11 @@ private fun NowPlayingStage(
                   .fillMaxWidth()
                   .clip(RoundedCornerShape(16.dp))
                   .background(glassTint)
-                  .border(0.7.dp, Color(0x28FFFFFF), RoundedCornerShape(16.dp))
+                  .border(0.7.dp, tc(Color(0x28FFFFFF)), RoundedCornerShape(16.dp))
                   .clickable { model.lyricsMode = true }
                   .padding(horizontal = 16.dp, vertical = 10.dp)
               ) {
-                Text(preview, color = Color(0xFFF6F3FB), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(preview, color = tc(Color(0xFFF6F3FB)), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val trans = if (model.showTranslation && activeIdx in model.lyricLines.indices) model.lyricLines[activeIdx].translation else ""
                 if (trans.isNotEmpty()) Text(trans, color = accent, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
@@ -2834,8 +2957,8 @@ private fun NowPlayingStage(
               Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AsyncImage(song.cover, null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable { model.lyricsMode = false }, contentScale = ContentScale.Crop)
                 Column(Modifier.weight(1f).clickable { model.lyricsMode = false }) {
-                  Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  Text(song.artists, color = Color(0xFFCBC5D6), fontSize = 12.sp, maxLines = 1)
+                  Text(song.title, color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(song.artists, color = tc(Color(0xFFCBC5D6)), fontSize = 12.sp, maxLines = 1)
                 }
                 MiniToggle(
                   label = if (model.lyricSourcePref == LyricSourcePref.AUTO) (if (model.activeLyricSource == "amll") "AMLL" else "自动") else "网易云",
@@ -2854,7 +2977,7 @@ private fun NowPlayingStage(
                 SyncedLyricList(model, activeIdx, accent, compact = false, modifier = Modifier.weight(1f).fillMaxWidth())
               } else {
               Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 20.dp)) {
-                Text(model.plainLyric.ifBlank { "暂无歌词" }, color = Color(0xFFEAE6F2), fontSize = 18.sp, lineHeight = 32.sp)
+                Text(model.plainLyric.ifBlank { "暂无歌词" }, color = tc(Color(0xFFEAE6F2)), fontSize = 18.sp, lineHeight = 32.sp)
               }
             }
           }
@@ -2872,12 +2995,12 @@ private fun NowPlayingStage(
             onValueChange = { dragging = true; dragPos = it },
             valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
             onValueChangeFinished = { model.seekTo(dragPos.toLong()); dragging = false },
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = accent, inactiveTrackColor = Color(0x30FFFFFF))
+            colors = SliderDefaults.colors(thumbColor = tc(Color.White), activeTrackColor = accent, inactiveTrackColor = tc(Color(0x30FFFFFF)))
           )
           Row(Modifier.fillMaxWidth()) {
-            Text(Catalog.formatTime(shownPos.toLong()), color = Color(0xFFB8B2C4), fontSize = 11.sp)
+            Text(Catalog.formatTime(shownPos.toLong()), color = tc(Color(0xFFB8B2C4)), fontSize = 11.sp)
             Spacer(Modifier.weight(1f))
-            Text(Catalog.formatTime(model.durationMs), color = Color(0xFFB8B2C4), fontSize = 11.sp)
+            Text(Catalog.formatTime(model.durationMs), color = tc(Color(0xFFB8B2C4)), fontSize = 11.sp)
           }
         }
 
@@ -2891,23 +3014,23 @@ private fun NowPlayingStage(
                 PlayMode.LOOP -> Icons.Rounded.Repeat
               },
               null,
-              tint = if (model.playMode == PlayMode.LOOP && !model.heartbeatActive) Color(0xFFC4BED0) else accent
+              tint = if (model.playMode == PlayMode.LOOP && !model.heartbeatActive) tc(Color(0xFFC4BED0)) else accent
             )
           }
           IconButton(onClick = { model.stepTrack(-1) }, modifier = Modifier.size(52.dp)) {
-            Icon(Icons.Rounded.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(34.dp))
+            Icon(Icons.Rounded.SkipPrevious, null, tint = tc(Color.White), modifier = Modifier.size(34.dp))
           }
           IconButton(
             onClick = { model.togglePlay() },
-            modifier = Modifier.size(66.dp).clip(CircleShape).background(Color.White)
+            modifier = Modifier.size(66.dp).clip(CircleShape).background(tc(Color.White))
           ) {
-            Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color(0xFF141018), modifier = Modifier.size(34.dp))
+            Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = tc(Color(0xFF141018)), modifier = Modifier.size(34.dp))
           }
           IconButton(onClick = { model.stepTrack(1) }, modifier = Modifier.size(52.dp)) {
-            Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(34.dp))
+            Icon(Icons.Rounded.SkipNext, null, tint = tc(Color.White), modifier = Modifier.size(34.dp))
           }
           IconButton(onClick = { model.queueSheetOpen = true }) {
-            Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (model.queueSheetOpen) accent else Color(0xFFC4BED0))
+            Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (model.queueSheetOpen) accent else tc(Color(0xFFC4BED0)))
           }
         }
       }
@@ -2915,7 +3038,7 @@ private fun NowPlayingStage(
     }
 
     if (model.queueSheetOpen) {
-      Box(Modifier.fillMaxSize().background(Color(0x80000000)).clickable { model.queueSheetOpen = false }) {
+      Box(Modifier.fillMaxSize().background(tc(Color(0x80000000))).clickable { model.queueSheetOpen = false }) {
         Column(
           Modifier
             .align(Alignment.BottomCenter)
@@ -2928,23 +3051,23 @@ private fun NowPlayingStage(
             .padding(16.dp)
         ) {
           Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("播放队列 · ${model.queue.size} 首", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            Text("播放队列 · ${model.queue.size} 首", color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
             val badge = model.sleepTimerBadge()
             if (badge.isNotEmpty()) {
               Box(
-                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x20FFFFFF)).clickable { model.settingsOpen = true }.padding(horizontal = 8.dp, vertical = 4.dp)
+                Modifier.clip(RoundedCornerShape(10.dp)).background(tc(Color(0x20FFFFFF))).clickable { model.settingsOpen = true }.padding(horizontal = 8.dp, vertical = 4.dp)
               ) {
                 Text(badge, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
               }
             }
             if (model.queue.size > 1) {
               Box(
-                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x18FFFFFF)).clickable { model.clearUpcomingQueue() }.padding(horizontal = 8.dp, vertical = 4.dp)
+                Modifier.clip(RoundedCornerShape(10.dp)).background(tc(Color(0x18FFFFFF))).clickable { model.clearUpcomingQueue() }.padding(horizontal = 8.dp, vertical = 4.dp)
               ) {
-                Text("清空待播", color = Color(0xFFB0AAB9), fontSize = 12.sp)
+                Text("清空待播", color = tc(Color(0xFFB0AAB9)), fontSize = 12.sp)
               }
             }
-            IconButton(onClick = { model.queueSheetOpen = false }) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
+            IconButton(onClick = { model.queueSheetOpen = false }) { Icon(Icons.Rounded.Close, null, tint = tc(Color.White)) }
           }
           LazyColumn(Modifier.weight(1f)) {
             itemsIndexed(model.queue, key = { idx, s -> "qd-$idx-${s.id}" }) { idx, s ->
@@ -2952,7 +3075,7 @@ private fun NowPlayingStage(
                 Box(Modifier.weight(1f)) { TrackRow(s, idx, model.queue, showIndex = true, model = model, accent = accent) }
                 if (idx != model.currentIndex) {
                   IconButton(onClick = { model.removeQueueAt(idx) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Close, null, tint = Color(0xFF8E889C), modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Close, null, tint = tc(Color(0xFF8E889C)), modifier = Modifier.size(16.dp))
                   }
                 }
               }
@@ -2969,11 +3092,11 @@ private fun MiniToggle(label: String, active: Boolean, accent: Color, onClick: (
   Box(
     Modifier
       .clip(RoundedCornerShape(12.dp))
-      .background(if (active) accent else Color(0x26FFFFFF))
+      .background(if (active) accent else tc(Color(0x26FFFFFF)))
       .clickable(onClick = onClick)
       .padding(horizontal = 9.dp, vertical = 5.dp)
   ) {
-    Text(label, color = if (active) Color(0xFF141018) else Color(0xFFECE8F3), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    Text(label, color = if (active) tc(Color(0xFF141018)) else tc(Color(0xFFECE8F3)), fontSize = 11.sp, fontWeight = FontWeight.Bold)
   }
 }
 
@@ -2986,15 +3109,15 @@ private fun QrLoginDialog(model: MusicModel, accent: Color, dockTint: Color) {
       Modifier
         .fillMaxWidth()
         .clip(RoundedCornerShape(28.dp))
-        .background(Color(0xF016131D))
-        .border(0.9.dp, Color(0x3CFFFFFF), RoundedCornerShape(28.dp))
+        .background(tc(Color(0xF016131D)))
+        .border(0.9.dp, tc(Color(0x3CFFFFFF)), RoundedCornerShape(28.dp))
         .padding(20.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("登录网易云音乐", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
-        IconButton(onClick = { model.closeQrLogin() }) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
+        Text("登录网易云音乐", color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+        IconButton(onClick = { model.closeQrLogin() }) { Icon(Icons.Rounded.Close, null, tint = tc(Color.White)) }
       }
 
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3004,12 +3127,12 @@ private fun QrLoginDialog(model: MusicModel, accent: Color, dockTint: Color) {
             Modifier
               .weight(1f)
               .clip(RoundedCornerShape(14.dp))
-              .background(if (active) accent else Color(0x22FFFFFF))
+              .background(if (active) accent else tc(Color(0x22FFFFFF)))
               .clickable { model.switchLoginTab(idx) }
               .padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
           ) {
-            Text(label, color = if (active) Color(0xFF141018) else Color(0xFFE6E2EE), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = if (active) tc(Color(0xFF141018)) else tc(Color(0xFFE6E2EE)), fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
@@ -3034,7 +3157,7 @@ private fun QrLoginDialog(model: MusicModel, accent: Color, dockTint: Color) {
             Button(
               onClick = { model.requestSmsCode() },
               enabled = model.smsCooldown == 0 && !model.loginBusy,
-              colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+              colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tc(Color(0xFF141018)))
             ) {
               Text(if (model.smsCooldown > 0) "${model.smsCooldown}s" else "获取", fontWeight = FontWeight.Bold)
             }
@@ -3043,11 +3166,11 @@ private fun QrLoginDialog(model: MusicModel, accent: Color, dockTint: Color) {
             onClick = { model.submitSmsLogin() },
             enabled = !model.loginBusy,
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tc(Color(0xFF141018)))
           ) {
             Text(if (model.loginBusy) "正在登录…" else "验证码登录", fontWeight = FontWeight.Bold)
           }
-          Text("遇滑块风控时可切到「网页」直接完成官方登录", color = Color(0xFF9F99AD), fontSize = 11.sp)
+          Text("遇滑块风控时可切到「网页」直接完成官方登录", color = tc(Color(0xFF9F99AD)), fontSize = 11.sp)
         }
         1 -> {
           AndroidView(
@@ -3070,7 +3193,7 @@ private fun QrLoginDialog(model: MusicModel, accent: Color, dockTint: Color) {
           Button(
             onClick = { model.syncWebViewCookies(manual = true) },
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tc(Color(0xFF141018)))
           ) {
             Text("我已完成登录 · 同步账号", fontWeight = FontWeight.Bold)
           }
@@ -3083,10 +3206,10 @@ private fun QrLoginDialog(model: MusicModel, accent: Color, dockTint: Color) {
             if (qrBitmap != null) Image(qrBitmap, null, Modifier.size(188.dp))
             else CircularProgressIndicator(color = accent)
           }
-          Text(model.qrStatus, color = Color(0xFFEAE6F2), fontSize = 13.sp, textAlign = TextAlign.Center)
+          Text(model.qrStatus, color = tc(Color(0xFFEAE6F2)), fontSize = 13.sp, textAlign = TextAlign.Center)
           Button(
             onClick = { model.startQrFlow() },
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tc(Color(0xFF141018)))
           ) {
             Text(if (model.qrExpired) "刷新二维码" else "重新生成", fontWeight = FontWeight.Bold)
           }
@@ -3104,7 +3227,7 @@ private fun QrLoginDialog(model: MusicModel, accent: Color, dockTint: Color) {
             onClick = { model.submitCookieLogin() },
             enabled = !model.loginBusy,
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tc(Color(0xFF141018)))
           ) {
             Text(if (model.loginBusy) "正在验证…" else "导入并登录", fontWeight = FontWeight.Bold)
           }
@@ -3112,7 +3235,7 @@ private fun QrLoginDialog(model: MusicModel, accent: Color, dockTint: Color) {
       }
 
       if (model.loginError.isNotEmpty()) {
-        Text(model.loginError, color = Color(0xFFFF9E9E), fontSize = 12.sp, textAlign = TextAlign.Center)
+        Text(model.loginError, color = tc(Color(0xFFFF9E9E)), fontSize = 12.sp, textAlign = TextAlign.Center)
       }
     }
   }
@@ -3126,112 +3249,126 @@ private fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
         .fillMaxWidth()
         .clip(RoundedCornerShape(28.dp))
         .background(dockTint)
-        .border(0.9.dp, Color(0x3CFFFFFF), RoundedCornerShape(28.dp))
+        .border(0.9.dp, tc(Color(0x3CFFFFFF)), RoundedCornerShape(28.dp))
+        .verticalScroll(rememberScrollState())
         .padding(20.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("设置与账号", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp, modifier = Modifier.weight(1f))
-        IconButton(onClick = { model.settingsOpen = false }) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
+        Text("设置与账号", color = tc(Color.White), fontWeight = FontWeight.Bold, fontSize = 19.sp, modifier = Modifier.weight(1f))
+        IconButton(onClick = { model.settingsOpen = false }) { Icon(Icons.Rounded.Close, null, tint = tc(Color.White)) }
       }
       Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x18FFFFFF)).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(tc(Color(0x18FFFFFF))).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         Column(Modifier.weight(1f)) {
-          Text(model.account?.nickname ?: "未登录（游客模式）", color = Color.White, fontWeight = FontWeight.Bold)
-          Text(if (model.account != null) "已登录网易云账号" else "扫码同步日推、歌单与红心", color = Color(0xFFB0AAB9), fontSize = 12.sp)
+          Text(model.account?.nickname ?: "未登录（游客模式）", color = tc(Color.White), fontWeight = FontWeight.Bold)
+          Text(if (model.account != null) "已登录网易云账号" else "扫码同步日推、歌单与红心", color = tc(Color(0xFFB0AAB9)), fontSize = 12.sp)
         }
         Button(
           onClick = { if (model.account != null) model.logout() else model.openQrLogin() },
-          colors = ButtonDefaults.buttonColors(containerColor = if (model.account != null) Color(0x38FF5252) else accent, contentColor = if (model.account != null) Color(0xFFFF9E9E) else Color(0xFF141018))
+          colors = ButtonDefaults.buttonColors(containerColor = if (model.account != null) tc(Color(0x38FF5252)) else accent, contentColor = if (model.account != null) tc(Color(0xFFFF9E9E)) else tc(Color(0xFF141018)))
         ) {
           Text(if (model.account != null) "退出" else "登录", fontWeight = FontWeight.Bold)
         }
       }
 
-      Text("默认播放音质", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Text("外观主题", color = tc(Color(0xFFEAE6F2)), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (mode, label) ->
+          val active = model.themeMode == mode
+          Box(
+            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else tc(Color(0x20FFFFFF))).clickable { model.updateThemeMode(mode) }.padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(label, color = if (active) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+
+      Text("默认播放音质", color = tc(Color(0xFFEAE6F2)), fontWeight = FontWeight.Bold, fontSize = 14.sp)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         AudioQuality.entries.forEach { q ->
           val active = model.playQuality == q
           Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.updatePlayQuality(q) }.padding(vertical = 8.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else tc(Color(0x20FFFFFF))).clickable { model.updatePlayQuality(q) }.padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
           ) {
-            Text(q.label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(q.label, color = if (active) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
 
-      Text("默认下载音质", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Text("默认下载音质", color = tc(Color(0xFFEAE6F2)), fontWeight = FontWeight.Bold, fontSize = 14.sp)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         AudioQuality.entries.forEach { q ->
           val active = model.downloadQuality == q
           Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.updateDownloadQuality(q) }.padding(vertical = 8.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else tc(Color(0x20FFFFFF))).clickable { model.updateDownloadQuality(q) }.padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
           ) {
-            Text(q.label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(q.label, color = if (active) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
 
-      Text("歌词偏好", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Text("歌词偏好", color = tc(Color(0xFFEAE6F2)), fontWeight = FontWeight.Bold, fontSize = 14.sp)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(LyricSourcePref.AUTO to "AMLL 优先", LyricSourcePref.NETEASE to "仅网易云").forEach { (pref, label) ->
           val active = model.lyricSourcePref == pref
           Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.setLyricSource(pref) }.padding(vertical = 8.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else tc(Color(0x20FFFFFF))).clickable { model.setLyricSource(pref) }.padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
           ) {
-            Text(label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = if (active) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
-          Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (model.showTranslation) accent else Color(0x20FFFFFF)).clickable { model.toggleTranslation() }.padding(vertical = 8.dp),
+          Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (model.showTranslation) accent else tc(Color(0x20FFFFFF))).clickable { model.toggleTranslation() }.padding(vertical = 8.dp),
           contentAlignment = Alignment.Center
         ) {
-          Text(if (model.showTranslation) "显示译文：开" else "显示译文：关", color = if (model.showTranslation) Color(0xFF141018) else Color.White, fontSize = 12.sp)
+          Text(if (model.showTranslation) "显示译文：开" else "显示译文：关", color = if (model.showTranslation) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 12.sp)
         }
         Box(
-          Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (model.showRomanization) accent else Color(0x20FFFFFF)).clickable { model.toggleRomanization() }.padding(vertical = 8.dp),
+          Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (model.showRomanization) accent else tc(Color(0x20FFFFFF))).clickable { model.toggleRomanization() }.padding(vertical = 8.dp),
           contentAlignment = Alignment.Center
         ) {
-          Text(if (model.showRomanization) "罗马音：开" else "罗马音：关", color = if (model.showRomanization) Color(0xFF141018) else Color.White, fontSize = 12.sp)
+          Text(if (model.showRomanization) "罗马音：开" else "罗马音：关", color = if (model.showRomanization) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 12.sp)
         }
       }
 
-      Text("平滑淡入淡出", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Text("平滑淡入淡出", color = tc(Color(0xFFEAE6F2)), fontWeight = FontWeight.Bold, fontSize = 14.sp)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(0 to "关闭", 2 to "2秒", 4 to "4秒", 6 to "6秒").forEach { (sec, label) ->
           val active = model.fadeSeconds == sec
           Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.updateFadeSeconds(sec) }.padding(vertical = 8.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else tc(Color(0x20FFFFFF))).clickable { model.updateFadeSeconds(sec) }.padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
           ) {
-            Text(label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = if (active) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
 
-      Text("播放倍速", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Text("播放倍速", color = tc(Color(0xFFEAE6F2)), fontWeight = FontWeight.Bold, fontSize = 14.sp)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(0.75f to "0.75x", 1.0f to "1.0x", 1.25f to "1.25x", 1.5f to "1.5x").forEach { (rate, label) ->
           val active = model.playbackSpeed == rate
           Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.updatePlaybackSpeed(rate) }.padding(vertical = 8.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else tc(Color(0x20FFFFFF))).clickable { model.updatePlaybackSpeed(rate) }.padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
           ) {
-            Text(label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = if (active) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
 
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("定时关闭", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text("定时关闭", color = tc(Color(0xFFEAE6F2)), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
         val slp = model.sleepTimerBadge()
         if (slp.isNotEmpty()) Text(slp, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
       }
@@ -3239,27 +3376,27 @@ private fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
         listOf("off" to "关闭", "15" to "15分", "30" to "30分", "60" to "60分", "track" to "本首后").forEach { (key, label) ->
           val active = model.sleepMode == key
           Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.setSleepTimer(key) }.padding(vertical = 8.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else tc(Color(0x20FFFFFF))).clickable { model.setSleepTimer(key) }.padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
           ) {
-            Text(label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = if (active) tc(Color(0xFF141018)) else tc(Color.White), fontSize = 11.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
 
       Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x16FFFFFF)).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(tc(Color(0x16FFFFFF))).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         Column(Modifier.weight(1f)) {
-          Text("本地缓存", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-          Text("歌词 ${formatBytes(model.lyricCacheBytes)} · 离线 ${formatBytes(model.totalDownloadBytes())}", color = Color(0xFFA8A2B3), fontSize = 11.sp)
+          Text("本地缓存", color = tc(Color(0xFFEAE6F2)), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+          Text("歌词 ${formatBytes(model.lyricCacheBytes)} · 离线 ${formatBytes(model.totalDownloadBytes())}", color = tc(Color(0xFFA8A2B3)), fontSize = 11.sp)
         }
         Box(
-          Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x26FFFFFF)).clickable { model.clearLyricCache() }.padding(horizontal = 12.dp, vertical = 6.dp)
+          Modifier.clip(RoundedCornerShape(12.dp)).background(tc(Color(0x26FFFFFF))).clickable { model.clearLyricCache() }.padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-          Text("清理歌词", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          Text("清理歌词", color = tc(Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -3274,21 +3411,21 @@ private fun QualityPickerDialog(model: MusicModel, accent: Color, dockTint: Colo
         .fillMaxWidth()
         .clip(RoundedCornerShape(24.dp))
         .background(dockTint)
-        .border(0.9.dp, Color(0x38FFFFFF), RoundedCornerShape(24.dp))
+        .border(0.9.dp, tc(Color(0x38FFFFFF)), RoundedCornerShape(24.dp))
         .padding(18.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-          Text("选择播放音质", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+          Text("选择播放音质", color = tc(Color.White), fontSize = 18.sp, fontWeight = FontWeight.Bold)
           Text(
             if (model.isLocalPlayback) "当前正在播放本地离线音频（${model.actualQuality.label}）" else "当前流媒体：${model.actualQuality.label}",
-            color = Color(0xFF9E98AA),
+            color = tc(Color(0xFF9E98AA)),
             fontSize = 12.sp
           )
         }
         IconButton(onClick = { model.qualitySheetOpen = false }) {
-          Icon(Icons.Rounded.Close, null, tint = Color(0xFFB0AAB9))
+          Icon(Icons.Rounded.Close, null, tint = tc(Color(0xFFB0AAB9)))
         }
       }
       AudioQuality.entries.forEach { q ->
@@ -3297,7 +3434,7 @@ private fun QualityPickerDialog(model: MusicModel, accent: Color, dockTint: Colo
           Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (active) Color(0x24FFFFFF) else Color(0x12FFFFFF))
+            .background(if (active) tc(Color(0x24FFFFFF)) else tc(Color(0x12FFFFFF)))
             .clickable {
               model.qualitySheetOpen = false
               if (model.playQuality != q) model.updatePlayQuality(q)
@@ -3307,8 +3444,8 @@ private fun QualityPickerDialog(model: MusicModel, accent: Color, dockTint: Colo
           horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
           Column(Modifier.weight(1f)) {
-            Text(q.label, color = if (active) accent else Color.White, fontSize = 15.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
-            Text(q.subtitle, color = Color(0xFF9E98AA), fontSize = 12.sp)
+            Text(q.label, color = if (active) accent else tc(Color.White), fontSize = 15.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+            Text(q.subtitle, color = tc(Color(0xFF9E98AA)), fontSize = 12.sp)
           }
           if (active) {
             Icon(Icons.Rounded.Check, null, tint = accent, modifier = Modifier.size(18.dp))
@@ -3329,30 +3466,30 @@ private fun CreatePlaylistDialog(model: MusicModel, accent: Color, dockTint: Col
         .fillMaxWidth()
         .clip(RoundedCornerShape(24.dp))
         .background(dockTint)
-        .border(0.9.dp, Color(0x38FFFFFF), RoundedCornerShape(24.dp))
+        .border(0.9.dp, tc(Color(0x38FFFFFF)), RoundedCornerShape(24.dp))
         .padding(20.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-      Text("新建歌单", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+      Text("新建歌单", color = tc(Color.White), fontSize = 18.sp, fontWeight = FontWeight.Bold)
       OutlinedTextField(
         value = name,
         onValueChange = { if (it.length <= 40) name = it },
         singleLine = true,
-        placeholder = { Text("输入歌单名称（最多 40 字）", color = Color(0xFF8A8497)) },
+        placeholder = { Text("输入歌单名称（最多 40 字）", color = tc(Color(0xFF8A8497))) },
         modifier = Modifier.fillMaxWidth()
       )
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("设为隐私歌单", color = Color(0xFFDFDAE8), fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text("设为隐私歌单", color = tc(Color(0xFFDFDAE8)), fontSize = 14.sp, modifier = Modifier.weight(1f))
         Switch(checked = isPrivate, onCheckedChange = { isPrivate = it })
       }
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(onClick = { model.createPlaylistOpen = false }, modifier = Modifier.weight(1f)) {
-          Text("取消", color = Color(0xFFCFC9DA))
+          Text("取消", color = tc(Color(0xFFCFC9DA)))
         }
         Button(
           onClick = { model.submitCreatePlaylist(name, isPrivate) },
           enabled = !model.playlistActionBusy,
-          colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018)),
+          colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tc(Color(0xFF141018))),
           modifier = Modifier.weight(1f)
         ) {
           Text(if (model.playlistActionBusy) "创建中…" else "创建", fontWeight = FontWeight.Bold)
@@ -3374,16 +3511,16 @@ private fun PlaylistPickerDialog(model: MusicModel, song: Song?, batch: List<Son
         .fillMaxWidth()
         .clip(RoundedCornerShape(24.dp))
         .background(dockTint)
-        .border(0.9.dp, Color(0x38FFFFFF), RoundedCornerShape(24.dp))
+        .border(0.9.dp, tc(Color(0x38FFFFFF)), RoundedCornerShape(24.dp))
         .padding(18.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-          Text("添加到歌单", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+          Text("添加到歌单", color = tc(Color.White), fontSize = 18.sp, fontWeight = FontWeight.Bold)
           Text(
             if (batch.isNotEmpty()) "已选 ${batch.size} 首歌曲" else song?.title.orEmpty(),
-            color = Color(0xFFA8A2B3),
+            color = tc(Color(0xFFA8A2B3)),
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -3398,7 +3535,7 @@ private fun PlaylistPickerDialog(model: MusicModel, song: Song?, batch: List<Son
         }
       }
       if (created.isEmpty()) {
-        Text("还没有自建歌单，点右上角「+ 新建」创建一个", color = Color(0xFF9B95A6), fontSize = 13.sp, modifier = Modifier.padding(vertical = 16.dp))
+        Text("还没有自建歌单，点右上角「+ 新建」创建一个", color = tc(Color(0xFF9B95A6)), fontSize = 13.sp, modifier = Modifier.padding(vertical = 16.dp))
       } else {
         Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           created.forEach { pl ->
@@ -3406,7 +3543,7 @@ private fun PlaylistPickerDialog(model: MusicModel, song: Song?, batch: List<Son
               Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x16FFFFFF))
+                .background(tc(Color(0x16FFFFFF)))
                 .clickable {
                   if (batch.isNotEmpty()) model.addBatchToPlaylist(pl, batch)
                   else if (song != null) model.addSongToPlaylist(pl, song)
@@ -3417,8 +3554,8 @@ private fun PlaylistPickerDialog(model: MusicModel, song: Song?, batch: List<Son
             ) {
               AsyncImage(pl.cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
               Column(Modifier.weight(1f)) {
-                Text(pl.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(pl.subtitle, color = Color(0xFF9B95A6), fontSize = 11.sp)
+                Text(pl.name, color = tc(Color.White), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(pl.subtitle, color = tc(Color(0xFF9B95A6)), fontSize = 11.sp)
               }
               Icon(Icons.Rounded.AddCircleOutline, null, tint = accent)
             }

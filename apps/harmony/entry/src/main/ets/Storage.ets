@@ -9,6 +9,8 @@ export interface OpenedLocalFile {
   url: string
 }
 
+export type ThemeMode = 'system' | 'light' | 'dark'
+
 export interface UserPrefs {
   cookie: string
   playQuality: AudioQuality
@@ -22,6 +24,7 @@ export interface UserPrefs {
   lastQueue: Song[]
   lastQueueIndex: number
   fadeSeconds: number
+  themeMode: ThemeMode
 }
 
 const PREFS_NAME = 'youtiaomusic_store'
@@ -39,7 +42,8 @@ export function defaultUserPrefs(): UserPrefs {
     downloads: [],
     lastQueue: [],
     lastQueueIndex: -1,
-    fadeSeconds: 2
+    fadeSeconds: 2,
+    themeMode: 'system'
   }
 }
 
@@ -68,6 +72,8 @@ export class LocalStore {
       const fadeRaw = (await this.pref.get('fadeSeconds', '2')) as string
       const parsedFade = Number(fadeRaw)
       const fadeSeconds = (!isNaN(parsedFade) && parsedFade >= 0 && parsedFade <= 6) ? parsedFade : 2
+      const themeRaw = (await this.pref.get('themeMode', 'system')) as string
+      const themeMode: ThemeMode = (themeRaw === 'light' || themeRaw === 'dark' || themeRaw === 'system') ? themeRaw : 'system'
 
       let recentTracks: Song[] = []
       let localLikedSongs: Song[] = []
@@ -113,7 +119,8 @@ export class LocalStore {
         downloads: downloads,
         lastQueue: lastQueue,
         lastQueueIndex: lastQueueIndex,
-        fadeSeconds: fadeSeconds
+        fadeSeconds: fadeSeconds,
+        themeMode: themeMode
       }
     } catch {
       return defaultUserPrefs()

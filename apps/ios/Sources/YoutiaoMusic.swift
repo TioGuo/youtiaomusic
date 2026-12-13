@@ -1,13 +1,56 @@
 import SwiftUI
 import WebKit
 
+private let LIGHT_HEX_MAP: [UInt32: UInt32] = [
+  0x0B0A0E: 0xF6F6F7,
+  0x0A090E: 0xF3F2F6,
+  0x14111B: 0xF4F3F7,
+  0x16121C: 0xF6F5F9,
+  0x141018: 0xFFFFFF,
+  0xF2EFF7: 0x1A1820,
+  0xECE8F3: 0x1C1A24,
+  0xEAE6F2: 0x1C1A24,
+  0xE8E4F0: 0x201E28,
+  0xE6E2EE: 0x22202A,
+  0xD8D2E2: 0x34303F,
+  0xD4CEE0: 0x3A3646,
+  0xCFC9DA: 0x4A4656,
+  0xCBC5D6: 0x504C5C,
+  0xC8C2D8: 0x524E60,
+  0xC6C0D2: 0x565262,
+  0xC4BED0: 0x585464,
+  0xB8B2C4: 0x5C5868,
+  0xB5AFC1: 0x605C6C,
+  0xB0AAB9: 0x625E6E,
+  0x9E98AA: 0x6E6A7A,
+  0x9B95A6: 0x706C7C,
+  0x8E889C: 0x7C7889,
+  0x8A8497: 0x807C8D,
+  0x7E788C: 0x868292,
+  0x7A7488: 0x8A8696,
+  0xFF9E9E: 0xC62828,
+  0xFF8F8F: 0xC62828,
+  0x6E2D4C: 0xE06D8D
+]
+
 extension Color {
+  static let adaptiveInk = Color(UIColor { traits in
+    traits.userInterfaceStyle == .dark
+      ? UIColor.white
+      : UIColor(red: 0x16 / 255.0, green: 0x16 / 255.0, blue: 0x1A / 255.0, alpha: 1)
+  })
+
   init(hex: UInt32) {
-    self.init(
-      red: Double((hex >> 16) & 0xFF) / 255.0,
-      green: Double((hex >> 8) & 0xFF) / 255.0,
-      blue: Double(hex & 0xFF) / 255.0
-    )
+    let lightHex = LIGHT_HEX_MAP[hex] ?? hex
+    self.init(UIColor { traits in
+      let h = traits.userInterfaceStyle == .dark ? hex : lightHex
+      return UIColor(
+        red: CGFloat((h >> 16) & 0xFF) / 255.0,
+        green: CGFloat((h >> 8) & 0xFF) / 255.0,
+        blue: CGFloat(h & 0xFF) / 255.0,
+        alpha: 1.0
+      )
+    })
   }
 }
 
@@ -18,7 +61,7 @@ struct YoutiaoMusic: App {
   var body: some Scene {
     WindowGroup {
       RootShell(model: model)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(model.preferredColorScheme)
         .tint(model.palette.accent)
     }
   }
@@ -50,7 +93,7 @@ struct RootShell: View {
       if wide {
         HStack(spacing: 0) {
           MainBrowser(model: model, wide: true)
-          Divider().overlay(Color.white.opacity(0.14))
+          Divider().overlay(Color.adaptiveInk.opacity(0.14))
           NowPlayingStage(model: model, isSplitPane: true)
             .frame(width: 420)
         }
@@ -64,11 +107,11 @@ struct RootShell: View {
       if !model.banner.isEmpty {
         Text(model.banner)
           .font(.subheadline.weight(.medium))
-          .foregroundStyle(.white)
+          .foregroundStyle(Color.adaptiveInk)
           .padding(.horizontal, 16)
           .padding(.vertical, 9)
           .background(.ultraThinMaterial, in: Capsule())
-          .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8))
+          .overlay(Capsule().stroke(Color.adaptiveInk.opacity(0.24), lineWidth: 0.8))
           .padding(.top, 10)
           .transition(.move(edge: .top).combined(with: .opacity))
       }
@@ -161,19 +204,19 @@ struct HomeTab: View {
         HStack(spacing: 12) {
           Text(greeting())
             .font(.title.bold())
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.adaptiveInk)
           Spacer()
           if model.account != nil {
             Button { model.settingsOpen = true } label: {
               if let avatar = model.account?.avatar {
-                AsyncImage(url: avatar) { img in img.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.12) }
+                AsyncImage(url: avatar) { img in img.resizable().scaledToFill() } placeholder: { Color.adaptiveInk.opacity(0.12) }
                   .frame(width: 34, height: 34)
                   .clipShape(Circle())
               } else {
                 Image(systemName: "gearshape")
-                  .foregroundStyle(.white)
+                  .foregroundStyle(Color.adaptiveInk)
                   .frame(width: 34, height: 34)
-                  .background(Color.white.opacity(0.12), in: Circle())
+                  .background(Color.adaptiveInk.opacity(0.12), in: Circle())
               }
             }
           } else {
@@ -193,7 +236,7 @@ struct HomeTab: View {
           Image(systemName: "magnifyingglass").foregroundStyle(Color(hex: 0x9E98AA))
           TextField("搜索歌曲、歌手或歌单", text: $model.query)
             .font(.subheadline)
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.adaptiveInk)
             .submitLabel(.search)
             .onSubmit { model.runSearch() }
             .onChange(of: model.query) { _, val in
@@ -212,7 +255,7 @@ struct HomeTab: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 42)
-        .background(Color.white.opacity(0.09), in: Capsule())
+        .background(Color.adaptiveInk.opacity(0.09), in: Capsule())
         .padding(.horizontal, 20)
 
         if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -228,7 +271,7 @@ struct HomeTab: View {
                     .foregroundStyle(model.searchKind == kind ? Color(hex: 0x141018) : Color(hex: 0xE6E2EE))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
-                    .background(model.searchKind == kind ? model.palette.accent : Color.white.opacity(0.1), in: Capsule())
+                    .background(model.searchKind == kind ? model.palette.accent : Color.adaptiveInk.opacity(0.1), in: Capsule())
                 }
               }
             }
@@ -251,7 +294,7 @@ struct HomeTab: View {
                   Button { model.openArtist(id: artist.id, fallbackName: artist.name, fallbackCover: artist.cover) } label: {
                     HStack(spacing: 12) {
                       CoverImage(url: artist.cover, size: 48, radius: 24)
-                      Text(artist.name).font(.subheadline.weight(.medium)).foregroundStyle(.white).lineLimit(1)
+                      Text(artist.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.adaptiveInk).lineLimit(1)
                       Spacer()
                       Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                     }
@@ -267,7 +310,7 @@ struct HomeTab: View {
                     HStack(spacing: 12) {
                       CoverImage(url: pl.cover, size: 50, radius: 10)
                       VStack(alignment: .leading, spacing: 2) {
-                        Text(pl.name).font(.subheadline.weight(.medium)).foregroundStyle(.white).lineLimit(1)
+                        Text(pl.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.adaptiveInk).lineLimit(1)
                         Text(pl.subtitle).font(.caption).foregroundStyle(Color(hex: 0x9B95A6)).lineLimit(1)
                       }
                       Spacer()
@@ -295,12 +338,12 @@ struct HomeTab: View {
                   .font(.title3)
                   .foregroundStyle(model.palette.accent)
                   .frame(width: 44, height: 44)
-                  .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                  .background(Color.adaptiveInk.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
               }
               VStack(alignment: .leading, spacing: 2) {
                 Text(model.account != nil ? "每日推荐" : "登录网易云")
                   .font(.subheadline.bold())
-                  .foregroundStyle(.white)
+                  .foregroundStyle(Color.adaptiveInk)
                 Text(model.account != nil ? "\(model.dailySongs.count) 首专属日推" : "同步歌单与红心")
                   .font(.caption2)
                   .foregroundStyle(Color(hex: 0x9E98AA))
@@ -309,7 +352,7 @@ struct HomeTab: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 62)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color.adaptiveInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
           }
 
           Button { model.startHeartbeat() } label: {
@@ -319,11 +362,11 @@ struct HomeTab: View {
                 .foregroundStyle(model.heartbeatActive ? Color(hex: 0x141018) : model.palette.accent)
               Text("心动")
                 .font(.subheadline.bold())
-                .foregroundStyle(model.heartbeatActive ? Color(hex: 0x141018) : .white)
+                .foregroundStyle(model.heartbeatActive ? Color(hex: 0x141018) : Color.adaptiveInk)
             }
             .padding(.horizontal, 16)
             .frame(height: 62)
-            .background(model.heartbeatActive ? model.palette.accent : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+            .background(model.heartbeatActive ? model.palette.accent : Color.adaptiveInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
           }
         }
         .padding(.horizontal, 20)
@@ -348,7 +391,7 @@ struct HomeTab: View {
           if !model.newSongs.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
               HStack {
-                Text("新歌推荐").font(.title3.bold()).foregroundStyle(.white)
+                Text("新歌推荐").font(.title3.bold()).foregroundStyle(Color.adaptiveInk)
                 Spacer()
                 Button("播放全部") { model.playFromList(model.newSongs, startIndex: 0) }
                   .font(.footnote.weight(.medium))
@@ -379,7 +422,7 @@ struct PlaylistShelf: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text(title).font(.title3.bold()).foregroundStyle(.white).padding(.horizontal, 20)
+      Text(title).font(.title3.bold()).foregroundStyle(Color.adaptiveInk).padding(.horizontal, 20)
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 14) {
           ForEach(items) { pl in
@@ -413,11 +456,11 @@ struct PlaylistDetailView: View {
         HStack(spacing: 12) {
           Button { model.activePlaylist = nil } label: {
             Image(systemName: "chevron.left")
-              .foregroundStyle(.white)
+              .foregroundStyle(Color.adaptiveInk)
               .frame(width: 38, height: 38)
               .background(.ultraThinMaterial, in: Circle())
           }
-          Text(detail.name).font(.headline).foregroundStyle(.white).lineLimit(1)
+          Text(detail.name).font(.headline).foregroundStyle(Color.adaptiveInk).lineLimit(1)
           Spacer()
           if !detail.tracks.isEmpty {
             Button(model.playlistSelectMode ? "完成" : "多选") {
@@ -428,7 +471,7 @@ struct PlaylistDetailView: View {
             .foregroundStyle(model.playlistSelectMode ? Color(hex: 0x141018) : Color(hex: 0xECE8F3))
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(model.playlistSelectMode ? model.palette.accent : Color.white.opacity(0.12), in: Capsule())
+            .background(model.playlistSelectMode ? model.palette.accent : Color.adaptiveInk.opacity(0.12), in: Capsule())
           }
           if model.isActiveCreatedPlaylist() && !model.playlistSelectMode {
             Button { model.deleteActivePlaylist() } label: {
@@ -444,7 +487,7 @@ struct PlaylistDetailView: View {
 
         CoverImage(url: detail.cover, size: 190, radius: 18)
           .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
-        Text(detail.name).font(.title2.bold()).foregroundStyle(.white).multilineTextAlignment(.center).padding(.horizontal, 20)
+        Text(detail.name).font(.title2.bold()).foregroundStyle(Color.adaptiveInk).multilineTextAlignment(.center).padding(.horizontal, 20)
         if !detail.description.isEmpty {
           Text(detail.description).font(.footnote).foregroundStyle(Color(hex: 0xB0AAB9)).lineLimit(2).multilineTextAlignment(.center).padding(.horizontal, 24)
         }
@@ -460,7 +503,7 @@ struct PlaylistDetailView: View {
           Button { model.playFromList(detail.tracks, startIndex: 0, shuffleStart: true) } label: {
             Label("随机播放", systemImage: "shuffle")
               .font(.subheadline.weight(.medium))
-              .foregroundStyle(.white)
+              .foregroundStyle(Color.adaptiveInk)
               .padding(.horizontal, 18)
               .padding(.vertical, 10)
               .background(.ultraThinMaterial, in: Capsule())
@@ -476,7 +519,7 @@ struct PlaylistDetailView: View {
               Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(Color(hex: 0x9E98AA))
               TextField("在 \(detail.tracks.count) 首歌曲中筛选…", text: $model.playlistFilter)
                 .font(.footnote)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.adaptiveInk)
               if !model.playlistFilter.isEmpty {
                 Button { model.playlistFilter = "" } label: {
                   Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(Color(hex: 0x8E889C))
@@ -485,27 +528,27 @@ struct PlaylistDetailView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 38)
-            .background(Color.white.opacity(0.09), in: Capsule())
+            .background(Color.adaptiveInk.opacity(0.09), in: Capsule())
             .padding(.horizontal, 16)
           }
           if model.playlistSelectMode {
             HStack(spacing: 6) {
               Text(model.selectedTrackIds.isEmpty ? "点击多选" : "已选 \(model.selectedTrackIds.count) 首")
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.adaptiveInk)
               Spacer()
               Button("全选") { model.toggleSelectAllFiltered() }
                 .font(.caption2.bold()).foregroundStyle(model.palette.accent)
-                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.white.opacity(0.12), in: Capsule())
+                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.adaptiveInk.opacity(0.12), in: Capsule())
               Button("下一首") { model.batchEnqueueSelected() }
-                .font(.caption2.bold()).foregroundStyle(.white)
-                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.white.opacity(0.14), in: Capsule())
+                .font(.caption2.bold()).foregroundStyle(Color.adaptiveInk)
+                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.adaptiveInk.opacity(0.14), in: Capsule())
               Button("加歌单") { model.openBatchPlaylistPicker() }
-                .font(.caption2.bold()).foregroundStyle(.white)
-                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.white.opacity(0.14), in: Capsule())
+                .font(.caption2.bold()).foregroundStyle(Color.adaptiveInk)
+                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.adaptiveInk.opacity(0.14), in: Capsule())
               Button("下载") { model.batchDownloadSelected() }
-                .font(.caption2.bold()).foregroundStyle(.white)
-                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.white.opacity(0.14), in: Capsule())
+                .font(.caption2.bold()).foregroundStyle(Color.adaptiveInk)
+                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.adaptiveInk.opacity(0.14), in: Capsule())
               if model.isActiveCreatedPlaylist() || detail.id == -103 {
                 Button("移出") { model.batchRemoveSelected() }
                   .font(.caption2.bold()).foregroundStyle(Color(hex: 0xFF9E9E))
@@ -524,14 +567,14 @@ struct PlaylistDetailView: View {
                       .foregroundStyle(picked ? model.palette.accent : Color(hex: 0x7E788C))
                     CoverImage(url: song.cover, size: 44, radius: 9)
                     VStack(alignment: .leading, spacing: 2) {
-                      Text(song.name).font(.subheadline.weight(.medium)).foregroundStyle(.white).lineLimit(1)
+                      Text(song.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.adaptiveInk).lineLimit(1)
                       Text(song.artists).font(.caption).foregroundStyle(Color(hex: 0x9B95A6)).lineLimit(1)
                     }
                     Spacer()
                   }
                   .padding(.horizontal, 10)
                   .padding(.vertical, 7)
-                  .background(picked ? Color.white.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                  .background(picked ? Color.adaptiveInk.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
                 }
               } else {
                 HStack(spacing: 2) {
@@ -573,11 +616,11 @@ struct ArtistDetailView: View {
         HStack(spacing: 12) {
           Button { model.activeArtist = nil } label: {
             Image(systemName: "chevron.left")
-              .foregroundStyle(.white)
+              .foregroundStyle(Color.adaptiveInk)
               .frame(width: 38, height: 38)
               .background(.ultraThinMaterial, in: Circle())
           }
-          Text(detail.name).font(.headline).foregroundStyle(.white).lineLimit(1)
+          Text(detail.name).font(.headline).foregroundStyle(Color.adaptiveInk).lineLimit(1)
           Spacer()
         }
         .padding(.horizontal, 16)
@@ -585,7 +628,7 @@ struct ArtistDetailView: View {
 
         CoverImage(url: detail.cover, size: 140, radius: 70)
           .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
-        Text(detail.name).font(.title2.bold()).foregroundStyle(.white)
+        Text(detail.name).font(.title2.bold()).foregroundStyle(Color.adaptiveInk)
         if !detail.description.isEmpty {
           Text(detail.description).font(.caption).foregroundStyle(Color(hex: 0xB0AAB9)).lineLimit(3).multilineTextAlignment(.center).padding(.horizontal, 24)
         }
@@ -601,7 +644,7 @@ struct ArtistDetailView: View {
           Button { model.playFromList(detail.songs, startIndex: 0, shuffleStart: true) } label: {
             Label("随机", systemImage: "shuffle")
               .font(.subheadline.weight(.medium))
-              .foregroundStyle(.white)
+              .foregroundStyle(Color.adaptiveInk)
               .padding(.horizontal, 18)
               .padding(.vertical, 10)
               .background(.ultraThinMaterial, in: Capsule())
@@ -629,12 +672,12 @@ struct SearchTab: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("搜索").font(.largeTitle.bold()).foregroundStyle(.white).padding(.horizontal, 16).padding(.top, 10)
+      Text("搜索").font(.largeTitle.bold()).foregroundStyle(Color.adaptiveInk).padding(.horizontal, 16).padding(.top, 10)
 
       HStack(spacing: 10) {
         Image(systemName: "magnifyingglass").foregroundStyle(Color(hex: 0xC4BED0))
         TextField("搜索歌曲、艺人或歌单", text: $model.query)
-          .foregroundStyle(.white)
+          .foregroundStyle(Color.adaptiveInk)
           .submitLabel(.search)
           .onSubmit { model.runSearch() }
         if !model.query.isEmpty {
@@ -659,7 +702,7 @@ struct SearchTab: View {
       .padding(.trailing, 8)
       .frame(height: 50)
       .background(.ultraThinMaterial, in: Capsule())
-      .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.8))
+      .overlay(Capsule().stroke(Color.adaptiveInk.opacity(0.18), lineWidth: 0.8))
       .padding(.horizontal, 16)
 
       HStack(spacing: 8) {
@@ -673,7 +716,7 @@ struct SearchTab: View {
               .foregroundStyle(model.searchKind == kind ? Color(hex: 0x141018) : Color(hex: 0xE6E2EE))
               .padding(.horizontal, 15)
               .padding(.vertical, 6)
-              .background(model.searchKind == kind ? model.palette.accent : Color.white.opacity(0.14), in: Capsule())
+              .background(model.searchKind == kind ? model.palette.accent : Color.adaptiveInk.opacity(0.14), in: Capsule())
           }
         }
       }
@@ -699,14 +742,14 @@ struct SearchTab: View {
                 HStack(spacing: 12) {
                   CoverImage(url: artist.cover, size: 52, radius: 26)
                   VStack(alignment: .leading, spacing: 2) {
-                    Text(artist.name).font(.headline).foregroundStyle(.white)
+                    Text(artist.name).font(.headline).foregroundStyle(Color.adaptiveInk)
                     Text("查看艺人热门作品").font(.caption).foregroundStyle(Color(hex: 0x9B95A6))
                   }
                   Spacer()
                   Image(systemName: "chevron.right").foregroundStyle(.secondary)
                 }
                 .padding(10)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                .background(Color.adaptiveInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
               }
             }
           }
@@ -721,14 +764,14 @@ struct SearchTab: View {
                 HStack(spacing: 12) {
                   CoverImage(url: pl.cover, size: 54, radius: 12)
                   VStack(alignment: .leading, spacing: 2) {
-                    Text(pl.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                    Text(pl.name).font(.subheadline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
                     Text(pl.subtitle).font(.caption).foregroundStyle(Color(hex: 0x9B95A6)).lineLimit(1)
                   }
                   Spacer()
                   Image(systemName: "chevron.right").foregroundStyle(.secondary)
                 }
                 .padding(10)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                .background(Color.adaptiveInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
               }
             }
           }
@@ -742,7 +785,7 @@ struct SearchTab: View {
               Text(model.searchMessage).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
             VStack(alignment: .leading, spacing: 10) {
-              Text("大家在搜 / 最近搜索").font(.headline).foregroundStyle(.white)
+              Text("大家在搜 / 最近搜索").font(.headline).foregroundStyle(Color.adaptiveInk)
               ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                   ForEach(model.recentQueries, id: \.self) { term in
@@ -752,7 +795,7 @@ struct SearchTab: View {
                         .foregroundStyle(Color(hex: 0xECE8F3))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .background(Color.white.opacity(0.12), in: Capsule())
+                        .background(Color.adaptiveInk.opacity(0.12), in: Capsule())
                     }
                   }
                 }
@@ -760,7 +803,7 @@ struct SearchTab: View {
             }
 
             VStack(alignment: .leading, spacing: 12) {
-              Text("浏览全部风格").font(.title3.bold()).foregroundStyle(.white)
+              Text("浏览全部风格").font(.title3.bold()).foregroundStyle(Color.adaptiveInk)
               LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(BROWSE_CATEGORIES) { cat in
                   Button {
@@ -768,8 +811,8 @@ struct SearchTab: View {
                     model.runSearch(cat.query)
                   } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                      Text(cat.title).font(.headline.bold()).foregroundStyle(.white)
-                      Text(cat.subtitle).font(.caption2).foregroundStyle(.white.opacity(0.82)).lineLimit(1)
+                      Text(cat.title).font(.headline.bold()).foregroundStyle(Color.adaptiveInk)
+                      Text(cat.subtitle).font(.caption2).foregroundStyle(Color.adaptiveInk.opacity(0.82)).lineLimit(1)
                       Spacer()
                     }
                     .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
@@ -800,7 +843,7 @@ struct LibraryTab: View {
     ScrollView(showsIndicators: false) {
       VStack(alignment: .leading, spacing: 18) {
         HStack(spacing: 12) {
-          Text("音乐库").font(.title.bold()).foregroundStyle(.white)
+          Text("音乐库").font(.title.bold()).foregroundStyle(Color.adaptiveInk)
           Spacer()
           if model.account == nil {
             Button("登录") { model.openQrLogin() }
@@ -816,7 +859,7 @@ struct LibraryTab: View {
                 .foregroundStyle(Color(hex: 0xECE8F3))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(Color.white.opacity(0.1), in: Capsule())
+                .background(Color.adaptiveInk.opacity(0.1), in: Capsule())
             }
             if let avatar = model.account?.avatar {
               Button { model.settingsOpen = true } label: {
@@ -846,7 +889,7 @@ struct LibraryTab: View {
                 Image(systemName: "heart.fill").font(.title3).foregroundStyle(.white)
               }
               VStack(alignment: .leading, spacing: 3) {
-                Text("我喜欢的音乐").font(.headline.bold()).foregroundStyle(.white)
+                Text("我喜欢的音乐").font(.headline.bold()).foregroundStyle(Color.adaptiveInk)
                 Text(cloudLiked?.subtitle ?? "\(model.likedSongs.count) 首本机红心").font(.caption).foregroundStyle(Color(hex: 0x9E98AA))
               }
               Spacer()
@@ -855,14 +898,14 @@ struct LibraryTab: View {
           Button { model.startHeartbeat() } label: {
             Text("心动")
               .font(.caption.bold())
-              .foregroundStyle(model.heartbeatActive ? Color(hex: 0x141018) : .white)
+              .foregroundStyle(model.heartbeatActive ? Color(hex: 0x141018) : Color.adaptiveInk)
               .padding(.horizontal, 11)
               .padding(.vertical, 6)
-              .background(model.heartbeatActive ? model.palette.accent : Color.white.opacity(0.12), in: Capsule())
+              .background(model.heartbeatActive ? model.palette.accent : Color.adaptiveInk.opacity(0.12), in: Capsule())
           }
         }
         .padding(12)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.adaptiveInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
 
         // 2. 单行轻量快捷条：最近 / 下载
         HStack(spacing: 8) {
@@ -874,7 +917,7 @@ struct LibraryTab: View {
               .foregroundStyle(Color(hex: 0xE8E4F0))
               .frame(maxWidth: .infinity)
               .frame(height: 38)
-              .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+              .background(Color.adaptiveInk.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
           }
           Button {
             model.openVirtualPlaylist(id: -103, name: "离线下载", description: "已下载到本机的离线曲目", tracks: model.downloads.map(\.song))
@@ -884,7 +927,7 @@ struct LibraryTab: View {
               .foregroundStyle(Color(hex: 0xE8E4F0))
               .frame(maxWidth: .infinity)
               .frame(height: 38)
-              .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+              .background(Color.adaptiveInk.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
           }
         }
 
@@ -916,7 +959,7 @@ struct LibraryPlaylistRow: View {
       HStack(spacing: 12) {
         CoverImage(url: pl.cover, size: 54, radius: 10)
         VStack(alignment: .leading, spacing: 2) {
-          Text(pl.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+          Text(pl.name).font(.subheadline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
           Text(pl.subtitle).font(.caption).foregroundStyle(Color(hex: 0x9B95A6)).lineLimit(1)
         }
         Spacer()
@@ -978,7 +1021,7 @@ struct TrackRow: View {
             HStack(spacing: 4) {
               Text(song.name)
                 .font(.subheadline.weight(active ? .bold : .medium))
-                .foregroundStyle(active ? model.palette.accent : .white)
+                .foregroundStyle(active ? model.palette.accent : Color.adaptiveInk)
                 .lineLimit(1)
               if model.findDownload(song.id) != nil {
                 Image(systemName: "checkmark.circle.fill").font(.caption2).foregroundStyle(.green)
@@ -1002,7 +1045,7 @@ struct TrackRow: View {
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 7)
-    .background(active ? Color.white.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+    .background(active ? Color.adaptiveInk.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
   }
 }
 
@@ -1015,7 +1058,7 @@ struct CoverImage: View {
     AsyncImage(url: url) { image in
       image.resizable().scaledToFill()
     } placeholder: {
-      Color.white.opacity(0.1)
+      Color.adaptiveInk.opacity(0.1)
     }
     .frame(width: size, height: size)
     .clipShape(RoundedRectangle(cornerRadius: radius))
@@ -1034,7 +1077,7 @@ struct FloatingMiniPlayer: View {
             HStack(spacing: 10) {
               CoverImage(url: song.cover, size: 44, radius: 10)
               VStack(alignment: .leading, spacing: 2) {
-                Text(song.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                Text(song.name).font(.subheadline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
                 Text(song.artists).font(.caption).foregroundStyle(Color(hex: 0xCBC5D6)).lineLimit(1)
               }
               Spacer()
@@ -1042,17 +1085,17 @@ struct FloatingMiniPlayer: View {
           }
           Button { model.toggleLike(song) } label: {
             Image(systemName: model.isLiked(song.id) ? "heart.fill" : "heart")
-              .foregroundStyle(model.isLiked(song.id) ? model.palette.accent : .white)
+              .foregroundStyle(model.isLiked(song.id) ? model.palette.accent : Color.adaptiveInk)
               .frame(width: 32, height: 32)
           }
           Button { model.togglePlay() } label: {
             Image(systemName: model.playing ? "pause.fill" : "play.fill")
-              .foregroundStyle(.white)
+              .foregroundStyle(Color.adaptiveInk)
               .frame(width: 36, height: 36)
-              .background(Color.white.opacity(0.16), in: Circle())
+              .background(Color.adaptiveInk.opacity(0.16), in: Circle())
           }
           Button { model.stepTrack(1) } label: {
-            Image(systemName: "forward.end.fill").foregroundStyle(.white).frame(width: 32, height: 32)
+            Image(systemName: "forward.end.fill").foregroundStyle(Color.adaptiveInk).frame(width: 32, height: 32)
           }
         }
         .padding(.horizontal, 10)
@@ -1060,7 +1103,7 @@ struct FloatingMiniPlayer: View {
 
         GeometryReader { geo in
           ZStack(alignment: .leading) {
-            Capsule().fill(Color.white.opacity(0.15))
+            Capsule().fill(Color.adaptiveInk.opacity(0.15))
             Capsule().fill(model.palette.accent).frame(width: geo.size.width * progress)
           }
         }
@@ -1070,7 +1113,7 @@ struct FloatingMiniPlayer: View {
       .frame(height: 62)
       .background(Color(hex: 0x16121C).opacity(0.76), in: RoundedRectangle(cornerRadius: 20))
       .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-      .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.24), lineWidth: 0.9))
+      .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.adaptiveInk.opacity(0.24), lineWidth: 0.9))
     }
   }
 }
@@ -1098,7 +1141,7 @@ struct FloatingGlassDock: View {
           ZStack {
             if active {
               Capsule()
-                .fill(Color.white.opacity(0.18))
+                .fill(Color.adaptiveInk.opacity(0.18))
                 .matchedGeometryEffect(id: "dockPill", in: namespace)
             }
             VStack(spacing: 3) {
@@ -1107,7 +1150,7 @@ struct FloatingGlassDock: View {
                 .foregroundStyle(active ? model.palette.accent : Color(hex: 0xCFC9DA))
               Text(title)
                 .font(.system(size: 10, weight: active ? .bold : .medium))
-                .foregroundStyle(active ? .white : Color(hex: 0xB5AFC1))
+                .foregroundStyle(active ? Color.adaptiveInk : Color(hex: 0xB5AFC1))
             }
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1118,7 +1161,7 @@ struct FloatingGlassDock: View {
     .frame(height: 62)
     .background(Color(hex: 0x14111B).opacity(0.82), in: Capsule())
     .background(.ultraThinMaterial, in: Capsule())
-    .overlay(Capsule().stroke(Color.white.opacity(0.26), lineWidth: 0.9))
+    .overlay(Capsule().stroke(Color.adaptiveInk.opacity(0.26), lineWidth: 0.9))
   }
 }
 
@@ -1208,18 +1251,18 @@ struct NowPlayingStage: View {
                   } else {
                     Text(line.text)
                       .font(isCurrent ? (compact ? .title3.bold() : .title2.bold()) : (compact ? .subheadline.weight(.medium) : .body.weight(.medium)))
-                      .foregroundStyle(.white)
+                      .foregroundStyle(Color.adaptiveInk)
                       .multilineTextAlignment(right ? .trailing : .leading)
                   }
                   if model.showRomanization && !line.romanization.isEmpty {
                     Text(line.romanization)
                       .font(.caption)
-                      .foregroundStyle(isCurrent ? Color(hex: 0xC8C2D8) : .white.opacity(0.45))
+                      .foregroundStyle(isCurrent ? Color(hex: 0xC8C2D8) : Color.adaptiveInk.opacity(0.45))
                   }
                   if model.showTranslation && !line.translation.isEmpty {
                     Text(line.translation)
                       .font(isCurrent ? .subheadline : .caption)
-                      .foregroundStyle(isCurrent ? model.palette.accent : .white.opacity(0.5))
+                      .foregroundStyle(isCurrent ? model.palette.accent : Color.adaptiveInk.opacity(0.5))
                   }
                 }
                 .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
@@ -1294,7 +1337,7 @@ struct NowPlayingStage: View {
             .shadow(color: .black.opacity(0.42), radius: 22, y: 10)
 
           VStack(alignment: .leading, spacing: 5) {
-            Text(song.name).font(.headline.bold()).foregroundStyle(.white).lineLimit(2)
+            Text(song.name).font(.headline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(2)
             Button {
               if song.primaryArtistId > 0 {
                 model.expanded = false
@@ -1326,7 +1369,7 @@ struct NowPlayingStage: View {
                   .foregroundStyle(model.palette.accent)
                   .padding(.horizontal, 8)
                   .padding(.vertical, 3)
-                  .background(Color.white.opacity(0.1), in: Capsule())
+                  .background(Color.adaptiveInk.opacity(0.1), in: Capsule())
               }
             }
             .padding(.top, 4)
@@ -1343,7 +1386,7 @@ struct NowPlayingStage: View {
               if !editing { model.seek(dragValue) }
             }
           )
-          .tint(.white)
+          .tint(Color.adaptiveInk)
           HStack {
             Text(Catalog.formatTime(dragging ? dragValue : model.elapsed)).font(.caption2).foregroundStyle(Color(hex: 0x9E98AA))
             Spacer()
@@ -1367,7 +1410,7 @@ struct NowPlayingStage: View {
               .font(.title3)
               .foregroundStyle(Color(hex: 0x141018))
               .frame(width: 50, height: 50)
-              .background(Color.white, in: Circle())
+              .background(Color.adaptiveInk, in: Circle())
           }
           Spacer()
           Button { model.stepTrack(1) } label: {
@@ -1394,7 +1437,7 @@ struct NowPlayingStage: View {
         if !isSplitPane {
           Button { model.expanded = false } label: {
             Image(systemName: "chevron.down")
-              .foregroundStyle(.white)
+              .foregroundStyle(Color.adaptiveInk)
               .frame(width: 38, height: 38)
               .background(.ultraThinMaterial, in: Circle())
           }
@@ -1410,12 +1453,12 @@ struct NowPlayingStage: View {
               ZStack {
                 if model.lyricsMode == isLyric {
                   Capsule()
-                    .fill(Color.white)
+                    .fill(Color.adaptiveInk)
                     .matchedGeometryEffect(id: "playerModePill", in: playerPillNamespace)
                 }
                 Text(label)
                   .font(.footnote.bold())
-                  .foregroundStyle(model.lyricsMode == isLyric ? Color(hex: 0x141018) : .white)
+                  .foregroundStyle(model.lyricsMode == isLyric ? Color(hex: 0x141018) : Color.adaptiveInk)
                   .padding(.horizontal, 16)
                   .padding(.vertical, 6)
               }
@@ -1441,7 +1484,7 @@ struct NowPlayingStage: View {
 
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 3) {
-                Text(song.name).font(.title3.bold()).foregroundStyle(.white).lineLimit(1)
+                Text(song.name).font(.title3.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
                 Button {
                   if song.primaryArtistId > 0 {
                     if !isSplitPane { model.expanded = false }
@@ -1455,7 +1498,7 @@ struct NowPlayingStage: View {
               Button { model.openPlaylistPicker(song) } label: {
                 Image(systemName: "text.badge.plus")
                   .font(.subheadline)
-                  .foregroundStyle(.white)
+                  .foregroundStyle(Color.adaptiveInk)
                   .frame(width: 38, height: 38)
                   .background(.ultraThinMaterial, in: Circle())
               }
@@ -1465,7 +1508,7 @@ struct NowPlayingStage: View {
                 } else {
                   Image(systemName: model.findDownload(song.id) != nil ? "checkmark.circle.fill" : "arrow.down.circle")
                     .font(.subheadline)
-                    .foregroundStyle(model.findDownload(song.id) != nil ? .green : .white)
+                    .foregroundStyle(model.findDownload(song.id) != nil ? .green : Color.adaptiveInk)
                     .frame(width: 38, height: 38)
                     .background(.ultraThinMaterial, in: Circle())
                 }
@@ -1473,7 +1516,7 @@ struct NowPlayingStage: View {
               Button { model.toggleLike(song) } label: {
                 Image(systemName: model.isLiked(song.id) ? "heart.fill" : "heart")
                   .font(.subheadline)
-                  .foregroundStyle(model.isLiked(song.id) ? model.palette.accent : .white)
+                  .foregroundStyle(model.isLiked(song.id) ? model.palette.accent : Color.adaptiveInk)
                   .frame(width: 38, height: 38)
                   .background(.ultraThinMaterial, in: Circle())
               }
@@ -1486,7 +1529,7 @@ struct NowPlayingStage: View {
                   .foregroundStyle(model.palette.accent)
                   .padding(.horizontal, 10)
                   .padding(.vertical, 4)
-                  .background(Color.white.opacity(0.14), in: Capsule())
+                  .background(Color.adaptiveInk.opacity(0.14), in: Capsule())
               }
               if model.isTrialStream {
                 Text("试听片段")
@@ -1502,7 +1545,7 @@ struct NowPlayingStage: View {
                   .foregroundStyle(Color(hex: 0xC6C0D2))
                   .padding(.horizontal, 9)
                   .padding(.vertical, 4)
-                  .background(Color.white.opacity(0.1), in: Capsule())
+                  .background(Color.adaptiveInk.opacity(0.1), in: Capsule())
               }
               Spacer()
             }
@@ -1514,7 +1557,7 @@ struct NowPlayingStage: View {
                   (model.lyricsSynced && !model.lyricLines.isEmpty ? model.lyricLines[max(0, activeIdx)].text : (model.plainLyric.components(separatedBy: .newlines).first ?? "点击查看歌词"))
                 )
                   .font(.subheadline.weight(.medium))
-                  .foregroundStyle(.white)
+                  .foregroundStyle(Color.adaptiveInk)
                   .lineLimit(1)
                 if model.showTranslation && activeIdx >= 0 && activeIdx < model.lyricLines.count && !model.lyricLines[activeIdx].translation.isEmpty {
                   Text(model.lyricLines[activeIdx].translation)
@@ -1536,7 +1579,7 @@ struct NowPlayingStage: View {
               CoverImage(url: song.cover, size: 40, radius: 10)
                 .onTapGesture { withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { model.lyricsMode = false } }
               VStack(alignment: .leading, spacing: 2) {
-                Text(song.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                Text(song.name).font(.subheadline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
                 Text(song.artists).font(.caption).foregroundStyle(Color(hex: 0xCBC5D6)).lineLimit(1)
               }
               .onTapGesture { withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { model.lyricsMode = false } }
@@ -1545,24 +1588,24 @@ struct NowPlayingStage: View {
                 model.setLyricSource(model.lyricSourcePref == .auto ? .netease : .auto)
               }
               .font(.caption2.bold())
-              .foregroundStyle(model.activeLyricSource == "amll" ? Color(hex: 0x141018) : .white)
+              .foregroundStyle(model.activeLyricSource == "amll" ? Color(hex: 0x141018) : Color.adaptiveInk)
               .padding(.horizontal, 9)
               .padding(.vertical, 5)
-              .background(model.activeLyricSource == "amll" ? model.palette.accent : Color.white.opacity(0.16), in: Capsule())
+              .background(model.activeLyricSource == "amll" ? model.palette.accent : Color.adaptiveInk.opacity(0.16), in: Capsule())
 
               Button("译") { model.toggleTranslation() }
                 .font(.caption2.bold())
-                .foregroundStyle(model.showTranslation ? Color(hex: 0x141018) : .white)
+                .foregroundStyle(model.showTranslation ? Color(hex: 0x141018) : Color.adaptiveInk)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
-                .background(model.showTranslation ? model.palette.accent : Color.white.opacity(0.16), in: Capsule())
+                .background(model.showTranslation ? model.palette.accent : Color.adaptiveInk.opacity(0.16), in: Capsule())
 
               Button("音") { model.toggleRomanization() }
                 .font(.caption2.bold())
-                .foregroundStyle(model.showRomanization ? Color(hex: 0x141018) : .white)
+                .foregroundStyle(model.showRomanization ? Color(hex: 0x141018) : Color.adaptiveInk)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
-                .background(model.showRomanization ? model.palette.accent : Color.white.opacity(0.16), in: Capsule())
+                .background(model.showRomanization ? model.palette.accent : Color.adaptiveInk.opacity(0.16), in: Capsule())
             }
 
             centeredLyricsView(elapsedMs: elapsedMs, activeIdx: activeIdx, compact: false)
@@ -1599,7 +1642,7 @@ struct NowPlayingStage: View {
           }
           Spacer()
           Button { model.stepTrack(-1) } label: {
-            Image(systemName: "backward.end.fill").font(.title).foregroundStyle(.white)
+            Image(systemName: "backward.end.fill").font(.title).foregroundStyle(Color.adaptiveInk)
           }
           Spacer()
           Button { model.togglePlay() } label: {
@@ -1607,11 +1650,11 @@ struct NowPlayingStage: View {
               .font(.title)
               .foregroundStyle(Color(hex: 0x141018))
               .frame(width: 66, height: 66)
-              .background(Color.white, in: Circle())
+              .background(Color.adaptiveInk, in: Circle())
           }
           Spacer()
           Button { model.stepTrack(1) } label: {
-            Image(systemName: "forward.end.fill").font(.title).foregroundStyle(.white)
+            Image(systemName: "forward.end.fill").font(.title).foregroundStyle(Color.adaptiveInk)
           }
           Spacer()
           Button { model.queueSheetOpen = true } label: {
@@ -1644,7 +1687,7 @@ struct NowPlayingStage: View {
     words.reduce(Text("")) { acc, word in
       let dur = max(140.0, Double(word.endMs - word.startMs))
       let p = min(1.0, max(0.0, Double(elapsedMs - word.startMs) / dur))
-      return acc + Text(word.text).foregroundColor(.white.opacity(0.36 + 0.64 * p))
+      return acc + Text(word.text).foregroundColor(Color.adaptiveInk.opacity(0.36 + 0.64 * p))
     }
   }
 }
@@ -1725,7 +1768,7 @@ struct QrLoginSheet: View {
 
   var body: some View {
     VStack(spacing: 14) {
-      Text("登录网易云音乐").font(.title3.bold()).foregroundStyle(.white)
+      Text("登录网易云音乐").font(.title3.bold()).foregroundStyle(Color.adaptiveInk)
 
       HStack(spacing: 6) {
         ForEach(Array(tabs.enumerated()), id: \.offset) { idx, label in
@@ -1735,7 +1778,7 @@ struct QrLoginSheet: View {
               .foregroundStyle(model.loginTab == idx ? Color(hex: 0x141018) : Color(hex: 0xE6E2EE))
               .frame(maxWidth: .infinity)
               .padding(.vertical, 8)
-              .background(model.loginTab == idx ? model.palette.accent : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+              .background(model.loginTab == idx ? model.palette.accent : Color.adaptiveInk.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
           }
         }
       }
@@ -1745,12 +1788,12 @@ struct QrLoginSheet: View {
           TextField("输入 11 位中国大陆手机号", text: $model.phoneInput)
             .keyboardType(.phonePad)
             .padding(12)
-            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.adaptiveInk.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
           HStack(spacing: 8) {
             TextField("短信验证码", text: $model.captchaInput)
               .keyboardType(.numberPad)
               .padding(12)
-              .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+              .background(Color.adaptiveInk.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             Button(model.smsCooldown > 0 ? "\(model.smsCooldown)s" : "获取验证码") {
               model.requestSmsCode()
             }
@@ -1759,7 +1802,7 @@ struct QrLoginSheet: View {
             .foregroundStyle(Color(hex: 0x141018))
             .padding(.horizontal, 12)
             .padding(.vertical, 12)
-            .background(model.smsCooldown > 0 ? Color.white.opacity(0.2) : model.palette.accent, in: RoundedRectangle(cornerRadius: 12))
+            .background(model.smsCooldown > 0 ? Color.adaptiveInk.opacity(0.2) : model.palette.accent, in: RoundedRectangle(cornerRadius: 12))
           }
           Button(model.loginBusy ? "正在登录…" : "验证码登录") { model.submitSmsLogin() }
             .disabled(model.loginBusy)
@@ -1825,7 +1868,7 @@ struct QrLoginSheet: View {
             .frame(height: 110)
             .padding(8)
             .scrollContentBackground(.hidden)
-            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.adaptiveInk.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
           Text("粘贴 MUSIC_U 值或完整网易云 Cookie").font(.caption2).foregroundStyle(.secondary)
           Button(model.loginBusy ? "正在验证…" : "导入并登录") { model.submitCookieLogin() }
             .disabled(model.loginBusy)
@@ -1867,6 +1910,14 @@ struct SettingsSheet: View {
               Button("扫码登录") { model.openQrLogin() }
             }
           }
+        }
+        Section("外观") {
+          Picker("外观主题", selection: Binding(get: { model.themeMode }, set: { model.setThemeMode($0) })) {
+            Text("跟随系统").tag("system")
+            Text("浅色").tag("light")
+            Text("深色").tag("dark")
+          }
+          .pickerStyle(.segmented)
         }
         Section("音质设置") {
           Picker("默认播放音质", selection: Binding(get: { model.playQuality }, set: { model.setPlayQuality($0) })) {

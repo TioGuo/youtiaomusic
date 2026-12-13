@@ -8,10 +8,23 @@ struct CoverPalette: Equatable {
   let glowTop: Color
   let glowMid: Color
 
+  static func adaptive(dark: UIColor, light: UIColor) -> Color {
+    Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+  }
+
   static let defaultPalette = CoverPalette(
-    accent: Color(red: 1.0, green: 0.62, blue: 0.68),
-    glowTop: Color(red: 0.29, green: 0.14, blue: 0.22),
-    glowMid: Color(red: 0.13, green: 0.07, blue: 0.11)
+    accent: adaptive(
+      dark: UIColor(red: 1.0, green: 0.62, blue: 0.68, alpha: 1),
+      light: UIColor(red: 0xD6 / 255.0, green: 0x3E / 255.0, blue: 0x62 / 255.0, alpha: 1)
+    ),
+    glowTop: adaptive(
+      dark: UIColor(red: 0.29, green: 0.14, blue: 0.22, alpha: 1),
+      light: UIColor(red: 0xF7 / 255.0, green: 0xE0 / 255.0, blue: 0xE7 / 255.0, alpha: 1)
+    ),
+    glowMid: adaptive(
+      dark: UIColor(red: 0.13, green: 0.07, blue: 0.11, alpha: 1),
+      light: UIColor(red: 0xF6 / 255.0, green: 0xF0 / 255.0, blue: 0xF3 / 255.0, alpha: 1)
+    )
   )
 }
 
@@ -80,10 +93,33 @@ enum CoverThemeExtractor {
     ag = min(255, max(0, ag * 0.82 + 255 * 0.18))
     ab = min(255, max(0, ab * 0.82 + 255 * 0.18))
 
+    var lar = min(255, max(0, avg + (red - avg) * 1.32))
+    var lag = min(255, max(0, avg + (green - avg) * 1.32))
+    var lab = min(255, max(0, avg + (blue - avg) * 1.32))
+    let luma = 0.299 * lar + 0.587 * lag + 0.114 * lab
+    if luma > 136 {
+      let s = 126.0 / max(luma, 1.0)
+      lar *= s; lag *= s; lab *= s
+    } else if luma < 64 {
+      let b = 76.0 / max(luma, 1.0)
+      lar = min(220, lar * b + 12)
+      lag = min(220, lag * b + 12)
+      lab = min(220, lab * b + 12)
+    }
+
     let palette = CoverPalette(
-      accent: Color(red: ar / 255.0, green: ag / 255.0, blue: ab / 255.0),
-      glowTop: Color(red: min(1, (red * 0.42 + 16) / 255.0), green: min(1, (green * 0.42 + 14) / 255.0), blue: min(1, (blue * 0.42 + 20) / 255.0)),
-      glowMid: Color(red: min(1, (red * 0.2 + 11) / 255.0), green: min(1, (green * 0.2 + 10) / 255.0), blue: min(1, (blue * 0.2 + 14) / 255.0))
+      accent: CoverPalette.adaptive(
+        dark: UIColor(red: ar / 255.0, green: ag / 255.0, blue: ab / 255.0, alpha: 1),
+        light: UIColor(red: lar / 255.0, green: lag / 255.0, blue: lab / 255.0, alpha: 1)
+      ),
+      glowTop: CoverPalette.adaptive(
+        dark: UIColor(red: min(1, (red * 0.42 + 16) / 255.0), green: min(1, (green * 0.42 + 14) / 255.0), blue: min(1, (blue * 0.42 + 20) / 255.0), alpha: 1),
+        light: UIColor(red: min(1, (red * 0.16 + 255 * 0.84) / 255.0), green: min(1, (green * 0.16 + 255 * 0.84) / 255.0), blue: min(1, (blue * 0.16 + 255 * 0.84) / 255.0), alpha: 1)
+      ),
+      glowMid: CoverPalette.adaptive(
+        dark: UIColor(red: min(1, (red * 0.2 + 11) / 255.0), green: min(1, (green * 0.2 + 10) / 255.0), blue: min(1, (blue * 0.2 + 14) / 255.0), alpha: 1),
+        light: UIColor(red: min(1, (red * 0.06 + 246 * 0.94) / 255.0), green: min(1, (green * 0.06 + 246 * 0.94) / 255.0), blue: min(1, (blue * 0.06 + 248 * 0.94) / 255.0), alpha: 1)
+      )
     )
     if cache.count > 64 { cache.removeAll() }
     cache[url] = palette
@@ -118,6 +154,7 @@ struct UserPrefs {
   var lastQueue: [Song] = []
   var lastQueueIndex: Int = -1
   var fadeSeconds: Int = 2
+  var themeMode: String = "system"
 }
 
 final class LocalStore {
@@ -157,6 +194,9 @@ final class LocalStore {
     if defaults.object(forKey: "yt_fadeSeconds") != nil {
       prefs.fadeSeconds = max(0, min(6, defaults.integer(forKey: "yt_fadeSeconds")))
     }
+    if let tm = defaults.string(forKey: "yt_themeMode"), ["system", "light", "dark"].contains(tm) {
+      prefs.themeMode = tm
+    }
     return prefs
   }
 
@@ -176,6 +216,7 @@ final class LocalStore {
     }
   }
   func saveFadeSeconds(_ sec: Int) { defaults.set(sec, forKey: "yt_fadeSeconds") }
+  func saveThemeMode(_ mode: String) { defaults.set(mode, forKey: "yt_themeMode") }
 
   func downloadTrack(song: Song, url: URL, quality: AudioQuality) async throws -> DownloadedItem {
     var req = URLRequest(url: url, timeoutInterval: 60)

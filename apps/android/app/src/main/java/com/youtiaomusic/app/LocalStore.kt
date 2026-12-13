@@ -21,7 +21,8 @@ data class UserPrefs(
   val downloads: List<DownloadedItem> = emptyList(),
   val lastQueue: List<Song> = emptyList(),
   val lastQueueIndex: Int = -1,
-  val fadeSeconds: Int = 2
+  val fadeSeconds: Int = 2,
+  val themeMode: String = "system"
 )
 
 class LocalStore(private val context: Context) {
@@ -41,7 +42,10 @@ class LocalStore(private val context: Context) {
     val lastQueue = decodeSongs(prefs.getString("lastQueue", "[]").orEmpty())
     val lastIdx = prefs.getInt("lastQueueIndex", -1).takeIf { it in lastQueue.indices } ?: -1
     val fadeSec = prefs.getInt("fadeSeconds", 2).coerceIn(0, 6)
-    return UserPrefs(cookie, playQuality, downloadQuality, lyricSource, showTranslation, showRomanization, recent, liked, downloads, lastQueue, lastIdx, fadeSec)
+    val themeMode = prefs.getString("themeMode", "system").orEmpty().let {
+      if (it == "light" || it == "dark" || it == "system") it else "system"
+    }
+    return UserPrefs(cookie, playQuality, downloadQuality, lyricSource, showTranslation, showRomanization, recent, liked, downloads, lastQueue, lastIdx, fadeSec, themeMode)
   }
 
   fun saveCookie(value: String) { prefs.edit().putString("cookie", value).apply() }
@@ -57,6 +61,7 @@ class LocalStore(private val context: Context) {
     prefs.edit().putString("lastQueue", encodeSongs(songs)).putInt("lastQueueIndex", index).apply()
   }
   fun saveFadeSeconds(sec: Int) { prefs.edit().putInt("fadeSeconds", sec).apply() }
+  fun saveThemeMode(mode: String) { prefs.edit().putString("themeMode", mode).apply() }
 
   suspend fun downloadTrack(song: Song, url: String, quality: AudioQuality): DownloadedItem =
     withContext(Dispatchers.IO) {

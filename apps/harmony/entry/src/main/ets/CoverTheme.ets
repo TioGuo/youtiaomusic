@@ -11,6 +11,13 @@ export interface CoverPalette {
   dockTint: string
   sheetTint: string
   lightColor: string
+  lightAccent: string
+  lightGlowTop: string
+  lightGlowMid: string
+  lightGlassTint: string
+  lightDockTint: string
+  lightSheetTint: string
+  lightGlowShadow: string
 }
 
 export const DEFAULT_PALETTE: CoverPalette = {
@@ -20,7 +27,14 @@ export const DEFAULT_PALETTE: CoverPalette = {
   glassTint: '#CC231A26',
   dockTint: '#D817131D',
   sheetTint: '#EB16121C',
-  lightColor: '#66FF9EAD'
+  lightColor: '#66FF9EAD',
+  lightAccent: '#D63E62',
+  lightGlowTop: '#F7E0E7',
+  lightGlowMid: '#F6F0F3',
+  lightGlassTint: '#E6FAF6F8',
+  lightDockTint: '#EEFCFAFC',
+  lightSheetTint: '#F7FCFBFC',
+  lightGlowShadow: '#44D63E62'
 }
 
 const paletteCache = new Map<string, CoverPalette>()
@@ -77,6 +91,33 @@ function buildPaletteFromRgb(red: number, green: number, blue: number): CoverPal
   const mg = green * midScale + 10
   const mb = blue * midScale + 14
 
+  let lar = avg + (red - avg) * 1.32
+  let lag = avg + (green - avg) * 1.32
+  let lab = avg + (blue - avg) * 1.32
+  lar = clampByte(lar)
+  lag = clampByte(lag)
+  lab = clampByte(lab)
+  const luma = 0.299 * lar + 0.587 * lag + 0.114 * lab
+  if (luma > 136) {
+    const scale = 126 / Math.max(luma, 1)
+    lar *= scale
+    lag *= scale
+    lab *= scale
+  } else if (luma < 64) {
+    const boost = 76 / Math.max(luma, 1)
+    lar = Math.min(220, lar * boost + 12)
+    lag = Math.min(220, lag * boost + 12)
+    lab = Math.min(220, lab * boost + 12)
+  }
+
+  const lgr = red * 0.16 + 255 * 0.84
+  const lgg = green * 0.16 + 255 * 0.84
+  const lgb = blue * 0.16 + 255 * 0.84
+
+  const lmr = red * 0.06 + 246 * 0.94
+  const lmg = green * 0.06 + 246 * 0.94
+  const lmb = blue * 0.06 + 248 * 0.94
+
   return {
     accent: rgbHex(ar, ag, ab),
     glowTop: rgbHex(gr, gg, gb),
@@ -84,7 +125,14 @@ function buildPaletteFromRgb(red: number, green: number, blue: number): CoverPal
     glassTint: argbHex(206, gr * 0.65, gg * 0.65, gb * 0.65),
     dockTint: argbHex(218, mr * 0.8, mg * 0.8, mb * 0.8),
     sheetTint: argbHex(238, mr * 0.72, mg * 0.72, mb * 0.72),
-    lightColor: argbHex(110, ar, ag, ab)
+    lightColor: argbHex(110, ar, ag, ab),
+    lightAccent: rgbHex(lar, lag, lab),
+    lightGlowTop: rgbHex(lgr, lgg, lgb),
+    lightGlowMid: rgbHex(lmr, lmg, lmb),
+    lightGlassTint: argbHex(230, red * 0.07 + 237, green * 0.07 + 237, blue * 0.07 + 239),
+    lightDockTint: argbHex(238, red * 0.05 + 242, green * 0.05 + 242, blue * 0.05 + 244),
+    lightSheetTint: argbHex(247, red * 0.03 + 247, green * 0.03 + 247, blue * 0.03 + 249),
+    lightGlowShadow: argbHex(72, lar, lag, lab)
   }
 }
 

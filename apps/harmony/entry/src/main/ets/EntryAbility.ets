@@ -1,21 +1,37 @@
-import { UIAbility } from '@kit.AbilityKit'
+import { Configuration, ConfigurationConstant, UIAbility } from '@kit.AbilityKit'
 import { window } from '@kit.ArkUI'
 
+export function applyWindowBarTheme(mainWindow: window.Window | undefined, isDark: boolean): void {
+  if (!mainWindow) return
+  mainWindow.setWindowSystemBarProperties({
+    statusBarColor: '#00000000',
+    statusBarContentColor: isDark ? '#FFFFFF' : '#16161A',
+    navigationBarColor: '#00000000',
+    navigationBarContentColor: isDark ? '#FFFFFF' : '#16161A',
+    isStatusBarLightIcon: isDark,
+    isNavigationBarLightIcon: isDark
+  }).catch(() => {})
+}
+
 export default class EntryAbility extends UIAbility {
+  private mainWindow?: window.Window
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    const isSystemDark = newConfig.colorMode !== ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT
+    AppStorage.setOrCreate<boolean>('systemDark', isSystemDark)
+  }
+
   onWindowStageCreate(stage: window.WindowStage): void {
     AppStorage.setOrCreate('abilityContext', this.context)
+    const isSystemDark = this.context.config.colorMode !== ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT
+    AppStorage.setOrCreate<boolean>('systemDark', isSystemDark)
 
     stage.loadContent('pages/Index', () => {
       stage.getMainWindow().then((mainWindow: window.Window) => {
+        this.mainWindow = mainWindow
+        AppStorage.setOrCreate<window.Window>('mainWindow', mainWindow)
         mainWindow.setWindowLayoutFullScreen(true).catch(() => {})
-        mainWindow.setWindowSystemBarProperties({
-          statusBarColor: '#00000000',
-          statusBarContentColor: '#FFFFFF',
-          navigationBarColor: '#00000000',
-          navigationBarContentColor: '#FFFFFF',
-          isStatusBarLightIcon: true,
-          isNavigationBarLightIcon: true
-        }).catch(() => {})
+        applyWindowBarTheme(mainWindow, isSystemDark)
 
         const syncInsets = (): void => {
           try {
