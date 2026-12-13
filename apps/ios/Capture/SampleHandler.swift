@@ -11,11 +11,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
     guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.youtiaomusic.app"),
           let ticket = try? String(contentsOf: folder.appendingPathComponent("request"), encoding: .utf8),
           let id = UUID(uuidString: ticket) else {
-      finish("??????????")
+      finish("请从油条音乐发起识曲")
       return
     }
     destination = folder.appendingPathComponent(id.uuidString)
-    let task = DispatchWorkItem { [weak self] in self?.finish("???????????") }
+    let task = DispatchWorkItem { [weak self] in self?.finish("未采集到足够的系统声音") }
     timeout = task
     DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: task)
   }
@@ -36,7 +36,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     let ticket = url.deletingLastPathComponent().appendingPathComponent("request")
     guard (try? String(contentsOf: ticket, encoding: .utf8)) == url.lastPathComponent else {
       destination = nil
-      finish("?????")
+      finish("已取消识曲")
       return
     }
     guard type == .audioApp,
@@ -66,8 +66,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
       destination = nil
       do {
         try samples.write(to: url, options: [.atomic, .completeFileProtection])
-        finish("??????????????????")
-      } catch { finish("????????") }
+        finish("采集结束，请返回油条音乐查看识别结果")
+      } catch { finish("无法保存识曲片段") }
     }
   }
 }

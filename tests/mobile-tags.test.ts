@@ -8,7 +8,7 @@ const source = readFileSync('apps/harmony/entry/src/main/ets/AudioTagger.ets', '
   .split('export async function fetchCoverBytes')[0].replace(/^import .*$/gm, '').replace('export interface', 'interface')
 const { embedMp3Tags, embedFlacTags } = Function(stripTypeScriptTypes(source) +
   '\nreturn { embedMp3Tags, embedFlacTags }')()
-const tags = { title: '? ??', artist: '? / ?', album: '?' }
+const tags = { title: '海 🌊', artist: '甲 / 乙', album: '夏' }
 const cover = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 const audio = Buffer.from([255, 251, 1, 2, 3, 4])
 

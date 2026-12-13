@@ -34,11 +34,11 @@ class ProjectionService : Service() {
     try {
       val channel = "recognition"
       getSystemService(NotificationManager::class.java).createNotificationChannel(
-        NotificationChannel(channel, "????", NotificationManager.IMPORTANCE_LOW))
+        NotificationChannel(channel, "听歌识曲", NotificationManager.IMPORTANCE_LOW))
       startForeground(71, Notification.Builder(this, channel)
-        .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("????????").build())
+        .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("正在识别系统声音").build())
       val projection = getSystemService(MediaProjectionManager::class.java)
-        .getMediaProjection(Activity.RESULT_OK, intent) ?: error("????????")
+        .getMediaProjection(Activity.RESULT_OK, intent) ?: error("系统声音授权失败")
       if (!pending.complete(projection)) projection.stop()
     } catch (e: Exception) {
       pending.completeExceptionally(e)
@@ -123,7 +123,7 @@ fun RecognitionButton(model: MusicModel, accent: Color) {
     if (!open) return
     job = scope.launch {
       try {
-        status = if (uri == null) "??? ? 8 ?" else "??????"
+        status = if (uri == null) "正在听 · 8 秒" else "正在读取音频"
         val data = withTimeout(25000) {
           when {
             uri != null -> withContext(Dispatchers.IO) {
@@ -157,20 +157,20 @@ fun RecognitionButton(model: MusicModel, accent: Color) {
             }
           }
         }
-        status = "?????"
+        status = "正在匹配…"
         val key = withTimeout(20000) { audioScript(context, data, if (uri == null) 48000 else 0, "analyze") }
         if (':' !in key) {
-          status = if (key == "silent") "??????????" else "??????"
+          status = if (key == "silent") "没有采集到足够的声音" else "无法解码音频"
           return@launch
         }
         val songs = Catalog.matchAudio(key)
-        if (songs.isEmpty()) status = "?????????????"
+        if (songs.isEmpty()) status = "没有找到匹配，请换一段试试"
         else {
           model.showMatches(songs)
           open = false
         }
       } catch (e: Exception) {
-        status = "?????????????????"
+        status = "识别未完成，请检查授权、音源或网络"
       } finally {
         job = null
       }
@@ -179,24 +179,24 @@ fun RecognitionButton(model: MusicModel, accent: Color) {
   val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { start(uri = it) } }
   val screen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
     if (it.resultCode == Activity.RESULT_OK && it.data != null) start(grant = it.data)
-    else status = "???????"
+    else status = "已取消系统授权"
   }
   val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-    if (!allowed) status = "?????"
+    if (!allowed) status = "未授权录音"
     else if (system) screen.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
     else start()
   }
   fun close() { open = false; job?.cancel() }
-  TextButton(onClick = { status = ""; open = true }) { Text("??", color = accent) }
-  if (open) AlertDialog(onDismissRequest = { close() }, title = { Text("????") },
+  TextButton(onClick = { status = ""; open = true }) { Text("识曲", color = accent) }
+  if (open) AlertDialog(onDismissRequest = { close() }, title = { Text("听歌识曲") },
     text = {
       androidx.compose.foundation.layout.Column {
-        Text(status.ifEmpty { "??????????????????????" })
+        Text(status.ifEmpty { "在设备上提取指纹，仅将指纹发送至网易云音乐。" })
         if (job == null) {
-          TextButton(onClick = { system = true; permission.launch(android.Manifest.permission.RECORD_AUDIO) }) { Text("????") }
-          TextButton(onClick = { system = false; permission.launch(android.Manifest.permission.RECORD_AUDIO) }) { Text("???") }
-          TextButton(onClick = { file.launch(arrayOf("audio/*")) }) { Text("????") }
+          TextButton(onClick = { system = true; permission.launch(android.Manifest.permission.RECORD_AUDIO) }) { Text("系统声音") }
+          TextButton(onClick = { system = false; permission.launch(android.Manifest.permission.RECORD_AUDIO) }) { Text("麦克风") }
+          TextButton(onClick = { file.launch(arrayOf("audio/*")) }) { Text("本地文件") }
         }
       }
-    }, confirmButton = { TextButton(onClick = { close() }) { Text("??") } })
+    }, confirmButton = { TextButton(onClick = { close() }) { Text("取消") } })
 }

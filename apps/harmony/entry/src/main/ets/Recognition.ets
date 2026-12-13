@@ -14,7 +14,7 @@ export async function audioScript(controller: webview.WebviewController, data: A
   const encoder = new util.Base64Helper()
   await controller.runJavaScript('chunks = []; answer = ""')
   for (let offset = 0; offset < data.byteLength; offset += 192000) {
-    if (!active()) throw new Error('???')
+    if (!active()) throw new Error('已取消')
     const b64 = encoder.encodeToStringSync(new Uint8Array(data, offset, Math.min(192000, data.byteLength - offset)))
     await controller.runJavaScript("appendAudio('" + b64 + "')")
   }
@@ -24,16 +24,16 @@ export async function audioScript(controller: webview.WebviewController, data: A
     const value = await controller.runJavaScript('answer')
     if (value && value !== 'null' && value !== '""') return value.replace(/^"|"$/g, '')
   }
-  throw new Error('????')
+  throw new Error('识别超时')
 }
 
 export async function recognitionInput(context: common.UIAbilityContext, source: string,
   active: () => boolean): Promise<ArrayBuffer> {
-  if (source === '????') {
+  if (source === '本地文件') {
     const opts = new picker.AudioSelectOptions()
     opts.maxSelectNumber = 1
     const files = await new picker.AudioViewPicker(context).select(opts)
-    if (!files.length) throw new Error('?????')
+    if (!files.length) throw new Error('未选择文件')
     const file = await fileIo.open(files[0], fileIo.OpenMode.READ_ONLY)
     try {
       const bytes = new ArrayBuffer(Math.min(fileIo.statSync(file.fd).size, 12 * 1024 * 1024))
@@ -43,8 +43,8 @@ export async function recognitionInput(context: common.UIAbilityContext, source:
       fileIo.closeSync(file.fd)
     }
   }
-  if (source === '????') {
-    if (!capture.start()) throw new Error('???????')
+  if (source === '系统声音') {
+    if (!capture.start()) throw new Error('系统声音不可用')
     let state = 0
     let bytes = new ArrayBuffer(0)
     try {
@@ -56,11 +56,11 @@ export async function recognitionInput(context: common.UIAbilityContext, source:
     } finally {
       bytes = capture.stop()
     }
-    if (state !== 1) throw new Error('????????????')
+    if (state !== 1) throw new Error('未授权或未采集到系统声音')
     return bytes
   }
   const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(context, ['ohos.permission.MICROPHONE'])
-  if (result.authResults[0] !== 0 || !active()) throw new Error('?????')
+  if (result.authResults[0] !== 0 || !active()) throw new Error('未授权录音')
   const mic = await audio.createAudioCapturer({
     streamInfo: {
       samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_48000,

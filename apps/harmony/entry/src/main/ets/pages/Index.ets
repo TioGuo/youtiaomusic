@@ -1115,30 +1115,30 @@ struct Index {
     const token = ++this.recognitionId
     const active = (): boolean => token === this.recognitionId
     this.recognizeBusy = true
-    this.recognizeText = source === '????' ? '??????' : '??? ? 8 ?'
+    this.recognizeText = source === '本地文件' ? '正在读取音频' : '正在听 · 8 秒'
     try {
       const bytes = await recognitionInput(context, source, active)
       if (!active()) return
-      this.recognizeText = '?????'
-      const key = await audioScript(this.fingerprint, bytes, source === '????' ? 0 : 48000, 'analyze', active)
+      this.recognizeText = '正在匹配…'
+      const key = await audioScript(this.fingerprint, bytes, source === '本地文件' ? 0 : 48000, 'analyze', active)
       if (!active()) return
       if (!key.includes(':')) {
-        this.recognizeText = key === 'silent' ? '??????????' : '??????'
+        this.recognizeText = key === 'silent' ? '没有采集到足够的声音' : '无法解码音频'
         return
       }
       const matches = await matchAudio(key)
       if (!active()) return
       if (!matches.length) {
-        this.recognizeText = '?????????????'
+        this.recognizeText = '没有找到匹配，请换一段试试'
         return
       }
       this.clearSearch()
-      this.query = '????'
+      this.query = '听歌识曲'
       this.searchKind = 'tracks'
       this.songResults = matches
       this.recognizeOpen = false
     } catch {
-      if (active()) this.recognizeText = '?????????????????'
+      if (active()) this.recognizeText = '识别未完成，请检查授权、音源或网络'
     } finally {
       this.recognizeBusy = false
     }
@@ -2683,7 +2683,7 @@ struct Index {
               .onSubmit(() => {
                 this.runSearch()
               })
-            Text('??').fontColor(this.accent()).fontSize(14).fontWeight(FontWeight.Bold)
+            Text('识曲').fontColor(this.accent()).fontSize(14).fontWeight(FontWeight.Bold)
               .onClick(() => {
                 this.recognizeText = ''
                 this.recognizeOpen = !this.recognizeOpen
@@ -2703,15 +2703,15 @@ struct Index {
           .backgroundColor(this.tc('#16FFFFFF'))
           if (this.recognizeOpen) {
             Column({ space: 12 }) {
-              Text(this.recognizeText || '??????????????????????')
+              Text(this.recognizeText || '在设备上提取指纹，仅将指纹发送至网易云音乐。')
                 .fontColor(this.tc('#B6B1C5')).fontSize(12)
               Row({ space: 12 }) {
                 if (!this.recognizeBusy) {
-                  ForEach(['????', '???', '????'], (source: string) => {
+                  ForEach(['系统声音', '麦克风', '本地文件'], (source: string) => {
                     Text(source).fontSize(14).fontColor(this.accent()).onClick(() => { this.identify(source) })
                   })
                 }
-                Text('??').fontSize(14).fontColor(this.tc('#B6B1C5')).onClick(() => {
+                Text('取消').fontSize(14).fontColor(this.tc('#B6B1C5')).onClick(() => {
                   this.recognitionId++
                   this.recognizeOpen = false
                 })

@@ -952,7 +952,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   fun showMatches(songs: List<Song>) {
     clearSearch()
     searchKind = SearchKind.TRACKS
-    query = "????"
+    query = "听歌识曲"
     songResults = songs
   }
 

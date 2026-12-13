@@ -29,7 +29,7 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
-        NSMicrophoneUsageDescription: ????????????????????????????
+        NSMicrophoneUsageDescription: 仅在选择麦克风识曲时录制八秒声音，用于本机生成音频指纹。
         UIBackgroundModes: [audio]
         CFBundleDisplayName: 油条音乐
         UILaunchScreen: {}
@@ -50,7 +50,7 @@ targets:
     info:
       path: Generated/Capture.plist
       properties:
-        CFBundleDisplayName: ??????
+        CFBundleDisplayName: 油条音乐识曲
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
