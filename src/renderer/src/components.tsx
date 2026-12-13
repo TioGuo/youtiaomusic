@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, Captions, CaseSensitive, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Languages, ListMusic, LoaderCircle,
   ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Settings, Shuffle, SkipBack, SkipForward,
@@ -11,6 +11,7 @@ import { playbackModes } from './player-logic'
 import { lyricSources, useLyricHighlight, useLyrics, type LyricSource } from './lyrics'
 import type { Player } from './player'
 import { clockTime } from './view-helpers'
+import { LikedSongsContext, LikeSongButton } from './song-actions'
 
 export function WindowTitleBar({ account, openAccount, openSettings, settingsOpen, children }: {
   account: Account | null
@@ -135,6 +136,7 @@ export function TrackList({ tracks, player, onPlay, onForget, selection }: {
   onForget?: (id: string) => void
   selection?: TrackSelection
 }) {
+  const likes = useContext(LikedSongsContext)
   const playRow = onPlay ?? ((index: number) => player.playList(tracks, index))
   return (
     <div className="track-table" role="table" aria-label="歌曲列表">
@@ -178,6 +180,7 @@ export function TrackList({ tracks, player, onPlay, onForget, selection }: {
             </span>
             <span role="cell" className="album-column" title={track.album}>{track.album || '—'}</span>
             <span role="cell" className="track-actions">
+              {!selection && likes && <LikeSongButton track={track} likes={likes} inList />}
               {!selection && <button className="icon-button queue-add" title="添加到队列" aria-label={'添加到队列 ' + track.title}
                 onClick={() => player.enqueue(track)}><Plus size={17} /></button>}
               {onForget && <button className="icon-button" title="从最近播放移除" aria-label={'从最近播放移除 ' + track.title}

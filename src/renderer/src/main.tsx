@@ -11,7 +11,7 @@ import { usePlayer } from './player'
 import { RecognizeDialog } from './recognize-dialog'
 import { SettingsDialog } from './settings-dialog'
 import { useColorScheme } from './theme'
-import { LikeSongButton, useLikedSongs, useNotice } from './song-actions'
+import { LikedSongsContext, LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
 import { type Route, useNavigation } from './navigation'
 import { DailyPage, Home, useRecommendations } from './recommendations'
@@ -186,6 +186,7 @@ function App() {
 
     <div className="workspace" inert={lyricsOpen}>
       <div className="workspace-body">
+        <LikedSongsContext value={likes}>
         <main ref={main} className="main-content">
           <div className="page-view" data-route={route.kind} key={route.kind === 'playlist' ? 'playlist-' + route.id : navigation.index}>
             {route.kind === 'home' && <Home {...discovery} open={open} retry={retryDiscovery}
@@ -211,6 +212,7 @@ function App() {
             {route.kind === 'downloads' && <DownloadsPage downloads={downloads} notify={notify} />}
           </div>
         </main>
+        </LikedSongsContext>
       </div>
     </div>
     {lyricsOpen && <>

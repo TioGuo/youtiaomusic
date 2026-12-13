@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useEffect, useRef, useState } from 'react'
 import { Heart } from 'lucide-react'
 import type { Track } from '../../shared/music'
 import { errorText } from './view-helpers'
@@ -88,13 +88,17 @@ export function useLikedSongs(accountId: string | undefined, openLogin: () => vo
   }
 }
 
-export function LikeSongButton({ track, likes }: {
+export const LikedSongsContext = createContext<ReturnType<typeof useLikedSongs> | null>(null)
+
+export function LikeSongButton({ track, likes, inList = false }: {
   track: Track | undefined
   likes: ReturnType<typeof useLikedSongs>
+  inList?: boolean
 }) {
   const liked = !!track && likes.isLiked(track.id)
   const label = liked ? '取消喜欢' : '喜欢这首歌'
-  return <button className={'icon-button like-song' + (liked ? ' is-active' : '')} title={label} aria-label={label}
+  return <button type="button" className={'icon-button like-song' + (liked ? ' is-active' : '')} title={label}
+    aria-label={inList && track ? label + ' · ' + track.title : label}
     aria-pressed={liked} disabled={!track || likes.busy} onClick={() => track && void likes.toggle(track.id)}>
     <Heart size={17} fill={liked ? 'currentColor' : 'none'} />
   </button>

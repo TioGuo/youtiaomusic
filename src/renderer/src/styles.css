@@ -687,12 +687,15 @@
   .content-tabs { margin: 0 0 16px; }
 
   .track-table { color: var(--muted); font-size: 13px; }
-  .recent-page { --track-actions-width: 70px; }
-  .track-actions { display: flex; }
+  .recent-page { --track-actions-width: 110px; }
+  .track-actions { display: flex; align-items: center; justify-content: space-between; }
+  .track-actions .like-song:not(.is-active):not(:hover) { opacity: .72; }
+  .track-actions .like-song.is-active { color: #ff586c; background: transparent; }
+  :root[data-theme="light"] .track-actions .like-song.is-active { color: #d92548; }
   .track-heading, .track-row {
     display: grid;
     align-items: center;
-    grid-template-columns: 40px minmax(0, 1.7fr) minmax(0, 1fr) var(--track-actions-width, 42px) 48px;
+    grid-template-columns: 40px minmax(0, 1.7fr) minmax(0, 1fr) var(--track-actions-width, 82px) 48px;
     gap: 7px;
     min-width: 0;
     padding-right: 10px;
@@ -1556,7 +1559,7 @@
     .hero p { max-width: 220px; }
   }
   @container (max-width: 530px) {
-    .track-heading, .track-row { grid-template-columns: 33px minmax(0, 1fr) var(--track-actions-width, 36px) 41px; }
+    .track-heading, .track-row { grid-template-columns: 33px minmax(0, 1fr) var(--track-actions-width, 70px) 41px; }
     .album-column { display: none; }
     .playlist-grid { gap: 9px; }
     .playlist-card { padding: 7px 7px 9px; }
