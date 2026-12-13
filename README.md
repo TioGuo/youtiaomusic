@@ -88,7 +88,9 @@ npm.cmd run dist
 
 打包完成后，运行 `release/youtiaomusic-<版本>-x64.exe` 安装。
 
-推送与 `package.json` 版本对应的 `v*` 标签会触发 [GitHub Actions](.github/workflows/release.yml) 在 Windows 上检查类型、运行测试、构建并发布安装包。发布说明优先使用 [docs/releases](docs/releases) 下的同名 Markdown 文件（例如 `v0.1.24.md`），新建发布时若没有文件则由 GitHub 读取标签说明。手动运行工作流时，选择分支可只验证构建。
+推送与 `package.json` 版本对应的 `v0.1.*` 标签会触发 [GitHub Actions](.github/workflows/release.yml) 在 Windows 上检查类型、运行测试、构建并发布安装包。发布说明优先使用 [docs/releases](docs/releases) 下的同名 Markdown 文件。手动运行工作流时，选择分支可只验证构建。
+
+v0.2.0 的六端内部构建不走单独发布 Windows 的流程。查看[验收表和后续待办](docs/roadmap.md)。
 
 <details>
 <summary><strong>开发命令与发布前检查</strong></summary>
