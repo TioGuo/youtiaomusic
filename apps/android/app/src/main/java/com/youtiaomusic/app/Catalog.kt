@@ -433,13 +433,81 @@ object Catalog {
     }.getOrDefault(false)
   }
 
+  suspend fun createUserPlaylist(name: String, isPrivate: Boolean): PlaylistSummary? {
+    if (sessionCookie.isEmpty()) return null
+    val clean = name.trim()
+    if (clean.isEmpty()) return null
+    val body = "name=${encode(clean)}&privacy=${if (isPrivate) "10" else "0"}&type=NORMAL"
+    val box = fetchFull(
+      "https://music.163.com/api/playlist/create?timestamp=${System.currentTimeMillis()}",
+      withCookie = true,
+      timeoutMs = 12000,
+      method = "POST",
+      formBody = body
+    )
+    val json = JSONObject(box.body)
+    if (json.optInt("code", 0) != 200) return null
+    val pl = json.optJSONObject("playlist")
+    val pid = pl?.optLong("id", 0L)?.takeIf { it > 0L } ?: json.optLong("id", 0L)
+    if (pid <= 0L) return null
+    return PlaylistSummary(
+      id = pid,
+      name = pl?.optString("name").orEmpty().ifBlank { clean },
+      cover = media(pl?.optString("coverImgUrl"), 360),
+      subtitle = "0 首歌曲",
+      playCount = 0L,
+      group = "created"
+    )
+  }
+
+  suspend fun deleteUserPlaylist(id: Long): Boolean {
+    if (sessionCookie.isEmpty() || id <= 0L) return false
+    val box = fetchFull(
+      "https://music.163.com/api/playlist/remove?timestamp=${System.currentTimeMillis()}",
+      withCookie = true,
+      timeoutMs = 12000,
+      method = "POST",
+      formBody = "ids=${encode("[$id]")}"
+    )
+    return runCatching { JSONObject(box.body).optInt("code", 0) == 200 }.getOrDefault(false)
+  }
+
+  suspend fun editPlaylistTracks(playlistId: Long, songId: String, op: String): Boolean {
+    if (sessionCookie.isEmpty() || playlistId <= 0L || songId.isBlank()) return false
+    suspend fun runOnce(idsJson: String): Int {
+      val box = fetchFull(
+        "https://music.163.com/api/playlist/manipulate/tracks?timestamp=${System.currentTimeMillis()}",
+        withCookie = true,
+        timeoutMs = 12000,
+        method = "POST",
+        formBody = "op=$op&pid=$playlistId&trackIds=${encode(idsJson)}&imme=true"
+      )
+      val json = JSONObject(box.body)
+      return json.optJSONObject("body")?.optInt("code", 0)?.takeIf { it > 0 } ?: json.optInt("code", 0)
+    }
+    var code = runCatching { runOnce("[$songId]") }.getOrDefault(0)
+    if (code == 512) {
+      code = runCatching { runOnce("[$songId,$songId]") }.getOrDefault(0)
+    }
+    return code == 200 || code == 502
+  }
+
   suspend fun fetchHeartbeatTracks(seedSongId: String, likedPlaylistId: Long): List<Song> {
-    if (sessionCookie.isEmpty() || likedPlaylistId <= 0L) return emptyList()
-    val arr = fetchApi("playmode/intelligence/list?songId=$seedSongId&playlistId=$likedPlaylistId&type=fromPlayOne&timestamp=${System.currentTimeMillis()}")
-      .optJSONArray("data") ?: return emptyList()
+    if (sessionCookie.isEmpty() || likedPlaylistId <= 0L || seedSongId.isBlank()) return emptyList()
+    val body = "songId=$seedSongId&type=fromPlayOne&playlistId=$likedPlaylistId&startMusicId=$seedSongId&count=1"
+    val box = fetchFull(
+      "https://music.163.com/api/playmode/intelligence/list?timestamp=${System.currentTimeMillis()}",
+      withCookie = true,
+      timeoutMs = 12000,
+      method = "POST",
+      formBody = body
+    )
+    val arr = JSONObject(box.body).optJSONArray("data") ?: return emptyList()
+    val seen = HashSet<String>()
     return (0 until arr.length()).mapNotNull {
       val info = arr.optJSONObject(it)?.optJSONObject("songInfo") ?: return@mapNotNull null
-      parseSong(info)
+      val song = parseSong(info) ?: return@mapNotNull null
+      if (seen.add(song.id)) song else null
     }
   }
 

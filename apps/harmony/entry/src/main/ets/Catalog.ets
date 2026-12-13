@@ -272,6 +272,19 @@ interface RawPlaylistBody {
   trackIds?: RawTrackId[]
 }
 
+interface PlaylistCreateResponse {
+  code?: number
+  id?: number
+  playlist?: RawSearchPlaylist
+  message?: string
+}
+
+interface PlaylistTracksResponse {
+  code?: number
+  body?: GenericCodeResponse
+  message?: string
+}
+
 interface SongDetailResult {
   songs?: RawTrack[]
 }
@@ -741,18 +754,92 @@ export async function setCloudLiked(songId: number, liked: boolean): Promise<boo
   }
 }
 
+export async function createUserPlaylist(name: string, isPrivate: boolean): Promise<PlaylistSummary | null> {
+  if (!sessionCookie) return null
+  const clean = name.trim()
+  if (!clean) return null
+  const body = `name=${encodeURIComponent(clean)}&privacy=${isPrivate ? '10' : '0'}&type=NORMAL`
+  const box = await requestFull(
+    `https://music.163.com/api/playlist/create?timestamp=${Date.now()}`,
+    true,
+    12000,
+    http.RequestMethod.POST,
+    body
+  )
+  const parsed = JSON.parse(box.body) as PlaylistCreateResponse
+  if (parsed.code !== 200) {
+    throw new Error(parsed.message ?? '创建歌单失败')
+  }
+  const pl = parsed.playlist
+  const pid = pl?.id ?? parsed.id ?? 0
+  if (pid <= 0) return null
+  return {
+    id: pid,
+    name: pl?.name ?? clean,
+    cover: mediaUrl(pl?.coverImgUrl ?? '', 360),
+    subtitle: '0 首歌曲',
+    playCount: 0,
+    group: 'created'
+  }
+}
+
+export async function deleteUserPlaylist(id: number): Promise<boolean> {
+  if (!sessionCookie || id <= 0) return false
+  const body = `ids=${encodeURIComponent('[' + id + ']')}`
+  const box = await requestFull(
+    `https://music.163.com/api/playlist/remove?timestamp=${Date.now()}`,
+    true,
+    12000,
+    http.RequestMethod.POST,
+    body
+  )
+  const parsed = JSON.parse(box.body) as GenericCodeResponse
+  return parsed.code === 200
+}
+
+export async function editPlaylistTracks(playlistId: number, songId: number, op: 'add' | 'del'): Promise<boolean> {
+  if (!sessionCookie || playlistId <= 0 || songId <= 0) return false
+  const runOnce = async (idsJson: string): Promise<number> => {
+    const body = `op=${op}&pid=${playlistId}&trackIds=${encodeURIComponent(idsJson)}&imme=true`
+    const box = await requestFull(
+      `https://music.163.com/api/playlist/manipulate/tracks?timestamp=${Date.now()}`,
+      true,
+      12000,
+      http.RequestMethod.POST,
+      body
+    )
+    const parsed = JSON.parse(box.body) as PlaylistTracksResponse
+    return parsed.body?.code ?? parsed.code ?? 0
+  }
+  let code = await runOnce(`[${songId}]`)
+  if (code === 512) {
+    code = await runOnce(`[${songId},${songId}]`)
+  }
+  return code === 200 || code === 502
+}
+
 export async function fetchHeartbeatTracks(seedSongId: number, likedPlaylistId: number): Promise<Song[]> {
   if (!sessionCookie || seedSongId <= 0 || likedPlaylistId <= 0) return []
-  const res = JSON.parse(
-    await requestApi(`playmode/intelligence/list?songId=${seedSongId}&playlistId=${likedPlaylistId}&type=fromPlayOne&timestamp=${Date.now()}`)
-  ) as HeartbeatResponse
+  const body = `songId=${seedSongId}&type=fromPlayOne&playlistId=${likedPlaylistId}&startMusicId=${seedSongId}&count=1`
+  const box = await requestFull(
+    `https://music.163.com/api/playmode/intelligence/list?timestamp=${Date.now()}`,
+    true,
+    12000,
+    http.RequestMethod.POST,
+    body
+  )
+  const res = JSON.parse(box.body) as HeartbeatResponse
   const items = res.data ?? []
+  const seen = new Set<number>()
   const songs: Song[] = []
   for (let i = 0; i < items.length; i++) {
     const info = items[i].songInfo
     if (!info) continue
     const normalized = normalizeTrack(info)
-    if (normalized) songs.push(normalized)
+    if (normalized && !seen.has(normalized.id)) {
+      seen.add(normalized.id)
+      songs.push(normalized)
+    }
   }
   return songs
 }

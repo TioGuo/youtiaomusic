@@ -480,18 +480,84 @@ enum Catalog {
     _ = try? await fetchJSON("song/like", ["trackId": "\(songId)", "like": liked ? "true" : "false", "timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"])
   }
 
+  static func createUserPlaylist(name: String, isPrivate: Bool) async throws -> PlaylistSummary? {
+    guard !getSessionCookie().isEmpty else { return nil }
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return nil }
+    let encodedName = clean.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? clean
+    let body = "name=\(encodedName)&privacy=\(isPrivate ? "10" : "0")&type=NORMAL"
+    let (json, _) = try await fetchJSON(
+      "playlist/create",
+      ["timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+      includeCookie: true,
+      method: "POST",
+      formBody: body
+    )
+    guard int64(json["code"]) == 200 else { return nil }
+    let pl = json["playlist"] as? [String: Any]
+    let pid = int64(pl?["id"]) > 0 ? int64(pl?["id"]) : int64(json["id"])
+    guard pid > 0 else { return nil }
+    return PlaylistSummary(
+      id: pid,
+      name: (pl?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? clean,
+      cover: media(pl?["coverImgUrl"] as? String, size: 360),
+      subtitle: "0 首歌曲",
+      playCount: 0,
+      group: "created"
+    )
+  }
+
+  static func deleteUserPlaylist(id: Int64) async -> Bool {
+    guard !getSessionCookie().isEmpty, id > 0 else { return false }
+    let ids = "[\(id)]".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "[\(id)]"
+    guard let (json, _) = try? await fetchJSON(
+      "playlist/remove",
+      ["timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+      includeCookie: true,
+      method: "POST",
+      formBody: "ids=\(ids)"
+    ) else { return false }
+    return int64(json["code"]) == 200
+  }
+
+  static func editPlaylistTracks(playlistId: Int64, songId: Int64, op: String) async -> Bool {
+    guard !getSessionCookie().isEmpty, playlistId > 0, songId > 0 else { return false }
+    func runOnce(_ idsJson: String) async -> Int64 {
+      let encoded = idsJson.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? idsJson
+      guard let (json, _) = try? await fetchJSON(
+        "playlist/manipulate/tracks",
+        ["timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+        includeCookie: true,
+        method: "POST",
+        formBody: "op=\(op)&pid=\(playlistId)&trackIds=\(encoded)&imme=true"
+      ) else { return 0 }
+      let inner = (json["body"] as? [String: Any]).map { int64($0["code"]) } ?? 0
+      return inner > 0 ? inner : int64(json["code"])
+    }
+    var code = await runOnce("[\(songId)]")
+    if code == 512 {
+      code = await runOnce("[\(songId),\(songId)]")
+    }
+    return code == 200 || code == 502
+  }
+
   static func fetchHeartbeatTracks(seedSongId: Int64, likedPlaylistId: Int64) async throws -> [Song] {
-    guard !getSessionCookie().isEmpty, likedPlaylistId > 0 else { return [] }
-    let (json, _) = try await fetchJSON("playmode/intelligence/list", [
-      "songId": "\(seedSongId)",
-      "playlistId": "\(likedPlaylistId)",
-      "type": "fromPlayOne",
-      "timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"
-    ])
+    guard !getSessionCookie().isEmpty, likedPlaylistId > 0, seedSongId > 0 else { return [] }
+    let body = "songId=\(seedSongId)&type=fromPlayOne&playlistId=\(likedPlaylistId)&startMusicId=\(seedSongId)&count=1"
+    let (json, _) = try await fetchJSON(
+      "playmode/intelligence/list",
+      ["timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+      includeCookie: true,
+      method: "POST",
+      formBody: body
+    )
     let items = (json["data"] as? [[String: Any]]) ?? []
+    var seen = Set<Int64>()
     return items.compactMap { item in
-      guard let info = item["songInfo"] as? [String: Any] else { return nil }
-      return parseSong(info)
+      guard let info = item["songInfo"] as? [String: Any],
+            let song = parseSong(info),
+            seen.insert(song.id).inserted else { return nil }
+      return song
     }
   }
 

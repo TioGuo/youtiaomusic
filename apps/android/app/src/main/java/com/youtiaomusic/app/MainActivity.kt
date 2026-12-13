@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -174,6 +176,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var likedIds by mutableStateOf<Set<String>>(emptySet())
   var likedSongs by mutableStateOf<List<Song>>(emptyList())
   var downloads by mutableStateOf<List<DownloadedItem>>(emptyList())
+  var createPlaylistOpen by mutableStateOf(false)
+  var playlistPickerSong by mutableStateOf<Song?>(null)
+  var playlistActionBusy by mutableStateOf(false)
 
   private var playJob: Job? = null
   private var lyricJob: Job? = null
@@ -436,27 +441,150 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   fun startHeartbeat() {
-    if (account == null) {
-      showBanner("请先扫码登录以使用心动模式")
+    val acc = account
+    if (acc == null) {
+      showBanner("请先登录以使用心动模式")
       openQrLogin()
-      return
-    }
-    val likedPid = userPlaylists.firstOrNull { it.group == "liked" }?.id ?: 0L
-    val seedId = currentSong?.id ?: likedIds.firstOrNull() ?: dailySongs.firstOrNull()?.id.orEmpty()
-    if (likedPid <= 0L || seedId.isEmpty()) {
-      showBanner("请先收藏至少一首喜欢的歌曲")
       return
     }
     showBanner("正在开启心动模式…")
     viewModelScope.launch {
-      val tracks = runCatching { Catalog.fetchHeartbeatTracks(seedId, likedPid) }.getOrDefault(emptyList())
+      if (userPlaylists.isEmpty()) {
+        userPlaylists = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+      }
+      val likedPid = userPlaylists.firstOrNull { it.group == "liked" }?.id ?: 0L
+      if (likedIds.isEmpty()) {
+        val fresh = runCatching { Catalog.fetchLikedIds(acc.id) }.getOrDefault(emptySet())
+        if (fresh.isNotEmpty()) likedIds = fresh
+      }
+      val cur = currentSong
+      val seedId = if (cur != null && cur.id in likedIds) cur.id else likedIds.randomOrNull().orEmpty()
+      if (likedPid <= 0L || seedId.isEmpty()) {
+        showBanner("请先红心收藏至少一首歌曲")
+        return@launch
+      }
+      var tracks = runCatching { Catalog.fetchHeartbeatTracks(seedId, likedPid) }.getOrDefault(emptyList())
       if (tracks.isEmpty()) {
-        showBanner("暂时无法获取心动推荐")
+        val likedDetail = runCatching { Catalog.fetchPlaylistDetail(likedPid) }.getOrNull()
+        val seen = HashSet<String>()
+        tracks = ((likedDetail?.tracks ?: emptyList()) + dailySongs).filter { seen.add(it.id) }
+      }
+      if (tracks.isEmpty()) {
+        showBanner("暂时无法获取心动推荐列表")
       } else {
         heartbeatActive = true
         playMode = PlayMode.LOOP
-        playFromList(tracks, 0, keepHeartbeat = true)
+        playFromList(tracks, 0, shuffleStart = true, keepHeartbeat = true)
         showBanner("心动模式已开启 · ${tracks.size} 首")
+      }
+    }
+  }
+
+  fun isActiveCreatedPlaylist(): Boolean {
+    val pid = activePlaylist?.id ?: return false
+    return account != null && userPlaylists.any { it.id == pid && it.group == "created" }
+  }
+
+  fun openPlaylistPicker(song: Song) {
+    if (account == null) {
+      showBanner("登录后可将歌曲加入歌单")
+      openQrLogin()
+      return
+    }
+    playlistPickerSong = song
+  }
+
+  fun submitCreatePlaylist(name: String, isPrivate: Boolean) {
+    val clean = name.trim()
+    if (clean.isEmpty() || playlistActionBusy) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val created = runCatching { Catalog.createUserPlaylist(clean, isPrivate) }.getOrNull()
+        if (created == null) {
+          showBanner("创建歌单失败")
+        } else {
+          createPlaylistOpen = false
+          val acc = account
+          val refreshed = if (acc != null) runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList()) else emptyList()
+          userPlaylists = if (refreshed.isNotEmpty()) refreshed else listOf(created) + userPlaylists
+          showBanner("已创建歌单「${created.name}」")
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  fun deleteActivePlaylist() {
+    val target = activePlaylist ?: return
+    if (!isActiveCreatedPlaylist() || playlistActionBusy) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ok = runCatching { Catalog.deleteUserPlaylist(target.id) }.getOrDefault(false)
+        if (!ok) {
+          showBanner("删除歌单失败")
+        } else {
+          userPlaylists = userPlaylists.filterNot { it.id == target.id }
+          activePlaylist = null
+          showBanner("已删除歌单「${target.name}」")
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  fun addSongToPlaylist(playlist: PlaylistSummary, song: Song) {
+    if (playlistActionBusy) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ok = runCatching { Catalog.editPlaylistTracks(playlist.id, song.id, "add") }.getOrDefault(false)
+        if (!ok) {
+          showBanner("添加失败，歌曲可能已在歌单中")
+        } else {
+          playlistPickerSong = null
+          showBanner("已添加到「${playlist.name}」")
+          account?.let { acc ->
+            val refreshed = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+            if (refreshed.isNotEmpty()) userPlaylists = refreshed
+          }
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  fun removeSongFromActivePlaylist(song: Song) {
+    val active = activePlaylist ?: return
+    if (playlistActionBusy) return
+    if (active.id == -103L) {
+      findDownload(song.id)?.let { deleteDownload(it) }
+      val remaining = active.tracks.filterNot { it.id == song.id }
+      activePlaylist = active.copy(cover = remaining.firstOrNull()?.cover ?: active.cover, tracks = remaining)
+      return
+    }
+    if (!isActiveCreatedPlaylist()) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ok = runCatching { Catalog.editPlaylistTracks(active.id, song.id, "del") }.getOrDefault(false)
+        if (!ok) {
+          showBanner("移出歌曲失败")
+        } else {
+          val remaining = active.tracks.filterNot { it.id == song.id }
+          activePlaylist = active.copy(description = "${remaining.size} 首歌曲", tracks = remaining)
+          showBanner("已从「${active.name}」移出")
+          account?.let { acc ->
+            val refreshed = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+            if (refreshed.isNotEmpty()) userPlaylists = refreshed
+          }
+        }
+      } finally {
+        playlistActionBusy = false
       }
     }
   }
@@ -829,6 +957,8 @@ fun YoutiaoApp(model: MusicModel = viewModel()) {
 
       if (model.settingsOpen) SettingsDialog(model, accent, dockTint)
       if (model.qrOpen) QrLoginDialog(model, accent, dockTint)
+      if (model.createPlaylistOpen) CreatePlaylistDialog(model, accent, dockTint)
+      model.playlistPickerSong?.let { song -> PlaylistPickerDialog(model, song, accent, dockTint) }
 
       if (model.banner.isNotEmpty()) {
         Box(
@@ -909,108 +1039,78 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
   ) {
     item {
       Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
-        Column(Modifier.weight(1f)) {
-          Text(greeting(), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-          Text(
-            model.account?.let { "${it.nickname}${if (it.isVip) " · VIP" else ""}" } ?: "油条音乐 · 游客模式",
-            color = Color(0xFFA8A2B3),
-            fontSize = 12.sp
-          )
-        }
-        IconButton(
-          onClick = { if (model.account != null) model.settingsOpen = true else model.openQrLogin() },
-          modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x38FFFFFF))
-        ) {
-          if (model.account?.avatar != null) {
-            AsyncImage(model.account!!.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-          } else {
-            Icon(Icons.Rounded.QrCode2, null, tint = accent)
+        Text(greeting(), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        if (model.account != null) {
+          IconButton(
+            onClick = { model.settingsOpen = true },
+            modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x1AFFFFFF))
+          ) {
+            if (model.account?.avatar != null) {
+              AsyncImage(model.account!!.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+              Icon(Icons.Rounded.Settings, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
           }
-        }
-        IconButton(
-          onClick = { model.settingsOpen = true },
-          modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x38FFFFFF))
-        ) {
-          Icon(Icons.Rounded.Settings, null, tint = Color.White)
+        } else {
+          Box(
+            Modifier.clip(RoundedCornerShape(16.dp)).background(accent).clickable { model.openQrLogin() }.padding(horizontal = 14.dp, vertical = 7.dp)
+          ) {
+            Text("登录", color = Color(0xFF141018), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+          }
         }
       }
     }
 
     item {
       Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
-        filters.forEachIndexed { idx, label ->
-          val active = model.homeFilter == idx
-          Box(
-            Modifier
-              .clip(RoundedCornerShape(20.dp))
-              .background(if (active) accent else Color(0x22FFFFFF))
-              .clickable { model.homeFilter = idx }
-              .padding(horizontal = 15.dp, vertical = 8.dp)
-          ) {
-            Text(label, color = if (active) Color(0xFF141018) else Color(0xFFECE8F3), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-          }
-        }
-      }
-    }
-
-    if (model.homeFilter == 0) {
-      item {
         Row(
-          Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+          Modifier
+            .weight(1f)
+            .height(62.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0x14FFFFFF))
+            .clickable { if (model.account != null) model.openDailyPlaylist() else model.openQrLogin() }
+            .padding(horizontal = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-          Row(
-            Modifier
-              .weight(1f)
-              .height(66.dp)
-              .clip(RoundedCornerShape(16.dp))
-              .background(glassTint)
-              .border(0.8.dp, Color(0x30FFFFFF), RoundedCornerShape(16.dp))
-              .clickable { if (model.account != null) model.openDailyPlaylist() else model.openQrLogin() }
-              .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-          ) {
-            if (model.dailySongs.isNotEmpty()) {
-              AsyncImage(model.dailySongs.first().cover, null, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
-            } else {
-              Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x28FFFFFF)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.QrCodeScanner, null, tint = accent)
-              }
-            }
-            Column(Modifier.weight(1f)) {
-              Text(if (model.account != null) "每日推荐" else "登录网易云音乐", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-              Text(
-                if (model.account != null) "${model.dailySongs.size} 首专属日推" else "验证码 / 网页 / 扫码 / Cookie",
-                color = Color(0xFFC6C0D2),
-                fontSize = 11.sp,
-                maxLines = 1
-              )
+          if (model.dailySongs.isNotEmpty()) {
+            AsyncImage(model.dailySongs.first().cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+          } else {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x1EFFFFFF)), contentAlignment = Alignment.Center) {
+              Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = accent)
             }
           }
+          Column(Modifier.weight(1f)) {
+            Text(if (model.account != null) "每日推荐" else "登录网易云", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+            Text(
+              if (model.account != null) "${model.dailySongs.size} 首专属日推" else "同步歌单与红心",
+              color = Color(0xFF9E98AA),
+              fontSize = 11.sp,
+              maxLines = 1
+            )
+          }
+        }
 
-          Column(
-            Modifier
-              .width(86.dp)
-              .height(66.dp)
-              .clip(RoundedCornerShape(16.dp))
-              .background(if (model.heartbeatActive) accent else Color(0x28FFFFFF))
-              .border(0.8.dp, Color(0x30FFFFFF), RoundedCornerShape(16.dp))
-              .clickable { model.startHeartbeat() },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-          ) {
-            Icon(Icons.Rounded.Favorite, null, tint = if (model.heartbeatActive) Color(0xFF141018) else accent, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.height(2.dp))
-            Text("心动模式", color = if (model.heartbeatActive) Color(0xFF141018) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-          }
+        Row(
+          Modifier
+            .height(62.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (model.heartbeatActive) accent else Color(0x14FFFFFF))
+            .clickable { model.startHeartbeat() }
+            .padding(horizontal = 16.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          Icon(Icons.Rounded.Favorite, null, tint = if (model.heartbeatActive) Color(0xFF141018) else accent, modifier = Modifier.size(18.dp))
+          Text("心动", color = if (model.heartbeatActive) Color(0xFF141018) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -1026,64 +1126,26 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
         Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
           Text(model.homeError, color = Color(0xFFD4CEDE))
           Button(onClick = { model.loadHome() }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))) {
-            Text("重新加载")
+            Text("重试")
           }
         }
       }
     } else {
-      if (model.homeFilter == 0) {
-        val picks = (model.recommendedPlaylists.take(4) + model.topCharts.take(2)).take(6)
-        if (picks.isNotEmpty()) {
-          item {
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              picks.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                  pair.forEach { pl ->
-                    Row(
-                      Modifier
-                        .weight(1f)
-                        .height(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x21FFFFFF))
-                        .border(0.7.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
-                        .clickable { model.openPlaylist(pl) },
-                      verticalAlignment = Alignment.CenterVertically
-                    ) {
-                      AsyncImage(pl.cover, null, Modifier.size(56.dp), contentScale = ContentScale.Crop)
-                      Text(
-                        pl.name,
-                        color = Color(0xFFF5F2FA),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                      )
-                    }
-                  }
-                  if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-              }
-            }
-          }
-        }
+      if (model.recommendedPlaylists.isNotEmpty()) {
+        item { PlaylistShelf("推荐歌单", model.recommendedPlaylists, model::openPlaylist) }
       }
-
-      if ((model.homeFilter == 0 || model.homeFilter == 1) && model.recommendedPlaylists.isNotEmpty()) {
-        item { PlaylistShelf("精选推荐歌单", model.recommendedPlaylists, model::openPlaylist) }
+      if (model.topCharts.isNotEmpty()) {
+        item { PlaylistShelf("热门榜单", model.topCharts, model::openPlaylist) }
       }
-      if ((model.homeFilter == 0 || model.homeFilter == 2) && model.topCharts.isNotEmpty()) {
-        item { PlaylistShelf("官方热门榜单", model.topCharts, model::openPlaylist) }
-      }
-      if ((model.homeFilter == 0 || model.homeFilter == 3) && model.newSongs.isNotEmpty()) {
+      if (model.newSongs.isNotEmpty()) {
         item {
-          Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("今日新歌速递", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("播放全部", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { model.playFromList(model.newSongs, 0) })
+          Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("新歌推荐", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("播放全部", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { model.playFromList(model.newSongs, 0) })
           }
         }
-        itemsIndexed(model.newSongs, key = { _, s -> "new-${s.id}" }) { idx, song ->
-          Box(Modifier.padding(horizontal = 8.dp)) {
+        itemsIndexed(model.newSongs.take(8), key = { _, s -> "new-${s.id}" }) { idx, song ->
+          Box(Modifier.padding(horizontal = 10.dp)) {
             TrackRow(song, idx, model.newSongs, showIndex = false, model = model, accent = accent)
           }
         }
@@ -1095,27 +1157,17 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
 @Composable
 private fun PlaylistShelf(title: String, items: List<PlaylistSummary>, onClick: (PlaylistSummary) -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
+    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
       items(items, key = { it.id }) { pl ->
-        Column(Modifier.width(146.dp).clickable { onClick(pl) }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Box(Modifier.size(146.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF211D27))) {
-            AsyncImage(pl.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (pl.playCount > 0L) {
-              Text(
-                Catalog.formatPlayCount(pl.playCount),
-                color = Color.White,
-                fontSize = 10.sp,
-                modifier = Modifier
-                  .align(Alignment.TopEnd)
-                  .padding(8.dp)
-                  .clip(RoundedCornerShape(10.dp))
-                  .background(Color(0x99121016))
-                  .padding(horizontal = 7.dp, vertical = 3.dp)
-              )
-            }
-          }
-          Text(pl.name, color = Color(0xFFF1EEF6), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.width(142.dp).clickable { onClick(pl) }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          AsyncImage(
+            pl.cover,
+            null,
+            Modifier.size(142.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1E1B24)),
+            contentScale = ContentScale.Crop
+          )
+          Text(pl.name, color = Color(0xFFE8E4F0), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
       }
     }
@@ -1135,6 +1187,11 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
           Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White)
         }
         Text(detail.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (model.isActiveCreatedPlaylist()) {
+          IconButton(onClick = { model.deleteActivePlaylist() }, modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x30FFFFFF))) {
+            Icon(Icons.Rounded.DeleteOutline, null, tint = Color(0xFFFF8F8F))
+          }
+        }
       }
     }
     item {
@@ -1162,8 +1219,15 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
       item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) } }
     } else {
       itemsIndexed(detail.tracks, key = { idx, s -> "pl-${detail.id}-$idx-${s.id}" }) { idx, song ->
-        Box(Modifier.padding(horizontal = 8.dp)) {
-          TrackRow(song, idx, detail.tracks, showIndex = true, model = model, accent = accent)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+          Box(Modifier.weight(1f)) {
+            TrackRow(song, idx, detail.tracks, showIndex = true, model = model, accent = accent)
+          }
+          if (model.isActiveCreatedPlaylist() || detail.id == -103L) {
+            IconButton(onClick = { model.removeSongFromActivePlaylist(song) }, modifier = Modifier.size(34.dp)) {
+              Icon(Icons.Rounded.RemoveCircleOutline, null, tint = Color(0xFFFF8F8F), modifier = Modifier.size(18.dp))
+            }
+          }
         }
       }
     }
@@ -1413,22 +1477,24 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
   ) {
     item {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (model.account?.avatar != null) {
-          AsyncImage(model.account!!.avatar, null, Modifier.size(38.dp).clip(CircleShape).clickable { model.settingsOpen = true }, contentScale = ContentScale.Crop)
-        }
-        Column(Modifier.weight(1f)) {
-          Text("音乐库", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-          Text(
-            model.account?.let { "${it.nickname} · ${model.userPlaylists.size} 个歌单" } ?: "点击登录同步个人歌单与红心",
-            color = Color(0xFFA8A2B3),
-            fontSize = 12.sp
-          )
-        }
+        Text("音乐库", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (model.account == null) {
           Box(
             Modifier.clip(RoundedCornerShape(16.dp)).background(accent).clickable { model.openQrLogin() }.padding(horizontal = 14.dp, vertical = 7.dp)
           ) {
             Text("登录", color = Color(0xFF141018), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+          }
+        } else {
+          Row(
+            Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0x18FFFFFF)).clickable { model.createPlaylistOpen = true }.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            Icon(Icons.Rounded.Add, null, tint = Color(0xFFECE8F3), modifier = Modifier.size(15.dp))
+            Text("新建", color = Color(0xFFECE8F3), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+          }
+          if (model.account?.avatar != null) {
+            AsyncImage(model.account!!.avatar, null, Modifier.size(34.dp).clip(CircleShape).clickable { model.settingsOpen = true }, contentScale = ContentScale.Crop)
           }
         }
       }
@@ -1439,9 +1505,8 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
       Row(
         Modifier
           .fillMaxWidth()
-          .clip(RoundedCornerShape(18.dp))
-          .background(model.palette.glassTint)
-          .border(0.8.dp, Color(0x30FFFFFF), RoundedCornerShape(18.dp))
+          .clip(RoundedCornerShape(16.dp))
+          .background(Color(0x14FFFFFF))
           .clickable {
             if (cloudLiked != null) model.openPlaylist(cloudLiked)
             else model.openVirtualPlaylist(-101L, "我喜欢的音乐", "本机收藏的红心歌曲", model.likedSongs)
@@ -1451,56 +1516,78 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
         horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         Box(
-          Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(accent, Color(0xFF6E2D4C)))),
+          Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(accent, Color(0xFF6E2D4C)))),
           contentAlignment = Alignment.Center
         ) {
           if (cloudLiked?.cover != null) {
             AsyncImage(cloudLiked.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(Color(0x55000000)))
+            Box(Modifier.fillMaxSize().background(Color(0x4D000000)))
           }
           Icon(Icons.Rounded.Favorite, null, tint = Color.White)
         }
         Column(Modifier.weight(1f)) {
           Text("我喜欢的音乐", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-          Text(cloudLiked?.subtitle ?: "${model.likedSongs.size} 首本机红心", color = Color(0xFFB8B2C4), fontSize = 12.sp)
+          Text(cloudLiked?.subtitle ?: "${model.likedSongs.size} 首本机红心", color = Color(0xFF9E98AA), fontSize = 12.sp)
         }
         Box(
           Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (model.heartbeatActive) accent else Color(0x26FFFFFF))
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (model.heartbeatActive) accent else Color(0x1CFFFFFF))
             .clickable { model.startHeartbeat() }
-            .padding(horizontal = 11.dp, vertical = 7.dp)
+            .padding(horizontal = 11.dp, vertical = 6.dp)
         ) {
           Text("心动", color = if (model.heartbeatActive) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
       }
     }
 
-    // 2. 最近播放 / 离线下载 / 当前播放队列
+    // 2. 轻量单行快捷条：最近 / 下载 / 队列
     item {
-      LibraryEntryRow("最近播放", "${model.recentTracks.size} 首歌曲 · 本机最近记录", model.recentTracks.firstOrNull()?.cover, Icons.Rounded.History, accent) {
-        model.openVirtualPlaylist(-102L, "最近播放", "按最近播放时间排序（最多 100 首）", model.recentTracks)
-      }
-    }
-    item {
-      LibraryEntryRow("离线下载", "${model.downloads.size} 首已保存到本机", model.downloads.firstOrNull()?.song?.cover, Icons.Rounded.DownloadDone, Color(0xFF5EDB99)) {
-        model.openVirtualPlaylist(-103L, "离线下载", "已下载到本机的离线曲目", model.downloads.map { it.song })
-      }
-    }
-    item {
-      LibraryEntryRow("当前播放队列", if (model.queue.isNotEmpty()) "${model.queue.size} 首待播曲目" else "队列为空", model.currentSong?.cover, Icons.AutoMirrored.Rounded.QueueMusic, Color.White) {
-        model.openVirtualPlaylist(-104L, "当前播放队列", "点按任意曲目立即切歌", model.queue)
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+          Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x12FFFFFF)).clickable {
+            model.openVirtualPlaylist(-102L, "最近播放", "按最近播放时间排序（最多 100 首）", model.recentTracks)
+          },
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center
+        ) {
+          Icon(Icons.Rounded.History, null, tint = accent, modifier = Modifier.size(15.dp))
+          Spacer(Modifier.width(5.dp))
+          Text("最近 ${model.recentTracks.size}", color = Color(0xFFE8E4F0), fontSize = 12.sp)
+        }
+        Row(
+          Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x12FFFFFF)).clickable {
+            model.openVirtualPlaylist(-103L, "离线下载", "已下载到本机的离线曲目", model.downloads.map { it.song })
+          },
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center
+        ) {
+          Icon(Icons.Rounded.DownloadDone, null, tint = Color(0xFF5EDB99), modifier = Modifier.size(15.dp))
+          Spacer(Modifier.width(5.dp))
+          Text("下载 ${model.downloads.size}", color = Color(0xFFE8E4F0), fontSize = 12.sp)
+        }
+        Row(
+          Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x12FFFFFF)).clickable {
+            model.openVirtualPlaylist(-104L, "当前播放队列", "点按任意曲目立即切歌", model.queue)
+          },
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center
+        ) {
+          Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color(0xFFCFC9DA), modifier = Modifier.size(15.dp))
+          Spacer(Modifier.width(5.dp))
+          Text("队列 ${model.queue.size}", color = Color(0xFFE8E4F0), fontSize = 12.sp)
+        }
       }
     }
 
     if (created.isNotEmpty()) {
-      item { Text("创建的歌单 (${created.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
+      item { Text("创建的歌单 (${created.size})", color = Color(0xFFB0AAB9), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
       items(created, key = { "c-${it.id}" }) { pl ->
         LibraryPlaylistRow(pl) { model.openPlaylist(pl) }
       }
     }
     if (saved.isNotEmpty()) {
-      item { Text("收藏的歌单 (${saved.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
+      item { Text("收藏的歌单 (${saved.size})", color = Color(0xFFB0AAB9), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
       items(saved, key = { "s-${it.id}" }) { pl ->
         LibraryPlaylistRow(pl) { model.openPlaylist(pl) }
       }
@@ -1509,57 +1596,22 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
 }
 
 @Composable
-private fun LibraryEntryRow(
-  title: String,
-  subtitle: String,
-  cover: String?,
-  icon: androidx.compose.ui.graphics.vector.ImageVector,
-  tint: Color,
-  onClick: () -> Unit
-) {
-  Row(
-    Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(16.dp))
-      .background(Color(0x16FFFFFF))
-      .clickable(onClick = onClick)
-      .padding(horizontal = 12.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp)
-  ) {
-    Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF242030)), contentAlignment = Alignment.Center) {
-      if (cover != null) {
-        AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.fillMaxSize().background(Color(0x50000000)))
-      }
-      Icon(icon, null, tint = tint)
-    }
-    Column(Modifier.weight(1f)) {
-      Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-      Text(subtitle, color = Color(0xFF9B95A6), fontSize = 12.sp)
-    }
-    Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF8A8497))
-  }
-}
-
-@Composable
 private fun LibraryPlaylistRow(pl: PlaylistSummary, onClick: () -> Unit) {
   Row(
     Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(16.dp))
-      .background(Color(0x16FFFFFF))
+      .clip(RoundedCornerShape(12.dp))
       .clickable(onClick = onClick)
-      .padding(horizontal = 12.dp, vertical = 8.dp),
+      .padding(horizontal = 4.dp, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp)
   ) {
-    AsyncImage(pl.cover, null, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF231F2B)), contentScale = ContentScale.Crop)
+    AsyncImage(pl.cover, null, Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1E1B24)), contentScale = ContentScale.Crop)
     Column(Modifier.weight(1f)) {
       Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
       Text(pl.subtitle, color = Color(0xFF9B95A6), fontSize = 12.sp, maxLines = 1)
     }
-    Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF8A8497))
+    Icon(Icons.Rounded.ChevronRight, null, tint = Color(0xFF7C7689))
   }
 }
 
@@ -1792,137 +1844,152 @@ private fun NowPlayingStage(
           Text("选择一首喜欢的歌开始播放", color = Color(0xFFB5AFC1))
         }
       } else {
-        if (!model.lyricsMode) {
-          Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-              AsyncImage(
-                song.cover,
-                null,
-                Modifier
-                  .size(if (isSplitPane) 250.dp else 290.dp)
-                  .scale(coverScale)
-                  .clip(RoundedCornerShape(24.dp))
-                  .background(Color(0xFF221D2A))
-                  .clickable { model.lyricsMode = true },
-                contentScale = ContentScale.Crop
-              )
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Column(Modifier.weight(1f)) {
-                Text(song.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                  song.artists,
-                  color = Color(0xFFD4CEE0),
-                  fontSize = 14.sp,
-                  maxLines = 1,
-                  modifier = Modifier.clickable {
-                    if (song.primaryArtistId > 0L) {
-                      if (!isSplitPane) model.expanded = false
-                      model.openArtist(song.primaryArtistId, song.artists)
-                    }
-                  }
+        val pagerState = rememberPagerState(initialPage = if (model.lyricsMode) 1 else 0, pageCount = { 2 })
+        LaunchedEffect(model.lyricsMode) {
+          val target = if (model.lyricsMode) 1 else 0
+          if (pagerState.currentPage != target) pagerState.animateScrollToPage(target)
+        }
+        LaunchedEffect(pagerState.currentPage) {
+          model.lyricsMode = pagerState.currentPage == 1
+        }
+        HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+          if (page == 0) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+              Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                AsyncImage(
+                  song.cover,
+                  null,
+                  Modifier
+                    .size(if (isSplitPane) 250.dp else 290.dp)
+                    .scale(coverScale)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF221D2A))
+                    .clickable { model.lyricsMode = true },
+                  contentScale = ContentScale.Crop
                 )
               }
-              IconButton(
-                onClick = { model.downloadSong(song) },
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0x28FFFFFF))
-              ) {
-                if (song.id in model.downloadingIds) {
-                  CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
-                } else {
-                  Icon(
-                    if (model.findDownload(song.id) != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                    null,
-                    tint = if (model.findDownload(song.id) != null) Color(0xFF5EDB99) else Color.White
+              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                  Text(song.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(
+                    song.artists,
+                    color = Color(0xFFD4CEE0),
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    modifier = Modifier.clickable {
+                      if (song.primaryArtistId > 0L) {
+                        if (!isSplitPane) model.expanded = false
+                        model.openArtist(song.primaryArtistId, song.artists)
+                      }
+                    }
                   )
                 }
-              }
-              IconButton(
-                onClick = { model.toggleLike(song) },
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0x28FFFFFF))
-              ) {
-                Icon(if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (model.isLiked(song.id)) accent else Color.White)
-              }
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Box(
-                Modifier
-                  .clip(RoundedCornerShape(12.dp))
-                  .background(Color(0x24FFFFFF))
-                  .clickable {
-                    val opts = AudioQuality.entries
-                    model.updatePlayQuality(opts[(opts.indexOf(model.playQuality) + 1) % opts.size])
+                IconButton(
+                  onClick = { model.openPlaylistPicker(song) },
+                  modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x24FFFFFF))
+                ) {
+                  Icon(Icons.Rounded.PlaylistAdd, null, tint = Color.White)
+                }
+                IconButton(
+                  onClick = { model.downloadSong(song) },
+                  modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x24FFFFFF))
+                ) {
+                  if (song.id in model.downloadingIds) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
+                  } else {
+                    Icon(
+                      if (model.findDownload(song.id) != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                      null,
+                      tint = if (model.findDownload(song.id) != null) Color(0xFF5EDB99) else Color.White
+                    )
                   }
-                  .padding(horizontal = 10.dp, vertical = 4.dp)
-              ) {
-                Text(
-                  if (model.isLocalPlayback) "本地 · ${model.actualQuality.label}" else model.actualQuality.label,
-                  color = accent,
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.Bold
-                )
-              }
-              if (model.isTrialStream) {
-                Box(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x28FFB74D)).padding(horizontal = 9.dp, vertical = 4.dp)) {
-                  Text("试听片段", color = Color(0xFFFFD180), fontSize = 11.sp)
+                }
+                IconButton(
+                  onClick = { model.toggleLike(song) },
+                  modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x24FFFFFF))
+                ) {
+                  Icon(if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (model.isLiked(song.id)) accent else Color.White)
                 }
               }
-              Box(
+
+              Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                  Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x24FFFFFF))
+                    .clickable {
+                      val opts = AudioQuality.entries
+                      model.updatePlayQuality(opts[(opts.indexOf(model.playQuality) + 1) % opts.size])
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                  Text(
+                    if (model.isLocalPlayback) "本地 · ${model.actualQuality.label}" else model.actualQuality.label,
+                    color = accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                  )
+                }
+                if (model.isTrialStream) {
+                  Box(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x28FFB74D)).padding(horizontal = 9.dp, vertical = 4.dp)) {
+                    Text("试听片段", color = Color(0xFFFFD180), fontSize = 11.sp)
+                  }
+                }
+                Box(
+                  Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x1AFFFFFF))
+                    .clickable { model.lyricsMode = true }
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                  Text(if (model.activeLyricSource == "amll") "AMLL 逐字" else "网易云歌词", color = Color(0xFFC6C0D2), fontSize = 11.sp)
+                }
+              }
+
+              val preview = when {
+                model.lyricsLoading -> "正在同步歌词…"
+                model.lyricsSynced && model.lyricLines.isNotEmpty() -> model.lyricLines[activeIdx.coerceAtLeast(0)].text
+                else -> model.plainLyric.lineSequence().firstOrNull().orEmpty().ifBlank { "点击查看歌词" }
+              }
+              Column(
                 Modifier
-                  .clip(RoundedCornerShape(12.dp))
-                  .background(Color(0x1AFFFFFF))
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(16.dp))
+                  .background(glassTint)
+                  .border(0.7.dp, Color(0x28FFFFFF), RoundedCornerShape(16.dp))
                   .clickable { model.lyricsMode = true }
-                  .padding(horizontal = 9.dp, vertical = 4.dp)
+                  .padding(horizontal = 16.dp, vertical = 10.dp)
               ) {
-                Text(if (model.activeLyricSource == "amll") "AMLL 逐字" else "网易云歌词", color = Color(0xFFC6C0D2), fontSize = 11.sp)
+                Text(preview, color = Color(0xFFF6F3FB), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val trans = if (model.showTranslation && activeIdx in model.lyricLines.indices) model.lyricLines[activeIdx].translation else ""
+                if (trans.isNotEmpty()) Text(trans, color = accent, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
             }
+          } else {
+            // AMLL Word-by-Word + Duet Lyrics Stage
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AsyncImage(song.cover, null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable { model.lyricsMode = false }, contentScale = ContentScale.Crop)
+                Column(Modifier.weight(1f).clickable { model.lyricsMode = false }) {
+                  Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(song.artists, color = Color(0xFFCBC5D6), fontSize = 12.sp, maxLines = 1)
+                }
+                MiniToggle(
+                  label = if (model.lyricSourcePref == LyricSourcePref.AUTO) (if (model.activeLyricSource == "amll") "AMLL" else "自动") else "网易云",
+                  active = model.activeLyricSource == "amll",
+                  accent = accent
+                ) {
+                  model.setLyricSource(if (model.lyricSourcePref == LyricSourcePref.AUTO) LyricSourcePref.NETEASE else LyricSourcePref.AUTO)
+                }
+                MiniToggle("译", model.showTranslation, accent) { model.toggleTranslation() }
+                MiniToggle("音", model.showRomanization, accent) { model.toggleRomanization() }
+              }
 
-            val preview = when {
-              model.lyricsLoading -> "正在同步歌词…"
-              model.lyricsSynced && model.lyricLines.isNotEmpty() -> model.lyricLines[activeIdx.coerceAtLeast(0)].text
-              else -> model.plainLyric.lineSequence().firstOrNull().orEmpty().ifBlank { "点击查看歌词" }
-            }
-            Column(
-              Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(glassTint)
-                .border(0.7.dp, Color(0x28FFFFFF), RoundedCornerShape(16.dp))
-                .clickable { model.lyricsMode = true }
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-            ) {
-              Text(preview, color = Color(0xFFF6F3FB), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-              val trans = if (model.showTranslation && activeIdx in model.lyricLines.indices) model.lyricLines[activeIdx].translation else ""
-              if (trans.isNotEmpty()) Text(trans, color = accent, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-          }
-        } else {
-          // AMLL Word-by-Word + Duet Lyrics Stage
-          Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              AsyncImage(song.cover, null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
-              Column(Modifier.weight(1f)) {
-                Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(song.artists, color = Color(0xFFCBC5D6), fontSize = 12.sp, maxLines = 1)
-              }
-              MiniToggle(
-                label = if (model.lyricSourcePref == LyricSourcePref.AUTO) (if (model.activeLyricSource == "amll") "AMLL" else "自动") else "网易云",
-                active = model.activeLyricSource == "amll",
-                accent = accent
-              ) {
-                model.setLyricSource(if (model.lyricSourcePref == LyricSourcePref.AUTO) LyricSourcePref.NETEASE else LyricSourcePref.AUTO)
-              }
-              MiniToggle("译", model.showTranslation, accent) { model.toggleTranslation() }
-              MiniToggle("音", model.showRomanization, accent) { model.toggleRomanization() }
-            }
-
-            if (model.lyricsLoading) {
-              Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
-            } else if (model.lyricsSynced && model.lyricLines.isNotEmpty()) {
-              val listState = rememberLazyListState()
-              var manualUntil by remember { mutableLongStateOf(0L) }
+              if (model.lyricsLoading) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
+              } else if (model.lyricsSynced && model.lyricLines.isNotEmpty()) {
+                val listState = rememberLazyListState()
+                var manualUntil by remember { mutableLongStateOf(0L) }
               LaunchedEffect(listState.isScrollInProgress) {
                 if (listState.isScrollInProgress) manualUntil = System.currentTimeMillis() + 2200L
               }
@@ -1983,6 +2050,7 @@ private fun NowPlayingStage(
                 Text(model.plainLyric.ifBlank { "暂无歌词" }, color = Color(0xFFEAE6F2), fontSize = 18.sp, lineHeight = 32.sp)
               }
             }
+          }
           }
         }
 
@@ -2310,6 +2378,103 @@ private fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
           contentAlignment = Alignment.Center
         ) {
           Text(if (model.showRomanization) "罗马音：开" else "罗马音：关", color = if (model.showRomanization) Color(0xFF141018) else Color.White, fontSize = 12.sp)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CreatePlaylistDialog(model: MusicModel, accent: Color, dockTint: Color) {
+  var name by remember { mutableStateOf("") }
+  var isPrivate by remember { mutableStateOf(false) }
+  Dialog(onDismissRequest = { model.createPlaylistOpen = false }) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(24.dp))
+        .background(dockTint)
+        .border(0.9.dp, Color(0x38FFFFFF), RoundedCornerShape(24.dp))
+        .padding(20.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+      Text("新建歌单", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+      OutlinedTextField(
+        value = name,
+        onValueChange = { if (it.length <= 40) name = it },
+        singleLine = true,
+        placeholder = { Text("输入歌单名称（最多 40 字）", color = Color(0xFF8A8497)) },
+        modifier = Modifier.fillMaxWidth()
+      )
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("设为隐私歌单", color = Color(0xFFDFDAE8), fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Switch(checked = isPrivate, onCheckedChange = { isPrivate = it })
+      }
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = { model.createPlaylistOpen = false }, modifier = Modifier.weight(1f)) {
+          Text("取消", color = Color(0xFFCFC9DA))
+        }
+        Button(
+          onClick = { model.submitCreatePlaylist(name, isPrivate) },
+          enabled = !model.playlistActionBusy,
+          colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018)),
+          modifier = Modifier.weight(1f)
+        ) {
+          Text(if (model.playlistActionBusy) "创建中…" else "创建", fontWeight = FontWeight.Bold)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PlaylistPickerDialog(model: MusicModel, song: Song, accent: Color, dockTint: Color) {
+  val created = model.userPlaylists.filter { it.group == "created" }
+  Dialog(onDismissRequest = { model.playlistPickerSong = null }) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(24.dp))
+        .background(dockTint)
+        .border(0.9.dp, Color(0x38FFFFFF), RoundedCornerShape(24.dp))
+        .padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+          Text("添加到歌单", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+          Text(song.title, color = Color(0xFFA8A2B3), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = {
+          model.playlistPickerSong = null
+          model.createPlaylistOpen = true
+        }) {
+          Text("+ 新建", color = accent, fontWeight = FontWeight.Bold)
+        }
+      }
+      if (created.isEmpty()) {
+        Text("还没有自建歌单，点右上角「+ 新建」创建一个", color = Color(0xFF9B95A6), fontSize = 13.sp, modifier = Modifier.padding(vertical = 16.dp))
+      } else {
+        Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          created.forEach { pl ->
+            Row(
+              Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0x16FFFFFF))
+                .clickable { model.addSongToPlaylist(pl, song) }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              AsyncImage(pl.cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+              Column(Modifier.weight(1f)) {
+                Text(pl.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(pl.subtitle, color = Color(0xFF9B95A6), fontSize = 11.sp)
+              }
+              Icon(Icons.Rounded.AddCircleOutline, null, tint = accent)
+            }
+          }
         }
       }
     }

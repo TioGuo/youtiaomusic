@@ -86,6 +86,9 @@ final class Player: ObservableObject {
   @Published var likedIds: Set<Int64> = []
   @Published var likedSongs: [Song] = []
   @Published var downloads: [DownloadedItem] = []
+  @Published var createPlaylistOpen = false
+  @Published var playlistPickerSong: Song?
+  @Published var playlistActionBusy = false
 
   private let audio = AVPlayer()
   private var loadingTask: Task<Void, Never>?
@@ -378,27 +381,139 @@ final class Player: ObservableObject {
   }
 
   func startHeartbeat() {
-    guard account != nil else {
-      showBanner("请先扫码登录以使用心动模式")
+    guard let acc = account else {
+      showBanner("请先登录以使用心动模式")
       openQrLogin()
-      return
-    }
-    guard let likedPid = userPlaylists.first(where: { $0.group == "liked" })?.id,
-          let seed = selected?.id ?? likedIds.first ?? dailySongs.first?.id
-    else {
-      showBanner("请先收藏至少一首喜欢的歌曲")
       return
     }
     showBanner("正在开启心动模式…")
     Task {
-      let tracks = (try? await Catalog.fetchHeartbeatTracks(seedSongId: seed, likedPlaylistId: likedPid)) ?? []
+      if userPlaylists.isEmpty {
+        userPlaylists = (try? await Catalog.fetchUserPlaylists(uid: acc.id)) ?? []
+      }
+      let likedPid = userPlaylists.first(where: { $0.group == "liked" })?.id ?? 0
+      if likedIds.isEmpty {
+        let fresh = (try? await Catalog.fetchLikedIds(uid: acc.id)) ?? []
+        if !fresh.isEmpty { likedIds = fresh }
+      }
+      let seed: Int64
+      if let cur = selected, likedIds.contains(cur.id) {
+        seed = cur.id
+      } else {
+        seed = likedIds.randomElement() ?? 0
+      }
+      guard likedPid > 0, seed > 0 else {
+        showBanner("请先红心收藏至少一首歌曲")
+        return
+      }
+      var tracks = (try? await Catalog.fetchHeartbeatTracks(seedSongId: seed, likedPlaylistId: likedPid)) ?? []
       if tracks.isEmpty {
-        showBanner("暂时无法获取心动推荐")
+        let likedDetail = try? await Catalog.fetchPlaylistDetail(id: likedPid)
+        var seen = Set<Int64>()
+        tracks = ((likedDetail?.tracks ?? []) + dailySongs).filter { seen.insert($0.id).inserted }
+      }
+      if tracks.isEmpty {
+        showBanner("暂时无法获取心动推荐列表")
       } else {
         heartbeatActive = true
         playMode = .loop
-        playFromList(tracks, startIndex: 0, keepHeartbeat: true)
+        playFromList(tracks, startIndex: 0, shuffleStart: true, keepHeartbeat: true)
         showBanner("心动模式已开启 · \(tracks.count) 首")
+      }
+    }
+  }
+
+  func isActiveCreatedPlaylist() -> Bool {
+    guard account != nil, let pid = activePlaylist?.id else { return false }
+    return userPlaylists.contains(where: { $0.id == pid && $0.group == "created" })
+  }
+
+  func openPlaylistPicker(_ song: Song) {
+    guard account != nil else {
+      showBanner("登录后可将歌曲加入歌单")
+      openQrLogin()
+      return
+    }
+    playlistPickerSong = song
+  }
+
+  func submitCreatePlaylist(name: String, isPrivate: Bool) {
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty, !playlistActionBusy else { return }
+    playlistActionBusy = true
+    Task {
+      defer { playlistActionBusy = false }
+      let created = try? await Catalog.createUserPlaylist(name: clean, isPrivate: isPrivate)
+      guard let created else {
+        showBanner("创建歌单失败")
+        return
+      }
+      createPlaylistOpen = false
+      if let acc = account, let refreshed = try? await Catalog.fetchUserPlaylists(uid: acc.id), !refreshed.isEmpty {
+        userPlaylists = refreshed
+      } else {
+        userPlaylists.insert(created, at: 0)
+      }
+      showBanner("已创建歌单「\(created.name)」")
+    }
+  }
+
+  func deleteActivePlaylist() {
+    guard let target = activePlaylist, isActiveCreatedPlaylist(), !playlistActionBusy else { return }
+    playlistActionBusy = true
+    Task {
+      defer { playlistActionBusy = false }
+      let ok = await Catalog.deleteUserPlaylist(id: target.id)
+      guard ok else {
+        showBanner("删除歌单失败")
+        return
+      }
+      userPlaylists.removeAll { $0.id == target.id }
+      activePlaylist = nil
+      showBanner("已删除歌单「\(target.name)」")
+    }
+  }
+
+  func addSongToPlaylist(_ playlist: PlaylistSummary, song: Song) {
+    guard !playlistActionBusy else { return }
+    playlistActionBusy = true
+    Task {
+      defer { playlistActionBusy = false }
+      let ok = await Catalog.editPlaylistTracks(playlistId: playlist.id, songId: song.id, op: "add")
+      guard ok else {
+        showBanner("添加失败，歌曲可能已在歌单中")
+        return
+      }
+      playlistPickerSong = nil
+      showBanner("已添加到「\(playlist.name)」")
+      if let acc = account, let refreshed = try? await Catalog.fetchUserPlaylists(uid: acc.id), !refreshed.isEmpty {
+        userPlaylists = refreshed
+      }
+    }
+  }
+
+  func removeSongFromActivePlaylist(_ song: Song) {
+    guard let active = activePlaylist, !playlistActionBusy else { return }
+    if active.id == -103 {
+      if let dl = findDownload(song.id) { deleteDownload(dl) }
+      let remaining = active.tracks.filter { $0.id != song.id }
+      activePlaylist = PlaylistDetail(id: active.id, name: active.name, cover: remaining.first?.cover ?? active.cover, description: active.description, tracks: remaining)
+      return
+    }
+    guard isActiveCreatedPlaylist() else { return }
+    playlistActionBusy = true
+    Task {
+      defer { playlistActionBusy = false }
+      let ok = await Catalog.editPlaylistTracks(playlistId: active.id, songId: song.id, op: "del")
+      guard ok else {
+        showBanner("移出歌曲失败")
+        return
+      }
+      let remaining = active.tracks.filter { $0.id != song.id }
+      activePlaylist = PlaylistDetail(id: active.id, name: active.name, cover: active.cover, description: "\(remaining.count) 首歌曲", tracks: remaining)
+      showBanner("已从「\(active.name)」移出")
+      if let acc = account, let refreshed = try? await Catalog.fetchUserPlaylists(uid: acc.id), !refreshed.isEmpty {
+        userPlaylists = refreshed
       }
     }
   }
