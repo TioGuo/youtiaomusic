@@ -17,7 +17,7 @@
     "start": "electron-vite preview",
     "dist": "npm run build && electron-builder --win nsis --x64 --publish never",
     "dist:linux": "npm run build && electron-builder --linux --x64 --publish never",
-    "dist:mac": "npm run build && electron-builder --mac --arm64 --x64 --publish never"
+    "dist:mac": "npm run build && node scripts/mac-icon.mjs && electron-builder --mac --arm64 --x64 --publish never"
   },
   "dependencies": {
     "@neteasecloudmusicapienhanced/api": "4.42.0",
@@ -57,7 +57,7 @@
     ],
     "mac": {
       "target": "dmg",
-      "icon": "docs/icon.png",
+      "icon": "out/icons/mac.icns",
       "category": "public.app-category.music",
       "minimumSystemVersion": "14.2",
       "extendInfo": {
