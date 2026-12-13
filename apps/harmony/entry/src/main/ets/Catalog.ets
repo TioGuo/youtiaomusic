@@ -80,6 +80,20 @@ export interface QrCheckResult {
   status: 'waiting' | 'scanned' | 'expired' | 'authorized'
   cookie: string
   nickname: string
+  message: string
+}
+
+export interface SmsLoginResult {
+  ok: boolean
+  cookie: string
+  message: string
+}
+
+export interface CookieLoginResult {
+  ok: boolean
+  cookie: string
+  account: AccountInfo | null
+  message: string
 }
 
 export interface StreamResolution {
@@ -267,6 +281,14 @@ interface QrCheckResponse {
   code?: number
   nickname?: string
   message?: string
+  cookie?: string
+}
+
+interface GenericCodeResponse {
+  code?: number
+  msg?: string
+  message?: string
+  cookie?: string
 }
 
 interface AccountProfile {
@@ -347,45 +369,114 @@ export function getSessionCookie(): string {
   return sessionCookie
 }
 
-function extractSetCookie(headerObj: Object | undefined): string {
-  if (!headerObj) return ''
-  try {
-    const rawJson = JSON.stringify(headerObj)
-    const parsed = JSON.parse(rawJson) as Record<string, Object>
-    const keys = Object.keys(parsed)
-    const parts: string[] = []
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i]
-      if (key.toLowerCase() !== 'set-cookie') continue
-      const val = parsed[key]
-      if (typeof val === 'string') {
-        const pair = val.split(';')[0].trim()
-        if (pair) parts.push(pair)
-      } else if (Array.isArray(val)) {
-        const arr = val as string[]
-        for (let j = 0; j < arr.length; j++) {
-          const pair = String(arr[j]).split(';')[0].trim()
-          if (pair) parts.push(pair)
-        }
+const AUTH_COOKIE_KEYS: string[] = ['MUSIC_U', '__csrf', 'MUSIC_R_T']
+
+export function normalizeAuthCookie(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const pairs = new Map<string, string>()
+
+  const collectPair = (fragment: string): void => {
+    const clean = fragment.trim()
+    if (!clean) return
+    const eq = clean.indexOf('=')
+    if (eq > 0) {
+      const k = clean.slice(0, eq).trim()
+      const v = clean.slice(eq + 1).trim()
+      if (AUTH_COOKIE_KEYS.indexOf(k) >= 0 && v.length > 0 && !pairs.has(k)) {
+        pairs.set(k, `${k}=${v}`)
       }
     }
-    return parts.join('; ')
-  } catch {
-    return ''
   }
+
+  // Handle Netscape tab-delimited cookie lines returned by HarmonyOS response.cookies
+  const lines = trimmed.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim()
+    if (!line || line.startsWith('#')) continue
+    if (line.indexOf('\t') >= 0) {
+      const cols = line.split('\t')
+      if (cols.length >= 7) {
+        const k = cols[5].trim()
+        const v = cols[6].trim()
+        if (AUTH_COOKIE_KEYS.indexOf(k) >= 0 && v.length > 0 && !pairs.has(k)) {
+          pairs.set(k, `${k}=${v}`)
+        }
+      }
+      continue
+    }
+    const parts = line.split(';')
+    for (let j = 0; j < parts.length; j++) {
+      collectPair(parts[j])
+    }
+  }
+
+  // Allow users to paste raw MUSIC_U token directly without the "MUSIC_U=" prefix.
+  if (!pairs.has('MUSIC_U') && trimmed.indexOf('=') < 0 && trimmed.length >= 24 && !/\s/.test(trimmed)) {
+    pairs.set('MUSIC_U', `MUSIC_U=${trimmed}`)
+  }
+
+  if (!pairs.has('MUSIC_U')) return ''
+  const out: string[] = []
+  pairs.forEach((val: string) => {
+    out.push(val)
+  })
+  return out.join('; ')
 }
 
-async function requestFull(fullUrl: string, includeCookie: boolean = true, timeoutMs: number = 12000): Promise<HttpResponseBox> {
+function extractSetCookie(headerObj: Object | undefined, rawCookies: string = '', bodyCookie: string = ''): string {
+  const chunks: string[] = []
+  if (rawCookies) chunks.push(rawCookies)
+  if (bodyCookie) chunks.push(bodyCookie)
+  if (headerObj) {
+    try {
+      const rawJson = JSON.stringify(headerObj)
+      const parsed = JSON.parse(rawJson) as Record<string, Object>
+      const keys = Object.keys(parsed)
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i]
+        if (key.toLowerCase() !== 'set-cookie') continue
+        const val = parsed[key]
+        if (typeof val === 'string') {
+          chunks.push(val)
+        } else if (Array.isArray(val)) {
+          const arr = val as string[]
+          for (let j = 0; j < arr.length; j++) {
+            chunks.push(String(arr[j]))
+          }
+        }
+      }
+    } catch {
+      // Ignore header parse error.
+    }
+  }
+  return normalizeAuthCookie(chunks.join('\n'))
+}
+
+async function requestFull(
+  fullUrl: string,
+  includeCookie: boolean = true,
+  timeoutMs: number = 12000,
+  method: http.RequestMethod = http.RequestMethod.GET,
+  extraBody: string = ''
+): Promise<HttpResponseBox> {
   const task = http.createHttp()
   try {
     const headers: Record<string, string> = {
       'Referer': 'https://music.163.com/',
-      'User-Agent': 'Mozilla/5.0 (Linux; HarmonyOS) AppleWebKit/537.36'
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+    }
+    if (method === http.RequestMethod.POST) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded'
     }
     if (includeCookie && sessionCookie) {
-      headers['Cookie'] = sessionCookie
+      headers['Cookie'] = sessionCookie + '; os=pc; appver=3.1.3.203419'
+    } else if (!includeCookie && method === http.RequestMethod.POST) {
+      headers['Cookie'] = 'os=pc; appver=3.1.3.203419'
     }
     const response = await task.request(fullUrl, {
+      method: method,
+      extraData: extraBody ? extraBody : undefined,
       header: headers,
       connectTimeout: Math.min(timeoutMs, 8000),
       readTimeout: timeoutMs,
@@ -394,9 +485,11 @@ async function requestFull(fullUrl: string, includeCookie: boolean = true, timeo
     if (response.responseCode !== 200) {
       throw new Error('网络请求失败')
     }
+    const bodyText = response.result as string
+    const rawCookies = response.cookies ?? ''
     return {
-      body: response.result as string,
-      setCookie: extractSetCookie(response.header)
+      body: bodyText,
+      setCookie: extractSetCookie(response.header, rawCookies)
     }
   } finally {
     task.destroy()
@@ -472,10 +565,17 @@ function normalizeTrack(raw: RawTrack, fallbackCover: string = ''): Song | null 
   }
 }
 
-// --- QR Login & Account APIs ---
+// --- QR, SMS & Cookie Login APIs ---
 
 export async function createQrKey(): Promise<string> {
-  const res = JSON.parse(await requestApi('login/qrcode/unikey?type=1&timestamp=' + Date.now())) as QrKeyResponse
+  const box = await requestFull(
+    'https://music.163.com/api/login/qrcode/unikey?type=3&timestamp=' + Date.now(),
+    false,
+    10000,
+    http.RequestMethod.POST,
+    'type=3'
+  )
+  const res = JSON.parse(box.body) as QrKeyResponse
   return res.unikey ?? ''
 }
 
@@ -485,20 +585,85 @@ export function qrLoginUrl(key: string): string {
 
 export async function checkQrLogin(key: string): Promise<QrCheckResult> {
   const box = await requestFull(
-    'https://music.163.com/api/login/qrcode/client/login?type=1&key=' + encodeURIComponent(key) + '&timestamp=' + Date.now(),
-    false
+    'https://music.163.com/api/login/qrcode/client/login?type=3&key=' + encodeURIComponent(key) + '&timestamp=' + Date.now(),
+    false,
+    10000,
+    http.RequestMethod.POST,
+    'type=3&key=' + encodeURIComponent(key)
   )
   const res = JSON.parse(box.body) as QrCheckResponse
   if (res.code === 803) {
-    return { status: 'authorized', cookie: box.setCookie, nickname: res.nickname ?? '' }
+    const cookie = normalizeAuthCookie(box.setCookie + '\n' + (res.cookie ?? ''))
+    return { status: 'authorized', cookie: cookie, nickname: res.nickname ?? '', message: '' }
   }
   if (res.code === 802) {
-    return { status: 'scanned', cookie: '', nickname: res.nickname ?? '' }
+    return { status: 'scanned', cookie: '', nickname: res.nickname ?? '', message: '' }
   }
   if (res.code === 800) {
-    return { status: 'expired', cookie: '', nickname: '' }
+    return { status: 'expired', cookie: '', nickname: '', message: '' }
   }
-  return { status: 'waiting', cookie: '', nickname: '' }
+  return { status: 'waiting', cookie: '', nickname: '', message: res.message ?? '' }
+}
+
+export async function sendSmsCaptcha(phone: string): Promise<string> {
+  const clean = phone.replace(/\D/g, '')
+  if (clean.length < 7) return '请输入正确的手机号'
+  const body = `cellphone=${encodeURIComponent(clean)}&ctcode=86`
+  const box = await requestFull(
+    `https://music.163.com/api/sms/captcha/sent?${body}&timestamp=${Date.now()}`,
+    false,
+    10000,
+    http.RequestMethod.POST,
+    body
+  )
+  const res = JSON.parse(box.body) as GenericCodeResponse
+  if (res.code === 200) return ''
+  return res.message ?? res.msg ?? '验证码发送失败，请稍后重试或改用网页登录'
+}
+
+export async function loginWithSms(phone: string, captcha: string): Promise<SmsLoginResult> {
+  const cleanPhone = phone.replace(/\D/g, '')
+  const cleanCode = captcha.trim()
+  if (cleanPhone.length < 7 || cleanCode.length < 4) {
+    return { ok: false, cookie: '', message: '请填写手机号和验证码' }
+  }
+  const body = `phone=${encodeURIComponent(cleanPhone)}&countrycode=86&captcha=${encodeURIComponent(cleanCode)}&remember=true&type=1&https=true`
+  const box = await requestFull(
+    `https://music.163.com/api/login/cellphone?timestamp=${Date.now()}`,
+    false,
+    12000,
+    http.RequestMethod.POST,
+    body
+  )
+  const res = JSON.parse(box.body) as GenericCodeResponse
+  if (res.code === 200) {
+    const cookie = normalizeAuthCookie(box.setCookie + '\n' + (res.cookie ?? ''))
+    if (cookie) {
+      return { ok: true, cookie: cookie, message: '' }
+    }
+    return { ok: false, cookie: '', message: '已校验成功但未获取到登录凭证，请改用网页登录' }
+  }
+  return { ok: false, cookie: '', message: res.message ?? res.msg ?? '验证码登录失败，可切换「网页登录」完成安全验证' }
+}
+
+export async function loginWithCookie(rawInput: string): Promise<CookieLoginResult> {
+  const normalized = normalizeAuthCookie(rawInput)
+  if (!normalized) {
+    return { ok: false, cookie: '', account: null, message: '未识别到有效的 MUSIC_U 凭证' }
+  }
+  const previous = sessionCookie
+  setSessionCookie(normalized)
+  try {
+    const account = await fetchAccount()
+    if (!account) {
+      setSessionCookie(previous)
+      return { ok: false, cookie: '', account: null, message: 'Cookie 已失效或无法验证账号' }
+    }
+    return { ok: true, cookie: normalized, account: account, message: '' }
+  } catch {
+    setSessionCookie(previous)
+    return { ok: false, cookie: '', account: null, message: '验证超时，请检查网络后重试' }
+  }
 }
 
 export async function fetchAccount(): Promise<AccountInfo | null> {

@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit'
 import { media } from '@kit.MediaKit'
 import { curves } from '@kit.ArkUI'
+import { webview } from '@kit.ArkWeb'
 import {
   AccountInfo,
   activeLyricIndex,
@@ -27,10 +28,13 @@ import {
   formatPlayCount,
   formatSize,
   formatTime,
+  loginWithCookie,
+  loginWithSms,
   LyricLine,
   LyricSourcePref,
   LyricWord,
   mediaUrl,
+  normalizeAuthCookie,
   PlaylistDetail,
   PlaylistSummary,
   qrLoginUrl,
@@ -42,6 +46,7 @@ import {
   SearchKind,
   searchPlaylists,
   searchSongs,
+  sendSmsCaptcha,
   setCloudLiked,
   setSessionCookie,
   Song
@@ -82,12 +87,19 @@ struct Index {
   @State private wide: boolean = false
   @State private dockWidth: number = 320
 
-  // Account & QR Login
+  // Account & Multi-method Login
   @State private account: AccountInfo | null = null
   @State private qrSheetOpen: boolean = false
+  @State private loginTab: number = 0
   @State private qrUrl: string = ''
   @State private qrStatusText: string = '正在生成登录二维码…'
   @State private qrExpired: boolean = false
+  @State private phoneInput: string = ''
+  @State private captchaInput: string = ''
+  @State private smsCooldown: number = 0
+  @State private cookieInput: string = ''
+  @State private loginBusy: boolean = false
+  @State private loginError: string = ''
   @State private settingsOpen: boolean = false
   @State private dailySongs: Song[] = []
   @State private userPlaylists: PlaylistSummary[] = []
@@ -164,12 +176,14 @@ struct Index {
   private artistReqId: number = 0
   private themeReqId: number = 0
   private qrPollTimer: number = -1
+  private smsCooldownTimer: number = -1
   private qrKey: string = ''
   private bannerTimer: number = -1
   private manualScrollUntil: number = 0
   private openLocalFd: number = -1
   private player?: media.AVPlayer
   private lyricScroller: ListScroller = new ListScroller()
+  private webController: webview.WebviewController = new webview.WebviewController()
   private store: LocalStore = new LocalStore()
   private bgMedia: BackgroundMediaController = new BackgroundMediaController()
 
@@ -184,6 +198,10 @@ struct Index {
     this.artistReqId++
     this.themeReqId++
     this.stopQrPolling()
+    if (this.smsCooldownTimer >= 0) {
+      clearInterval(this.smsCooldownTimer)
+      this.smsCooldownTimer = -1
+    }
     if (this.bannerTimer >= 0) {
       clearTimeout(this.bannerTimer)
       this.bannerTimer = -1
@@ -377,9 +395,30 @@ struct Index {
     }
   }
 
-  private async openQrSheet(): Promise<void> {
+  private async openQrSheet(initialTab: number = 0): Promise<void> {
     this.settingsOpen = false
     this.qrSheetOpen = true
+    this.loginTab = initialTab
+    this.loginError = ''
+    this.loginBusy = false
+    if (initialTab === 2) {
+      this.startQrFlow()
+    } else {
+      this.stopQrPolling()
+    }
+  }
+
+  private switchLoginTab(tab: number): void {
+    this.loginTab = tab
+    this.loginError = ''
+    if (tab === 2) {
+      this.startQrFlow()
+    } else {
+      this.stopQrPolling()
+    }
+  }
+
+  private async startQrFlow(): Promise<void> {
     this.qrExpired = false
     this.qrUrl = ''
     this.qrStatusText = '正在生成登录二维码…'
@@ -393,7 +432,7 @@ struct Index {
       }
       this.qrKey = key
       this.qrUrl = qrLoginUrl(key)
-      this.qrStatusText = '请打开网易云音乐 App 扫码登录'
+      this.qrStatusText = '请用另一台设备的网易云 App 扫码确认'
       this.qrPollTimer = setInterval(() => {
         this.pollQrStatus()
       }, 2200)
@@ -403,8 +442,24 @@ struct Index {
     }
   }
 
+  private async completeLoginWithCookie(cookie: string): Promise<void> {
+    if (!cookie) {
+      this.loginError = '未获取到登录凭证（MUSIC_U），请改用网页或 Cookie 登录'
+      return
+    }
+    setSessionCookie(cookie)
+    await this.store.saveString('cookie', cookie)
+    await this.restoreAccount()
+    if (this.account) {
+      this.closeQrSheet()
+      this.showBanner(`欢迎回来，${this.account.nickname}`)
+    } else {
+      this.loginError = '登录状态校验未通过，请重试或换一种登录方式'
+    }
+  }
+
   private async pollQrStatus(): Promise<void> {
-    if (!this.qrSheetOpen || !this.qrKey) return
+    if (!this.qrSheetOpen || this.loginTab !== 2 || !this.qrKey) return
     try {
       const result = await checkQrLogin(this.qrKey)
       if (result.status === 'scanned') {
@@ -415,22 +470,101 @@ struct Index {
         this.stopQrPolling()
       } else if (result.status === 'authorized') {
         this.stopQrPolling()
-        if (result.cookie) {
-          setSessionCookie(result.cookie)
-          await this.store.saveString('cookie', result.cookie)
-        }
-        this.qrSheetOpen = false
-        await this.restoreAccount()
-        this.showBanner(this.account ? `欢迎回来，${this.account.nickname}` : '登录成功')
+        await this.completeLoginWithCookie(result.cookie)
       }
     } catch {
       // Keep polling on transient network hiccup.
     }
   }
 
+  private async requestSmsCode(): Promise<void> {
+    if (this.smsCooldown > 0 || this.loginBusy) return
+    this.loginError = ''
+    this.loginBusy = true
+    try {
+      const err = await sendSmsCaptcha(this.phoneInput)
+      if (err) {
+        this.loginError = err
+      } else {
+        this.showBanner('验证码已发送，请查收短信')
+        this.smsCooldown = 60
+        if (this.smsCooldownTimer >= 0) clearInterval(this.smsCooldownTimer)
+        this.smsCooldownTimer = setInterval(() => {
+          if (this.smsCooldown > 1) {
+            this.smsCooldown--
+          } else {
+            this.smsCooldown = 0
+            clearInterval(this.smsCooldownTimer)
+            this.smsCooldownTimer = -1
+          }
+        }, 1000)
+      }
+    } catch {
+      this.loginError = '发送失败，请检查网络或切换「网页登录」'
+    } finally {
+      this.loginBusy = false
+    }
+  }
+
+  private async submitSmsLogin(): Promise<void> {
+    if (this.loginBusy) return
+    this.loginError = ''
+    this.loginBusy = true
+    try {
+      const res = await loginWithSms(this.phoneInput, this.captchaInput)
+      if (res.ok && res.cookie) {
+        await this.completeLoginWithCookie(res.cookie)
+      } else {
+        this.loginError = res.message
+      }
+    } catch {
+      this.loginError = '登录请求失败，请检查网络'
+    } finally {
+      this.loginBusy = false
+    }
+  }
+
+  private async submitCookieLogin(): Promise<void> {
+    if (this.loginBusy) return
+    this.loginError = ''
+    this.loginBusy = true
+    try {
+      const res = await loginWithCookie(this.cookieInput)
+      if (res.ok && res.account) {
+        await this.store.saveString('cookie', res.cookie)
+        this.account = res.account
+        this.loadAccountData(res.account.id)
+        this.closeQrSheet()
+        this.showBanner(`欢迎回来，${res.account.nickname}`)
+      } else {
+        this.loginError = res.message
+      }
+    } catch {
+      this.loginError = 'Cookie 验证失败，请检查输入'
+    } finally {
+      this.loginBusy = false
+    }
+  }
+
+  private async syncWebViewCookies(manual: boolean): Promise<void> {
+    try {
+      const raw1 = webview.WebCookieManager.fetchCookieSync('https://music.163.com') ?? ''
+      const raw2 = webview.WebCookieManager.fetchCookieSync('https://y.music.163.com') ?? ''
+      const cookie = normalizeAuthCookie(raw1 + ';' + raw2)
+      if (cookie) {
+        await this.completeLoginWithCookie(cookie)
+      } else if (manual) {
+        this.loginError = '暂未检测到登录状态，请先在网页中完成登录'
+      }
+    } catch {
+      if (manual) this.loginError = '读取网页 Cookie 失败，请改用短信或 Cookie 导入'
+    }
+  }
+
   private closeQrSheet(): void {
     this.stopQrPolling()
     this.qrSheetOpen = false
+    this.loginError = ''
   }
 
   private async logoutAccount(): Promise<void> {
@@ -1439,12 +1573,12 @@ struct Index {
                 .justifyContent(FlexAlign.Center)
               }
               Column({ space: 2 }) {
-                Text(this.account ? '每日推荐' : '扫码登录网易云')
+                Text(this.account ? '每日推荐' : '登录网易云音乐')
                   .fontSize(14)
                   .fontWeight(FontWeight.Bold)
                   .fontColor('#FFFFFF')
                   .maxLines(1)
-                Text(this.account ? `${this.dailySongs.length} 首专属日推` : '同步日推、歌单与红心')
+                Text(this.account ? `${this.dailySongs.length} 首专属日推` : '验证码 / 网页 / 扫码 / Cookie')
                   .fontSize(11)
                   .fontColor('#C6C0D2')
                   .maxLines(1)
@@ -3044,7 +3178,21 @@ struct Index {
     .height('100%')
   }
 
-  // --- QR Login Sheet ---
+  // --- Multi-Method Login Sheet (SMS / WebView / QR / Cookie) ---
+
+  @Builder
+  loginTabButton(label: string, idx: number) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.loginTab === idx ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(this.loginTab === idx ? '#141018' : '#E6E2EE')
+      .layoutWeight(1)
+      .height(34)
+      .textAlign(TextAlign.Center)
+      .borderRadius(14)
+      .backgroundColor(this.loginTab === idx ? this.palette.accent : '#20FFFFFF')
+      .onClick(() => { this.switchLoginTab(idx) })
+  }
 
   @Builder
   qrLoginOverlay() {
@@ -3055,9 +3203,9 @@ struct Index {
         .backgroundColor('#C4000000')
         .onClick(() => { this.closeQrSheet() })
 
-      Column({ space: 18 }) {
+      Column({ space: 14 }) {
         Row() {
-          Text('扫码登录网易云音乐')
+          Text('登录网易云音乐')
             .fontSize(19)
             .fontWeight(FontWeight.Bold)
             .fontColor('#FFFFFF')
@@ -3067,42 +3215,165 @@ struct Index {
         }
         .width('100%')
 
-        Column() {
-          if (this.qrUrl) {
-            QRCode(this.qrUrl)
-              .width(196)
-              .height(196)
-              .color('#111116')
-              .backgroundColor('#FFFFFF')
-          } else {
-            LoadingProgress().width(42).height(42).color(this.palette.accent)
-          }
+        Row({ space: 6 }) {
+          this.loginTabButton('验证码', 0)
+          this.loginTabButton('网页', 1)
+          this.loginTabButton('扫码', 2)
+          this.loginTabButton('Cookie', 3)
         }
-        .width(224)
-        .height(224)
-        .borderRadius(20)
-        .backgroundColor('#FFFFFF')
-        .justifyContent(FlexAlign.Center)
+        .width('100%')
 
-        Text(this.qrStatusText)
-          .fontSize(14)
-          .fontColor('#EAE6F2')
-          .textAlign(TextAlign.Center)
+        if (this.loginTab === 0) {
+          Column({ space: 12 }) {
+            TextInput({ placeholder: '输入 11 位中国大陆手机号', text: this.phoneInput })
+              .type(InputType.PhoneNumber)
+              .fontSize(15)
+              .fontColor('#FFFFFF')
+              .placeholderColor('#8E889C')
+              .backgroundColor('#22FFFFFF')
+              .borderRadius(14)
+              .height(46)
+              .padding({ left: 14, right: 14 })
+              .onChange((val: string) => { this.phoneInput = val })
 
-        if (this.qrExpired) {
-          Button('刷新二维码')
-            .fontSize(14)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#141018')
-            .backgroundColor(this.palette.accent)
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '短信验证码', text: this.captchaInput })
+                .type(InputType.Number)
+                .fontSize(15)
+                .fontColor('#FFFFFF')
+                .placeholderColor('#8E889C')
+                .backgroundColor('#22FFFFFF')
+                .borderRadius(14)
+                .height(46)
+                .padding({ left: 14, right: 14 })
+                .layoutWeight(1)
+                .onChange((val: string) => { this.captchaInput = val })
+
+              Text(this.smsCooldown > 0 ? `${this.smsCooldown}s` : '获取验证码')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.smsCooldown > 0 ? '#9E98AB' : '#141018')
+                .height(46)
+                .padding({ left: 14, right: 14 })
+                .textAlign(TextAlign.Center)
+                .borderRadius(14)
+                .backgroundColor(this.smsCooldown > 0 ? '#24FFFFFF' : this.palette.accent)
+                .onClick(() => { this.requestSmsCode() })
+            }
+            .width('100%')
+
+            Button(this.loginBusy ? '正在登录…' : '验证码登录')
+              .width('100%')
+              .height(46)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#141018')
+              .backgroundColor(this.palette.accent)
+              .borderRadius(16)
+              .onClick(() => { this.submitSmsLogin() })
+
+            Text('若遇风控滑块验证，可切到「网页」直接完成官方登录')
+              .fontSize(11)
+              .fontColor('#9F99AD')
+              .textAlign(TextAlign.Center)
+          }
+          .width('100%')
+        } else if (this.loginTab === 1) {
+          Column({ space: 10 }) {
+            Web({ src: 'https://y.music.163.com/m/login', controller: this.webController })
+              .javaScriptAccess(true)
+              .domStorageAccess(true)
+              .width('100%')
+              .height(340)
+              .borderRadius(16)
+              .clip(true)
+              .backgroundColor('#FFFFFF')
+              .onPageEnd(() => {
+                this.syncWebViewCookies(false)
+              })
+
+            Button('我已完成登录 · 同步账号')
+              .width('100%')
+              .height(42)
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#141018')
+              .backgroundColor(this.palette.accent)
+              .borderRadius(14)
+              .onClick(() => { this.syncWebViewCookies(true) })
+          }
+          .width('100%')
+        } else if (this.loginTab === 2) {
+          Column({ space: 14 }) {
+            Column() {
+              if (this.qrUrl) {
+                QRCode(this.qrUrl)
+                  .width(188)
+                  .height(188)
+                  .color('#111116')
+                  .backgroundColor('#FFFFFF')
+              } else {
+                LoadingProgress().width(42).height(42).color(this.palette.accent)
+              }
+            }
+            .width(214)
+            .height(214)
             .borderRadius(20)
-            .padding({ left: 24, right: 24, top: 8, bottom: 8 })
-            .onClick(() => { this.openQrSheet() })
+            .backgroundColor('#FFFFFF')
+            .justifyContent(FlexAlign.Center)
+
+            Text(this.qrStatusText)
+              .fontSize(13)
+              .fontColor('#EAE6F2')
+              .textAlign(TextAlign.Center)
+
+            Button(this.qrExpired ? '刷新二维码' : '重新生成')
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#141018')
+              .backgroundColor(this.palette.accent)
+              .borderRadius(18)
+              .padding({ left: 22, right: 22, top: 7, bottom: 7 })
+              .onClick(() => { this.startQrFlow() })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          Column({ space: 12 }) {
+            TextArea({ placeholder: '粘贴 MUSIC_U 值或完整网易云 Cookie（可在桌面版账号页一键复制）', text: this.cookieInput })
+              .fontSize(13)
+              .fontColor('#FFFFFF')
+              .placeholderColor('#8E889C')
+              .backgroundColor('#22FFFFFF')
+              .borderRadius(14)
+              .height(110)
+              .padding(12)
+              .onChange((val: string) => { this.cookieInput = val })
+
+            Button(this.loginBusy ? '正在验证…' : '导入并登录')
+              .width('100%')
+              .height(46)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#141018')
+              .backgroundColor(this.palette.accent)
+              .borderRadius(16)
+              .onClick(() => { this.submitCookieLogin() })
+          }
+          .width('100%')
+        }
+
+        if (this.loginError) {
+          Text(this.loginError)
+            .fontSize(12)
+            .fontColor('#FF9E9E')
+            .textAlign(TextAlign.Center)
+            .width('100%')
         }
       }
-      .width('86%')
-      .constraintSize({ maxWidth: 360 })
-      .padding(24)
+      .width('90%')
+      .constraintSize({ maxWidth: 380 })
+      .padding(20)
       .borderRadius(28)
       .clip(true)
       .backgroundColor(this.palette.sheetTint)
