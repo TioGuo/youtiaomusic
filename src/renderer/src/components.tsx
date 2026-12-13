@@ -229,6 +229,13 @@ function PlayerOptions<Option extends string>({ id, label, options, value, chang
 const playbackIcons = { sequential: ArrowRight, loop: Repeat, repeat: Repeat1, shuffle: Shuffle }
 const playbackOrder = Object.keys(playbackModes) as (keyof typeof playbackModes)[]
 
+function HeartbeatIcon() {
+  return <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path fillRule="evenodd" d="M12 22C10 20.5 1 14 1 8.5A6 6 0 0 1 12 5.2A6 6 0 0 1 23 8.5C23 14 14 20.5 12 22Z
+      M12 6.5Q12.9 10.6 17 11.5Q12.9 12.4 12 16.5Q11.1 12.4 7 11.5Q11.1 10.6 12 6.5Z" />
+  </svg>
+}
+
 function NowPlaying({ player, toggleLyrics, openArtist, children }: {
   player: Player
   toggleLyrics: () => void
@@ -263,7 +270,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songAc
   const PlaybackIcon = playbackIcons[player.mode]
   const nextMode = playbackOrder[(playbackOrder.indexOf(player.mode) + 1) % playbackOrder.length]
   const modeLabel = player.heartbeat
-    ? '心动模式下已禁用播放模式'
+    ? '播放方式 · 心动模式（退出后可切换）'
     : '播放方式 · ' + playbackModes[player.mode] + '（点击切换）'
   return (
     <footer className="player" aria-label="播放器">
@@ -273,10 +280,10 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songAc
       <div className="transport">
         <div className="transport-buttons">
           <button type="button"
-            className={'icon-button playback-mode-toggle' + (!player.heartbeat && player.mode !== 'sequential' ? ' is-active' : '')}
+            className={'icon-button playback-mode-toggle' + (player.heartbeat || player.mode !== 'sequential' ? ' is-active' : '')}
             aria-label={modeLabel} title={modeLabel} disabled={player.heartbeat}
             onClick={() => player.changeMode(nextMode)}>
-            <PlaybackIcon size={18} />
+            {player.heartbeat ? <HeartbeatIcon /> : <PlaybackIcon size={18} />}
           </button>
           <button className="icon-button" aria-label="上一首" title="上一首" disabled={!player.canPrevious}
             onClick={player.previous}><SkipBack size={18} fill="currentColor" /></button>
