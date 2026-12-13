@@ -69,6 +69,43 @@ interface TabItem {
   activeIcon: Resource
 }
 
+class SongListDataSource implements IDataSource {
+  private items: Song[] = []
+  private listeners: DataChangeListener[] = []
+
+  setData(next: Song[]): void {
+    this.items = next
+    for (let i = 0; i < this.listeners.length; i++) {
+      this.listeners[i].onDataReloaded()
+    }
+  }
+
+  getDataList(): Song[] {
+    return this.items
+  }
+
+  totalCount(): number {
+    return this.items.length
+  }
+
+  getData(index: number): Song {
+    return this.items[index]
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener)
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx = this.listeners.indexOf(listener)
+    if (idx >= 0) {
+      this.listeners.splice(idx, 1)
+    }
+  }
+}
+
 interface SleepOption {
   key: string
   label: string
@@ -225,6 +262,11 @@ struct Index {
   private player?: media.AVPlayer
   private lyricScroller: ListScroller = new ListScroller()
   private playerPageSwiper: SwiperController = new SwiperController()
+  private playlistDataSource: SongListDataSource = new SongListDataSource()
+  private queueDataSource: SongListDataSource = new SongListDataSource()
+  private likedIdSet: Set<number> = new Set<number>()
+  private downloadIdSet: Set<number> = new Set<number>()
+  private selectedTrackIdSet: Set<number> = new Set<number>()
   private webController: webview.WebviewController = new webview.WebviewController()
   private store: LocalStore = new LocalStore()
   private bgMedia: BackgroundMediaController = new BackgroundMediaController()
@@ -268,9 +310,9 @@ struct Index {
       this.showRomanization = prefs.showRomanization
       this.recentTracks = prefs.recentTracks
       this.likedSongs = prefs.localLikedSongs
-      this.downloads = prefs.downloads
+      this.syncDownloads(prefs.downloads)
       if (prefs.lastQueue.length > 0 && prefs.lastQueueIndex >= 0 && prefs.lastQueueIndex < prefs.lastQueue.length) {
-        this.queue = prefs.lastQueue
+        this.syncQueue(prefs.lastQueue)
         this.currentIndex = prefs.lastQueueIndex
         const restored = prefs.lastQueue[prefs.lastQueueIndex]
         this.song = restored
@@ -283,7 +325,7 @@ struct Index {
       for (let i = 0; i < prefs.localLikedSongs.length; i++) {
         ids.push(prefs.localLikedSongs[i].id)
       }
-      this.likedIds = ids
+      this.syncLikedIds(ids)
       if (prefs.cookie) {
         setSessionCookie(prefs.cookie)
         this.restoreAccount()
@@ -341,6 +383,7 @@ struct Index {
       }
       if (this.playlistFilter.trim().length > 0) {
         this.playlistFilter = ''
+        this.refreshPlaylistDataSource()
         return true
       }
       this.closePlaylist()
@@ -503,7 +546,7 @@ struct Index {
       for (let i = 0; i < this.likedIds.length; i++) {
         if (merged.indexOf(this.likedIds[i]) < 0) merged.push(this.likedIds[i])
       }
-      this.likedIds = merged
+      this.syncLikedIds(merged)
     }
   }
 
@@ -715,7 +758,7 @@ struct Index {
     }
     if (this.likedIds.length === 0) {
       const freshIds = await fetchLikedIds(this.account.id).catch((): number[] => [])
-      if (freshIds.length > 0) this.likedIds = freshIds
+      if (freshIds.length > 0) this.syncLikedIds(freshIds)
     }
     const currentIsLiked = this.song !== null && this.isLiked(this.song.id)
     const randomLikedId = this.likedIds.length > 0
@@ -787,13 +830,44 @@ struct Index {
     }
   }
 
+  private syncLikedIds(ids: number[]): void {
+    const nextSet = new Set<number>()
+    for (let i = 0; i < ids.length; i++) nextSet.add(ids[i])
+    this.likedIdSet = nextSet
+    this.likedIds = ids
+  }
+
+  private syncDownloads(items: DownloadedItem[]): void {
+    const nextSet = new Set<number>()
+    for (let i = 0; i < items.length; i++) nextSet.add(items[i].song.id)
+    this.downloadIdSet = nextSet
+    this.downloads = items
+  }
+
+  private syncSelectedTrackIds(ids: number[]): void {
+    const nextSet = new Set<number>()
+    for (let i = 0; i < ids.length; i++) nextSet.add(ids[i])
+    this.selectedTrackIdSet = nextSet
+    this.selectedTrackIds = ids
+  }
+
+  private syncQueue(next: Song[]): void {
+    this.queue = next
+    this.queueDataSource.setData(next)
+  }
+
+  private refreshPlaylistDataSource(): void {
+    this.playlistDataSource.setData(this.filteredActivePlaylistTracks())
+  }
+
   private async openPlaylist(summary: PlaylistSummary): Promise<void> {
     const token = ++this.playlistReqId
     this.playlistLoading = true
     this.playlistError = ''
     this.playlistFilter = ''
     this.playlistSelectMode = false
-    this.selectedTrackIds = []
+    this.syncSelectedTrackIds([])
+    this.playlistDataSource.setData([])
     this.activeArtist = null
     this.getUIContext().animateTo({
       curve: curves.interpolatingSpring(0, 1, 240, 26)
@@ -816,6 +890,7 @@ struct Index {
         description: detail.description || (detail.tracks.length > 0 ? `${detail.tracks.length} 首歌曲` : summary.subtitle),
         tracks: detail.tracks
       }
+      this.refreshPlaylistDataSource()
       if (detail.tracks.length === 0) {
         this.playlistError = '该歌单暂无可展示的曲目'
       }
@@ -858,7 +933,7 @@ struct Index {
     this.playlistLoading = false
     this.playlistFilter = ''
     this.playlistSelectMode = false
-    this.selectedTrackIds = []
+    this.syncSelectedTrackIds([])
     this.playlistError = tracks.length === 0 ? '这里还没有歌曲' : ''
     this.getUIContext().animateTo({
       curve: curves.interpolatingSpring(0, 1, 240, 26)
@@ -871,6 +946,7 @@ struct Index {
         tracks: tracks
       }
     })
+    this.refreshPlaylistDataSource()
   }
 
   private openDailyPlaylist(): void {
@@ -885,7 +961,8 @@ struct Index {
     this.playlistReqId++
     this.playlistFilter = ''
     this.playlistSelectMode = false
-    this.selectedTrackIds = []
+    this.syncSelectedTrackIds([])
+    this.playlistDataSource.setData([])
     this.getUIContext().animateTo({
       curve: curves.interpolatingSpring(0, 1, 250, 28)
     }, () => {
@@ -998,13 +1075,17 @@ struct Index {
   // --- Likes, Downloads, Recent & Queue ---
 
   private isLiked(songId: number): boolean {
-    return this.likedIds.indexOf(songId) >= 0
+    return this.likedIds.length >= 0 && this.likedIdSet.has(songId)
+  }
+
+  private hasDownload(songId: number): boolean {
+    return this.downloads.length >= 0 && this.downloadIdSet.has(songId)
   }
 
   private toggleLike(song: Song): void {
     const willLike = !this.isLiked(song.id)
     if (willLike) {
-      this.likedIds = [song.id, ...this.likedIds]
+      this.syncLikedIds([song.id, ...this.likedIds])
       const filtered: Song[] = [song]
       for (let i = 0; i < this.likedSongs.length; i++) {
         if (this.likedSongs[i].id !== song.id) filtered.push(this.likedSongs[i])
@@ -1021,7 +1102,7 @@ struct Index {
       for (let i = 0; i < this.likedSongs.length; i++) {
         if (this.likedSongs[i].id !== song.id) nextSongs.push(this.likedSongs[i])
       }
-      this.likedIds = nextIds
+      this.syncLikedIds(nextIds)
       this.likedSongs = nextSongs
       this.showBanner('已取消喜欢')
     }
@@ -1061,7 +1142,7 @@ struct Index {
       for (let i = 0; i < this.downloads.length; i++) {
         if (this.downloads[i].song.id !== song.id) next.push(this.downloads[i])
       }
-      this.downloads = next
+      this.syncDownloads(next)
       await this.store.saveString('downloads', JSON.stringify(next))
       this.showBanner(`下载完成 · ${qualityLabel(item.quality)} ${formatSize(item.sizeBytes)}`)
     } catch {
@@ -1081,7 +1162,7 @@ struct Index {
     for (let i = 0; i < this.downloads.length; i++) {
       if (this.downloads[i].song.id !== item.song.id) next.push(this.downloads[i])
     }
-    this.downloads = next
+    this.syncDownloads(next)
     await this.store.saveString('downloads', JSON.stringify(next))
     this.showBanner('已删除本地下载')
   }
@@ -1204,6 +1285,7 @@ struct Index {
         description: active.description,
         tracks: remaining
       }
+      this.refreshPlaylistDataSource()
       return
     }
     if (!this.isActiveCreatedPlaylist()) return
@@ -1225,6 +1307,7 @@ struct Index {
         description: `${remaining.length} 首歌曲`,
         tracks: remaining
       }
+      this.refreshPlaylistDataSource()
       this.showBanner(`已从「${active.name}」移出`)
       if (this.account) {
         const refreshed = await fetchUserPlaylists(this.account.id).catch((): PlaylistSummary[] => [])
@@ -1257,11 +1340,11 @@ struct Index {
 
   private exitPlaylistSelectMode(): void {
     this.playlistSelectMode = false
-    this.selectedTrackIds = []
+    this.syncSelectedTrackIds([])
   }
 
   private isTrackSelected(id: number): boolean {
-    return this.selectedTrackIds.indexOf(id) >= 0
+    return this.selectedTrackIds.length >= 0 && this.selectedTrackIdSet.has(id)
   }
 
   private toggleTrackSelection(id: number): void {
@@ -1271,28 +1354,28 @@ struct Index {
       for (let i = 0; i < this.selectedTrackIds.length; i++) {
         if (i !== idx) next.push(this.selectedTrackIds[i])
       }
-      this.selectedTrackIds = next
+      this.syncSelectedTrackIds(next)
     } else {
-      this.selectedTrackIds = this.selectedTrackIds.concat([id])
+      this.syncSelectedTrackIds(this.selectedTrackIds.concat([id]))
     }
   }
 
   private toggleSelectAllFiltered(): void {
-    const visible = this.filteredActivePlaylistTracks()
+    const visible = this.playlistDataSource.getDataList()
     if (visible.length === 0) return
     let allSelected = true
     for (let i = 0; i < visible.length; i++) {
-      if (this.selectedTrackIds.indexOf(visible[i].id) < 0) {
+      if (!this.selectedTrackIdSet.has(visible[i].id)) {
         allSelected = false
         break
       }
     }
     if (allSelected) {
-      this.selectedTrackIds = []
+      this.syncSelectedTrackIds([])
     } else {
       const ids: number[] = []
       for (let i = 0; i < visible.length; i++) ids.push(visible[i].id)
-      this.selectedTrackIds = ids
+      this.syncSelectedTrackIds(ids)
     }
   }
 
@@ -1300,7 +1383,7 @@ struct Index {
     const all = this.activePlaylist?.tracks ?? []
     const out: Song[] = []
     for (let i = 0; i < all.length; i++) {
-      if (this.selectedTrackIds.indexOf(all[i].id) >= 0) out.push(all[i])
+      if (this.selectedTrackIdSet.has(all[i].id)) out.push(all[i])
     }
     return out
   }
@@ -1325,7 +1408,7 @@ struct Index {
       if (insertAt >= this.queue.length) {
         for (let j = 0; j < picked.length; j++) nextQueue.push(picked[j])
       }
-      this.queue = nextQueue
+      this.syncQueue(nextQueue)
       this.persistQueueState()
     }
     this.exitPlaylistSelectMode()
@@ -1411,6 +1494,7 @@ struct Index {
         description: active.description,
         tracks: remaining
       }
+      this.refreshPlaylistDataSource()
       this.exitPlaylistSelectMode()
       this.showBanner(`已删除 ${picked.length} 首离线下载`)
       return
@@ -1438,6 +1522,7 @@ struct Index {
         description: `${remaining.length} 首歌曲`,
         tracks: remaining
       }
+      this.refreshPlaylistDataSource()
       this.exitPlaylistSelectMode()
       this.showBanner(`已移出 ${ids.length} 首歌曲`)
       if (this.account) {
@@ -1468,7 +1553,7 @@ struct Index {
   private clearUpcomingQueue(): void {
     if (this.queue.length <= 1) return
     if (this.song !== null && this.currentIndex >= 0 && this.currentIndex < this.queue.length) {
-      this.queue = [this.queue[this.currentIndex]]
+      this.syncQueue([this.queue[this.currentIndex]])
       this.currentIndex = 0
       this.persistQueueState()
       this.showBanner('已清空待播队列')
@@ -1538,7 +1623,7 @@ struct Index {
       nextQueue.push(this.queue[i])
     }
     if (insertAt >= this.queue.length) nextQueue.push(song)
-    this.queue = nextQueue
+    this.syncQueue(nextQueue)
     this.persistQueueState()
     this.showBanner(`已加入下一首：${song.name}`)
   }
@@ -1552,7 +1637,7 @@ struct Index {
     if (index < this.currentIndex) {
       this.currentIndex--
     }
-    this.queue = nextQueue
+    this.syncQueue(nextQueue)
     this.persistQueueState()
   }
 
@@ -1633,7 +1718,7 @@ struct Index {
     if (!keepHeartbeat) this.heartbeatActive = false
     const copy: Song[] = []
     for (let i = 0; i < songs.length; i++) copy.push(songs[i])
-    this.queue = copy
+    this.syncQueue(copy)
     if (shuffleStart) {
       this.playMode = 'shuffle'
       const randomIdx = Math.floor(Math.random() * copy.length)
@@ -2147,7 +2232,7 @@ struct Index {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          if (this.findDownload(song.id) !== null) {
+          if (this.hasDownload(song.id)) {
             SymbolGlyph($r('sys.symbol.checkmark_circle_fill_1'))
               .fontSize(13)
               .fontColor(['#5EDB99'])
@@ -2573,54 +2658,14 @@ struct Index {
 
   @Builder
   playlistDetailView() {
-    Scroll() {
-      Column({ space: 16 }) {
-        Row({ space: 12 }) {
-          Column() {
-            SymbolGlyph($r('sys.symbol.chevron_left'))
-              .fontSize(22)
-              .fontColor(['#FFFFFF'])
-          }
-          .width(38)
-          .height(38)
-          .borderRadius(19)
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor('#BF1C1924')
-          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
-          .border({ width: 0.8, color: '#34FFFFFF' })
-          .onClick(() => { this.closePlaylist() })
-
-          Text(this.activePlaylist?.name ?? '')
-            .fontSize(16)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#FFFFFF')
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-
-          if ((this.activePlaylist?.tracks.length ?? 0) > 0) {
-            Text(this.playlistSelectMode ? '完成' : '多选')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.playlistSelectMode ? '#141018' : '#ECE8F3')
-              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-              .borderRadius(16)
-              .backgroundColor(this.playlistSelectMode ? this.palette.accent : '#20FFFFFF')
-              .onClick(() => {
-                if (this.playlistSelectMode) {
-                  this.exitPlaylistSelectMode()
-                } else {
-                  this.playlistSelectMode = true
-                  this.selectedTrackIds = []
-                }
-              })
-          }
-
-          if (this.isActiveCreatedPlaylist() && !this.playlistSelectMode) {
+    List({ space: 2 }) {
+      ListItem() {
+        Column({ space: 16 }) {
+          Row({ space: 12 }) {
             Column() {
-              SymbolGlyph($r('sys.symbol.trash'))
-                .fontSize(19)
-                .fontColor(['#FF8F8F'])
+              SymbolGlyph($r('sys.symbol.chevron_left'))
+                .fontSize(22)
+                .fontColor(['#FFFFFF'])
             }
             .width(38)
             .height(38)
@@ -2629,225 +2674,276 @@ struct Index {
             .backgroundColor('#BF1C1924')
             .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
             .border({ width: 0.8, color: '#34FFFFFF' })
-            .onClick(() => { this.deleteActivePlaylist() })
-          }
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: this.safeTop + 10 })
+            .onClick(() => { this.closePlaylist() })
 
-        Column({ space: 12 }) {
-          Image(this.activePlaylist?.cover ?? '')
-            .width(190)
-            .height(190)
-            .borderRadius(18)
-            .objectFit(ImageFit.Cover)
-            .backgroundColor('#221E2A')
-            .shadow({ radius: 32, color: '#80000000', offsetY: 14 })
-
-          Text(this.activePlaylist?.name ?? '')
-            .fontSize(22)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#FFFFFF')
-            .textAlign(TextAlign.Center)
-            .maxLines(2)
-            .padding({ left: 20, right: 20 })
-
-          if ((this.activePlaylist?.description ?? '').length > 0) {
-            Text(this.activePlaylist?.description ?? '')
-              .fontSize(13)
-              .fontColor('#B0AAB9')
-              .textAlign(TextAlign.Center)
-              .maxLines(2)
+            Text(this.activePlaylist?.name ?? '')
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .padding({ left: 24, right: 24 })
-          }
+              .layoutWeight(1)
 
-          Row({ space: 12 }) {
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.play_fill')).fontSize(16).fontColor(['#141018'])
-              Text('播放全部').fontSize(14).fontWeight(FontWeight.Bold).fontColor('#141018')
+            if ((this.activePlaylist?.tracks.length ?? 0) > 0) {
+              Text(this.playlistSelectMode ? '完成' : '多选')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.playlistSelectMode ? '#141018' : '#ECE8F3')
+                .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                .borderRadius(16)
+                .backgroundColor(this.playlistSelectMode ? this.palette.accent : '#20FFFFFF')
+                .onClick(() => {
+                  if (this.playlistSelectMode) {
+                    this.exitPlaylistSelectMode()
+                  } else {
+                    this.playlistSelectMode = true
+                    this.syncSelectedTrackIds([])
+                  }
+                })
             }
-            .height(42)
-            .padding({ left: 22, right: 22 })
-            .borderRadius(21)
-            .backgroundColor(this.palette.accent)
-            .onClick(() => { this.playFromList(this.activePlaylist?.tracks ?? [], 0, false) })
 
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.shuffle')).fontSize(16).fontColor(['#FFFFFF'])
-              Text('随机播放').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
+            if (this.isActiveCreatedPlaylist() && !this.playlistSelectMode) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.trash'))
+                  .fontSize(19)
+                  .fontColor(['#FF8F8F'])
+              }
+              .width(38)
+              .height(38)
+              .borderRadius(19)
+              .justifyContent(FlexAlign.Center)
+              .backgroundColor('#BF1C1924')
+              .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+              .border({ width: 0.8, color: '#34FFFFFF' })
+              .onClick(() => { this.deleteActivePlaylist() })
             }
-            .height(42)
-            .padding({ left: 20, right: 20 })
-            .borderRadius(21)
-            .backgroundColor('#B8231E2C')
-            .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
-            .border({ width: 0.8, color: '#34FFFFFF' })
-            .onClick(() => { this.playFromList(this.activePlaylist?.tracks ?? [], 0, true) })
-          }
-          .padding({ top: 4 })
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Center)
-
-        if (this.playlistLoading) {
-          Column({ space: 10 }) {
-            LoadingProgress().width(32).height(32).color(this.palette.accent)
-            Text('正在加载歌单曲目…').fontSize(13).fontColor('#A8A2B3')
           }
           .width('100%')
-          .padding({ top: 32, bottom: 32 })
-        } else if (this.playlistError) {
-          Text(this.playlistError).fontSize(14).fontColor('#C8C2D2').padding({ top: 32 })
-        } else {
-          if ((this.activePlaylist?.tracks.length ?? 0) >= 6) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor(['#9E98AA'])
-              TextInput({ text: this.playlistFilter, placeholder: `在 ${this.activePlaylist?.tracks.length ?? 0} 首歌曲中筛选…` })
-                .placeholderColor('#8A8497')
-                .fontColor('#FFFFFF')
+          .padding({ left: 16, right: 16, top: this.safeTop + 10 })
+
+          Column({ space: 12 }) {
+            Image(this.activePlaylist?.cover ?? '')
+              .width(190)
+              .height(190)
+              .borderRadius(18)
+              .objectFit(ImageFit.Cover)
+              .backgroundColor('#221E2A')
+              .shadow({ radius: 32, color: '#80000000', offsetY: 14 })
+
+            Text(this.activePlaylist?.name ?? '')
+              .fontSize(22)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .textAlign(TextAlign.Center)
+              .maxLines(2)
+              .padding({ left: 20, right: 20 })
+
+            if ((this.activePlaylist?.description ?? '').length > 0) {
+              Text(this.activePlaylist?.description ?? '')
                 .fontSize(13)
-                .caretColor(this.palette.accent)
-                .backgroundColor(Color.Transparent)
-                .layoutWeight(1)
-                .height(36)
-                .padding(0)
-                .onChange((val: string) => { this.playlistFilter = val })
-              if (this.playlistFilter.length > 0) {
-                SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
-                  .fontSize(16)
-                  .fontColor(['#8E889C'])
-                  .onClick(() => { this.playlistFilter = '' })
+                .fontColor('#B0AAB9')
+                .textAlign(TextAlign.Center)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 24, right: 24 })
+            }
+
+            Row({ space: 12 }) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.play_fill')).fontSize(16).fontColor(['#141018'])
+                Text('播放全部').fontSize(14).fontWeight(FontWeight.Bold).fontColor('#141018')
               }
+              .height(42)
+              .padding({ left: 22, right: 22 })
+              .borderRadius(21)
+              .backgroundColor(this.palette.accent)
+              .onClick(() => { this.playFromList(this.activePlaylist?.tracks ?? [], 0, false) })
+
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.shuffle')).fontSize(16).fontColor(['#FFFFFF'])
+                Text('随机播放').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
+              }
+              .height(42)
+              .padding({ left: 20, right: 20 })
+              .borderRadius(21)
+              .backgroundColor('#B8231E2C')
+              .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+              .border({ width: 0.8, color: '#34FFFFFF' })
+              .onClick(() => { this.playFromList(this.activePlaylist?.tracks ?? [], 0, true) })
+            }
+            .padding({ top: 4 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+
+          if (this.playlistLoading) {
+            Column({ space: 10 }) {
+              LoadingProgress().width(32).height(32).color(this.palette.accent)
+              Text('正在加载歌单曲目…').fontSize(13).fontColor('#A8A2B3')
             }
             .width('100%')
-            .height(38)
-            .padding({ left: 12, right: 12 })
-            .borderRadius(19)
-            .backgroundColor('#16FFFFFF')
-            .margin({ left: 16, right: 16 })
-          }
+            .padding({ top: 32, bottom: 32 })
+          } else if (this.playlistError) {
+            Text(this.playlistError).fontSize(14).fontColor('#C8C2D2').padding({ top: 32 })
+          } else {
+            if ((this.activePlaylist?.tracks.length ?? 0) >= 6) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor(['#9E98AA'])
+                TextInput({ text: this.playlistFilter, placeholder: `在 ${this.activePlaylist?.tracks.length ?? 0} 首歌曲中筛选…` })
+                  .placeholderColor('#8A8497')
+                  .fontColor('#FFFFFF')
+                  .fontSize(13)
+                  .caretColor(this.palette.accent)
+                  .backgroundColor(Color.Transparent)
+                  .layoutWeight(1)
+                  .height(36)
+                  .padding(0)
+                  .onChange((val: string) => {
+                    this.playlistFilter = val
+                    this.refreshPlaylistDataSource()
+                  })
+                if (this.playlistFilter.length > 0) {
+                  SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
+                    .fontSize(16)
+                    .fontColor(['#8E889C'])
+                    .onClick(() => {
+                      this.playlistFilter = ''
+                      this.refreshPlaylistDataSource()
+                    })
+                }
+              }
+              .width('100%')
+              .height(38)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(19)
+              .backgroundColor('#16FFFFFF')
+              .margin({ left: 16, right: 16 })
+            }
 
-          if (this.playlistSelectMode) {
-            Row({ space: 8 }) {
-              Text(this.selectedTrackIds.length > 0 ? `已选 ${this.selectedTrackIds.length} 首` : '点击歌曲多选')
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#FFFFFF')
-                .layoutWeight(1)
+            if (this.playlistSelectMode) {
+              Row({ space: 8 }) {
+                Text(this.selectedTrackIds.length > 0 ? `已选 ${this.selectedTrackIds.length} 首` : '点击歌曲多选')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#FFFFFF')
+                  .layoutWeight(1)
 
-              Text('全选')
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.palette.accent)
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(12)
-                .backgroundColor('#1EFFFFFF')
-                .onClick(() => { this.toggleSelectAllFiltered() })
-
-              Text('下一首')
-                .fontSize(12)
-                .fontColor('#FFFFFF')
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(12)
-                .backgroundColor('#22FFFFFF')
-                .onClick(() => { this.batchEnqueueSelected() })
-
-              Text('加歌单')
-                .fontSize(12)
-                .fontColor('#FFFFFF')
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(12)
-                .backgroundColor('#22FFFFFF')
-                .onClick(() => { this.openBatchPlaylistPicker() })
-
-              Text('下载')
-                .fontSize(12)
-                .fontColor('#FFFFFF')
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(12)
-                .backgroundColor('#22FFFFFF')
-                .onClick(() => { this.batchDownloadSelected() })
-
-              if (this.isActiveCreatedPlaylist() || this.activePlaylist?.id === -103) {
-                Text('移出')
+                Text('全选')
                   .fontSize(12)
-                  .fontColor('#FF9E9E')
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.palette.accent)
                   .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                   .borderRadius(12)
-                  .backgroundColor('#28FF5252')
-                  .onClick(() => { this.batchRemoveSelected() })
-              }
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-          }
+                  .backgroundColor('#1EFFFFFF')
+                  .onClick(() => { this.toggleSelectAllFiltered() })
 
-          Column({ space: 2 }) {
-            ForEach(this.filteredActivePlaylistTracks(), (song: Song, idx: number) => {
-              if (this.playlistSelectMode) {
-                Row({ space: 10 }) {
-                  SymbolGlyph(this.isTrackSelected(song.id) ? $r('sys.symbol.checkmark_circle_fill_1') : $r('sys.symbol.circle'))
-                    .fontSize(21)
-                    .fontColor([this.isTrackSelected(song.id) ? this.palette.accent : '#7E788C'])
-                  Image(mediaUrl(song.al.picUrl, 160))
-                    .width(44)
-                    .height(44)
-                    .borderRadius(9)
-                    .objectFit(ImageFit.Cover)
-                    .backgroundColor('#221E28')
-                  Column({ space: 2 }) {
-                    Text(song.name)
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor('#FFFFFF')
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(artistText(song))
-                      .fontSize(12)
-                      .fontColor('#9B95A6')
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
+                Text('下一首')
+                  .fontSize(12)
+                  .fontColor('#FFFFFF')
+                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                  .borderRadius(12)
+                  .backgroundColor('#22FFFFFF')
+                  .onClick(() => { this.batchEnqueueSelected() })
+
+                Text('加歌单')
+                  .fontSize(12)
+                  .fontColor('#FFFFFF')
+                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                  .borderRadius(12)
+                  .backgroundColor('#22FFFFFF')
+                  .onClick(() => { this.openBatchPlaylistPicker() })
+
+                Text('下载')
+                  .fontSize(12)
+                  .fontColor('#FFFFFF')
+                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                  .borderRadius(12)
+                  .backgroundColor('#22FFFFFF')
+                  .onClick(() => { this.batchDownloadSelected() })
+
+                if (this.isActiveCreatedPlaylist() || this.activePlaylist?.id === -103) {
+                  Text('移出')
+                    .fontSize(12)
+                    .fontColor('#FF9E9E')
+                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                    .borderRadius(12)
+                    .backgroundColor('#28FF5252')
+                    .onClick(() => { this.batchRemoveSelected() })
                 }
-                .width('100%')
-                .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-                .borderRadius(12)
-                .backgroundColor(this.isTrackSelected(song.id) ? '#20FFFFFF' : Color.Transparent)
-                .onClick(() => { this.toggleTrackSelection(song.id) })
-              } else {
-                Row({ space: 2 }) {
-                  Column() {
-                    this.trackRow(song, idx, this.filteredActivePlaylistTracks(), true)
-                  }
-                  .layoutWeight(1)
-                  if (this.isActiveCreatedPlaylist() || this.activePlaylist?.id === -103) {
-                    Column() {
-                      SymbolGlyph($r('sys.symbol.minus_circle'))
-                        .fontSize(18)
-                        .fontColor(['#FF8F8F'])
-                    }
-                    .width(32)
-                    .height(36)
-                    .justifyContent(FlexAlign.Center)
-                    .onClick(() => { this.removeSongFromActivePlaylist(song) })
-                  }
-                }
-                .width('100%')
               }
-            }, (song: Song) => 'pl-' + (this.activePlaylist?.id ?? 0) + '-' + song.id)
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+            }
+          }
+        }
+        .width('100%')
+        .padding({ bottom: 8 })
+      }
+
+      if (!this.playlistLoading && !this.playlistError) {
+        LazyForEach(this.playlistDataSource, (song: Song, idx: number) => {
+          ListItem() {
+            if (this.playlistSelectMode) {
+              Row({ space: 10 }) {
+                SymbolGlyph(this.isTrackSelected(song.id) ? $r('sys.symbol.checkmark_circle_fill_1') : $r('sys.symbol.circle'))
+                  .fontSize(21)
+                  .fontColor([this.isTrackSelected(song.id) ? this.palette.accent : '#7E788C'])
+                Image(mediaUrl(song.al.picUrl, 160))
+                  .width(44)
+                  .height(44)
+                  .borderRadius(9)
+                  .objectFit(ImageFit.Cover)
+                  .backgroundColor('#221E28')
+                Column({ space: 2 }) {
+                  Text(song.name)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor('#FFFFFF')
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(artistText(song))
+                    .fontSize(12)
+                    .fontColor('#9B95A6')
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .borderRadius(12)
+              .backgroundColor(this.isTrackSelected(song.id) ? '#20FFFFFF' : Color.Transparent)
+              .onClick(() => { this.toggleTrackSelection(song.id) })
+            } else {
+              Row({ space: 2 }) {
+                Column() {
+                  this.trackRow(song, idx, this.playlistDataSource.getDataList(), true)
+                }
+                .layoutWeight(1)
+                if (this.isActiveCreatedPlaylist() || this.activePlaylist?.id === -103) {
+                  Column() {
+                    SymbolGlyph($r('sys.symbol.minus_circle'))
+                      .fontSize(18)
+                      .fontColor(['#FF8F8F'])
+                  }
+                  .width(32)
+                  .height(36)
+                  .justifyContent(FlexAlign.Center)
+                  .onClick(() => { this.removeSongFromActivePlaylist(song) })
+                }
+              }
+              .width('100%')
+            }
           }
           .padding({ left: 8, right: 8 })
-        }
+        }, (song: Song, idx: number) => 'pl-' + (this.activePlaylist?.id ?? 0) + '-' + idx + '-' + song.id + '-' + (this.playlistSelectMode ? 's' : 'n'))
       }
-      .width('100%')
-      .padding({ bottom: this.bottomListPadding() })
     }
-    .align(Alignment.Top)
     .width('100%')
     .height('100%')
+    .cachedCount(6)
+    .contentEndOffset(this.bottomListPadding())
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
   }
@@ -4563,7 +4659,7 @@ struct Index {
           .padding({ left: 18, right: 18, top: 16 })
 
           List({ space: 2 }) {
-            ForEach(this.queue, (song: Song, idx: number) => {
+            LazyForEach(this.queueDataSource, (song: Song, idx: number) => {
               ListItem() {
                 Row({ space: 8 }) {
                   Row() {
@@ -4582,6 +4678,7 @@ struct Index {
             }, (song: Song, idx: number) => 'drawer-' + idx + '-' + song.id)
           }
           .layoutWeight(1)
+          .cachedCount(6)
           .padding({ left: 8, right: 8, bottom: this.safeBottom + 12 })
           .scrollBar(BarState.Off)
         }
