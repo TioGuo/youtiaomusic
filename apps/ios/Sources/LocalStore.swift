@@ -1,0 +1,178 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+import UIKit
+
+struct CoverPalette: Equatable {
+  let accent: Color
+  let glowTop: Color
+  let glowMid: Color
+
+  static let defaultPalette = CoverPalette(
+    accent: Color(red: 1.0, green: 0.62, blue: 0.68),
+    glowTop: Color(red: 0.29, green: 0.14, blue: 0.22),
+    glowMid: Color(red: 0.13, green: 0.07, blue: 0.11)
+  )
+}
+
+enum CoverThemeExtractor {
+  private static var cache: [URL: CoverPalette] = [:]
+
+  static func extract(from rawCover: String?) async -> CoverPalette {
+    guard let url = Catalog.media(rawCover, size: 120) else { return .defaultPalette }
+    if let cached = cache[url] { return cached }
+    var req = URLRequest(url: url, timeoutInterval: 6)
+    req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+    guard let (data, _) = try? await URLSession.shared.data(for: req),
+          let uiImage = UIImage(data: data),
+          let cgImage = uiImage.cgImage
+    else { return .defaultPalette }
+
+    let width = 32
+    let height = 32
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+      data: &pixels,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: width * 4,
+      space: colorSpace,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return .defaultPalette }
+    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+    var rSum = 0.0
+    var gSum = 0.0
+    var bSum = 0.0
+    var wSum = 0.0
+    for i in stride(from: 0, to: pixels.count, by: 4) {
+      let r = Double(pixels[i])
+      let g = Double(pixels[i + 1])
+      let b = Double(pixels[i + 2])
+      let hi = max(r, max(g, b))
+      let spread = hi - min(r, min(g, b))
+      if hi >= 42 && spread >= 20 {
+        let w = min(1.0, spread / 100.0) * min(1.0, hi / 130.0)
+        rSum += r * w
+        gSum += g * w
+        bSum += b * w
+        wSum += w
+      }
+    }
+    guard wSum >= 1.5 else { return .defaultPalette }
+    let red = rSum / wSum
+    let green = gSum / wSum
+    let blue = bSum / wSum
+    let avg = (red + green + blue) / 3.0
+    var ar = avg + (red - avg) * 1.25
+    var ag = avg + (green - avg) * 1.25
+    var ab = avg + (blue - avg) * 1.25
+    let peak = max(ar, max(ag, ab), 1.0)
+    if peak < 220 {
+      let scale = 228.0 / peak
+      ar *= scale
+      ag *= scale
+      ab *= scale
+    }
+    ar = min(255, max(0, ar * 0.82 + 255 * 0.18))
+    ag = min(255, max(0, ag * 0.82 + 255 * 0.18))
+    ab = min(255, max(0, ab * 0.82 + 255 * 0.18))
+
+    let palette = CoverPalette(
+      accent: Color(red: ar / 255.0, green: ag / 255.0, blue: ab / 255.0),
+      glowTop: Color(red: min(1, (red * 0.42 + 16) / 255.0), green: min(1, (green * 0.42 + 14) / 255.0), blue: min(1, (blue * 0.42 + 20) / 255.0)),
+      glowMid: Color(red: min(1, (red * 0.2 + 11) / 255.0), green: min(1, (green * 0.2 + 10) / 255.0), blue: min(1, (blue * 0.2 + 14) / 255.0))
+    )
+    if cache.count > 64 { cache.removeAll() }
+    cache[url] = palette
+    return palette
+  }
+}
+
+enum QrCodeRenderer {
+  private static let context = CIContext()
+
+  static func render(_ string: String) -> UIImage? {
+    let filter = CIFilter.qrCodeGenerator()
+    filter.message = Data(string.utf8)
+    filter.correctionLevel = "M"
+    guard let output = filter.outputImage else { return nil }
+    let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+    guard let cg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+    return UIImage(cgImage: cg)
+  }
+}
+
+struct UserPrefs {
+  var cookie: String = ""
+  var playQuality: AudioQuality = .exhigh
+  var downloadQuality: AudioQuality = .lossless
+  var lyricSource: LyricSourcePref = .auto
+  var showTranslation: Bool = true
+  var showRomanization: Bool = false
+  var recentTracks: [Song] = []
+  var localLikedSongs: [Song] = []
+  var downloads: [DownloadedItem] = []
+}
+
+final class LocalStore {
+  private let defaults = UserDefaults.standard
+  private let encoder = JSONEncoder()
+  private let decoder = JSONDecoder()
+
+  var downloadsDir: URL {
+    let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    let dir = base.appendingPathComponent("downloads", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  func fileURL(for item: DownloadedItem) -> URL {
+    downloadsDir.appendingPathComponent(item.fileName)
+  }
+
+  func load() -> UserPrefs {
+    var prefs = UserPrefs()
+    prefs.cookie = defaults.string(forKey: "yt_cookie") ?? ""
+    if let pq = defaults.string(forKey: "yt_playQuality"), let parsed = AudioQuality(rawValue: pq) { prefs.playQuality = parsed }
+    if let dq = defaults.string(forKey: "yt_downloadQuality"), let parsed = AudioQuality(rawValue: dq) { prefs.downloadQuality = parsed }
+    if let ls = defaults.string(forKey: "yt_lyricSource"), let parsed = LyricSourcePref(rawValue: ls) { prefs.lyricSource = parsed }
+    if defaults.object(forKey: "yt_showTranslation") != nil { prefs.showTranslation = defaults.bool(forKey: "yt_showTranslation") }
+    prefs.showRomanization = defaults.bool(forKey: "yt_showRomanization")
+    if let data = defaults.data(forKey: "yt_recent"), let list = try? decoder.decode([Song].self, from: data) { prefs.recentTracks = list }
+    if let data = defaults.data(forKey: "yt_liked"), let list = try? decoder.decode([Song].self, from: data) { prefs.localLikedSongs = list }
+    if let data = defaults.data(forKey: "yt_downloads"), let list = try? decoder.decode([DownloadedItem].self, from: data) {
+      prefs.downloads = list.filter { FileManager.default.fileExists(atPath: fileURL(for: $0).path) }
+    }
+    return prefs
+  }
+
+  func saveCookie(_ value: String) { defaults.set(value, forKey: "yt_cookie") }
+  func savePlayQuality(_ q: AudioQuality) { defaults.set(q.rawValue, forKey: "yt_playQuality") }
+  func saveDownloadQuality(_ q: AudioQuality) { defaults.set(q.rawValue, forKey: "yt_downloadQuality") }
+  func saveLyricSource(_ s: LyricSourcePref) { defaults.set(s.rawValue, forKey: "yt_lyricSource") }
+  func saveShowTranslation(_ v: Bool) { defaults.set(v, forKey: "yt_showTranslation") }
+  func saveShowRomanization(_ v: Bool) { defaults.set(v, forKey: "yt_showRomanization") }
+  func saveRecent(_ songs: [Song]) { if let data = try? encoder.encode(songs) { defaults.set(data, forKey: "yt_recent") } }
+  func saveLocalLiked(_ songs: [Song]) { if let data = try? encoder.encode(songs) { defaults.set(data, forKey: "yt_liked") } }
+  func saveDownloads(_ items: [DownloadedItem]) { if let data = try? encoder.encode(items) { defaults.set(data, forKey: "yt_downloads") } }
+
+  func downloadTrack(song: Song, url: URL, quality: AudioQuality) async throws -> DownloadedItem {
+    var req = URLRequest(url: url, timeoutInterval: 60)
+    req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+    let (data, response) = try await URLSession.shared.data(for: req)
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+    let lower = url.absoluteString.lowercased()
+    let ext = lower.contains(".flac") ? "flac" : (lower.contains(".m4a") ? "m4a" : "mp3")
+    let fileName = "\(song.id).\(ext)"
+    let dest = downloadsDir.appendingPathComponent(fileName)
+    try data.write(to: dest, options: .atomic)
+    return DownloadedItem(song: song, fileName: fileName, quality: quality, sizeBytes: Int64(data.count))
+  }
+
+  func deleteDownload(_ item: DownloadedItem) {
+    try? FileManager.default.removeItem(at: fileURL(for: item))
+  }
+}

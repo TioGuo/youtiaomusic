@@ -1,84 +1,1342 @@
 import SwiftUI
 
-@main
-struct YoutiaoMusic: App {
-  @StateObject private var model = Player()
-  var body: some Scene {
-    WindowGroup { Library(model: model).tint(.pink) }
+extension Color {
+  init(hex: UInt32) {
+    self.init(
+      red: Double((hex >> 16) & 0xFF) / 255.0,
+      green: Double((hex >> 8) & 0xFF) / 255.0,
+      blue: Double(hex & 0xFF) / 255.0
+    )
   }
 }
 
-struct Library: View {
+@main
+struct YoutiaoMusic: App {
+  @StateObject private var model = Player()
+
+  var body: some Scene {
+    WindowGroup {
+      RootShell(model: model)
+        .preferredColorScheme(.dark)
+        .tint(model.palette.accent)
+    }
+  }
+}
+
+private func greeting() -> String {
+  let hour = Calendar.current.component(.hour, from: Date())
+  if hour < 6 { return "夜深了" }
+  if hour < 12 { return "上午好" }
+  if hour < 18 { return "下午好" }
+  return "晚上好"
+}
+
+struct RootShell: View {
   @ObservedObject var model: Player
-  @State private var expanded = false
-  @Environment(\.horizontalSizeClass) private var size
+  @Environment(\.horizontalSizeClass) private var hSize
 
   var body: some View {
-    HStack {
-      NavigationStack {
-        List {
-          if !model.message.isEmpty { Text(model.message).foregroundStyle(.secondary) }
-          ForEach(model.results) { song in
-            Button { model.select(song) } label: {
+    let wide = hSize == .regular
+    ZStack(alignment: .top) {
+      Color(hex: 0x0B0A0E).ignoresSafeArea()
+
+      if wide {
+        HStack(spacing: 0) {
+          MainBrowser(model: model, wide: true)
+          Divider().overlay(Color.white.opacity(0.14))
+          NowPlayingStage(model: model, isSplitPane: true)
+            .frame(width: 420)
+        }
+      } else {
+        MainBrowser(model: model, wide: false)
+          .fullScreenCover(isPresented: $model.expanded) {
+            NowPlayingStage(model: model, isSplitPane: false)
+          }
+      }
+
+      if !model.banner.isEmpty {
+        Text(model.banner)
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(.white)
+          .padding(.horizontal, 16)
+          .padding(.vertical, 9)
+          .background(.ultraThinMaterial, in: Capsule())
+          .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8))
+          .padding(.top, 10)
+          .transition(.move(edge: .top).combined(with: .opacity))
+      }
+    }
+    .sheet(isPresented: $model.settingsOpen) {
+      SettingsSheet(model: model)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+    .sheet(isPresented: $model.qrOpen, onDismiss: { model.closeQrLogin() }) {
+      QrLoginSheet(model: model)
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+    }
+    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.banner)
+  }
+}
+
+struct MainBrowser: View {
+  @ObservedObject var model: Player
+  let wide: Bool
+  @Namespace private var dockNamespace
+
+  var body: some View {
+    ZStack(alignment: .bottom) {
+      LinearGradient(
+        colors: [model.palette.glowTop, model.palette.glowMid, Color(hex: 0x0B0A0E)],
+        startPoint: .top,
+        endPoint: .center
+      )
+      .ignoresSafeArea()
+
+      Group {
+        if let artist = model.activeArtist {
+          ArtistDetailView(model: model, detail: artist, bottomPad: bottomPadding)
+        } else if let playlist = model.activePlaylist {
+          PlaylistDetailView(model: model, detail: playlist, bottomPad: bottomPadding)
+        } else if model.activeTab == 0 {
+          HomeTab(model: model, bottomPad: bottomPadding)
+        } else if model.activeTab == 1 {
+          SearchTab(model: model, bottomPad: bottomPadding)
+        } else {
+          LibraryTab(model: model, bottomPad: bottomPadding)
+        }
+      }
+
+      VStack(spacing: 10) {
+        if !wide && model.selected != nil {
+          FloatingMiniPlayer(model: model)
+        }
+        FloatingGlassDock(model: model, namespace: dockNamespace)
+      }
+      .padding(.horizontal, 14)
+      .padding(.bottom, 8)
+    }
+  }
+
+  private var bottomPadding: CGFloat {
+    (!wide && model.selected != nil) ? 164 : 96
+  }
+}
+
+struct HomeTab: View {
+  @ObservedObject var model: Player
+  let bottomPad: CGFloat
+  private let filters = ["全部", "推荐歌单", "热门榜单", "新歌速递"]
+
+  var body: some View {
+    ScrollView(showsIndicators: false) {
+      VStack(alignment: .leading, spacing: 20) {
+        HStack(spacing: 10) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(greeting())
+              .font(.title.bold())
+              .foregroundStyle(.white)
+            Text(model.account.map { "\($0.nickname)\($0.isVip ? " · VIP" : "")" } ?? "油条音乐 · 游客模式")
+              .font(.caption)
+              .foregroundStyle(Color(hex: 0xA8A2B3))
+          }
+          Spacer()
+          Button {
+            if model.account != nil { model.settingsOpen = true } else { model.openQrLogin() }
+          } label: {
+            if let avatar = model.account?.avatar {
+              AsyncImage(url: avatar) { img in img.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.15) }
+                .frame(width: 36, height: 36)
+                .clipShape(Circle())
+            } else {
+              Image(systemName: "qrcode")
+                .foregroundStyle(model.palette.accent)
+                .frame(width: 38, height: 38)
+                .background(.ultraThinMaterial, in: Circle())
+            }
+          }
+          Button { model.settingsOpen = true } label: {
+            Image(systemName: "gearshape")
+              .foregroundStyle(.white)
+              .frame(width: 38, height: 38)
+              .background(.ultraThinMaterial, in: Circle())
+          }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(Array(filters.enumerated()), id: \.offset) { idx, label in
+              Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.homeFilter = idx }
+              } label: {
+                Text(label)
+                  .font(.footnote.bold())
+                  .foregroundStyle(model.homeFilter == idx ? Color(hex: 0x141018) : Color(hex: 0xECE8F3))
+                  .padding(.horizontal, 15)
+                  .padding(.vertical, 8)
+                  .background(model.homeFilter == idx ? model.palette.accent : Color.white.opacity(0.14), in: Capsule())
+              }
+            }
+          }
+          .padding(.horizontal, 16)
+        }
+
+        if model.homeFilter == 0 {
+          HStack(spacing: 10) {
+            Button {
+              if model.account != nil { model.openDailyPlaylist() } else { model.openQrLogin() }
+            } label: {
+              HStack(spacing: 10) {
+                if let first = model.dailySongs.first {
+                  CoverImage(url: first.cover, size: 48, radius: 12)
+                } else {
+                  Image(systemName: "qrcode.viewfinder")
+                    .font(.title3)
+                    .foregroundStyle(model.palette.accent)
+                    .frame(width: 48, height: 48)
+                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(model.account != nil ? "每日推荐" : "扫码登录网易云")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                  Text(model.account != nil ? "\(model.dailySongs.count) 首专属日推" : "同步日推、歌单与红心")
+                    .font(.caption2)
+                    .foregroundStyle(Color(hex: 0xC6C0D2))
+                }
+                Spacer()
+              }
+              .padding(.horizontal, 10)
+              .frame(height: 66)
+              .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+              .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.18), lineWidth: 0.8))
+            }
+
+            Button { model.startHeartbeat() } label: {
+              VStack(spacing: 4) {
+                Image(systemName: "heart.text.square.fill")
+                  .font(.title3)
+                  .foregroundStyle(model.heartbeatActive ? Color(hex: 0x141018) : model.palette.accent)
+                Text("心动模式")
+                  .font(.caption2.bold())
+                  .foregroundStyle(model.heartbeatActive ? Color(hex: 0x141018) : .white)
+              }
+              .frame(width: 86, height: 66)
+              .background(model.heartbeatActive ? AnyShapeStyle(model.palette.accent) : AnyShapeStyle(.ultraThinMaterial), in: RoundedRectangle(cornerRadius: 16))
+              .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.18), lineWidth: 0.8))
+            }
+          }
+          .padding(.horizontal, 16)
+        }
+
+        if model.homeLoading {
+          ProgressView().tint(model.palette.accent).frame(maxWidth: .infinity).padding(.vertical, 48)
+        } else if !model.homeError.isEmpty {
+          VStack(spacing: 12) {
+            Text(model.homeError).foregroundStyle(.secondary)
+            Button("重新加载") { Task { await model.loadHome() } }
+              .buttonStyle(.borderedProminent)
+          }
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 36)
+        } else {
+          if model.homeFilter == 0 {
+            let picks = Array((model.recommendedPlaylists.prefix(4) + model.topCharts.prefix(2)).prefix(6))
+            if !picks.isEmpty {
+              LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(picks) { pl in
+                  Button { model.openPlaylist(pl) } label: {
+                    HStack(spacing: 8) {
+                      CoverImage(url: pl.cover, size: 54, radius: 0)
+                      Text(pl.name)
+                        .font(.caption.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                      Spacer(minLength: 4)
+                    }
+                    .frame(height: 54)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                  }
+                }
+              }
+              .padding(.horizontal, 16)
+            }
+          }
+
+          if (model.homeFilter == 0 || model.homeFilter == 1) && !model.recommendedPlaylists.isEmpty {
+            PlaylistShelf(title: "精选推荐歌单", items: model.recommendedPlaylists) { model.openPlaylist($0) }
+          }
+          if (model.homeFilter == 0 || model.homeFilter == 2) && !model.topCharts.isEmpty {
+            PlaylistShelf(title: "官方热门榜单", items: model.topCharts) { model.openPlaylist($0) }
+          }
+          if (model.homeFilter == 0 || model.homeFilter == 3) && !model.newSongs.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
               HStack {
-                artwork(song, 46)
-                VStack(alignment: .leading) {
-                  Text(song.name).foregroundColor(song.id == model.selected?.id ? .pink : .primary)
-                  Text(song.artists).font(.caption).foregroundStyle(.secondary)
-                }.lineLimit(1)
+                Text("今日新歌速递").font(.title3.bold()).foregroundStyle(.white)
+                Spacer()
+                Button("播放全部") { model.playFromList(model.newSongs, startIndex: 0) }
+                  .font(.footnote.bold())
+                  .foregroundStyle(model.palette.accent)
+              }
+              .padding(.horizontal, 16)
+
+              VStack(spacing: 2) {
+                ForEach(Array(model.newSongs.enumerated()), id: \.element.id) { idx, song in
+                  TrackRow(song: song, index: idx, list: model.newSongs, showIndex: false, model: model)
+                }
+              }
+              .padding(.horizontal, 8)
+            }
+          }
+        }
+      }
+      .padding(.bottom, bottomPad)
+    }
+  }
+}
+
+struct PlaylistShelf: View {
+  let title: String
+  let items: [PlaylistSummary]
+  let onTap: (PlaylistSummary) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text(title).font(.title3.bold()).foregroundStyle(.white).padding(.horizontal, 16)
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 14) {
+          ForEach(items) { pl in
+            Button { onTap(pl) } label: {
+              VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                  CoverImage(url: pl.cover, size: 146, radius: 16)
+                  if pl.playCount > 0 {
+                    Text(Catalog.formatPlayCount(pl.playCount))
+                      .font(.caption2.bold())
+                      .foregroundStyle(.white)
+                      .padding(.horizontal, 7)
+                      .padding(.vertical, 3)
+                      .background(.ultraThinMaterial, in: Capsule())
+                      .padding(8)
+                  }
+                }
+                Text(pl.name)
+                  .font(.footnote.weight(.medium))
+                  .foregroundStyle(Color(hex: 0xF1EEF6))
+                  .lineLimit(2)
+                  .multilineTextAlignment(.leading)
+                  .frame(width: 146, alignment: .leading)
               }
             }
           }
         }
-        .navigationTitle("油条音乐")
-        .searchable(text: $model.query, prompt: "搜索歌曲、艺人")
-        .onSubmit(of: .search) { model.search() }
-        .safeAreaInset(edge: .bottom) {
-          if let song = model.selected, size != .regular {
-            HStack {
-              Button { expanded = true } label: {
-                HStack {
-                  artwork(song, 42)
-                  Text(song.name).lineLimit(1)
-                  Spacer()
-                  Image(systemName: "music.note.list")
-                }
-              }
-              playButton
-            }.padding().background(.ultraThinMaterial)
+        .padding(.horizontal, 16)
+      }
+    }
+  }
+}
+
+struct PlaylistDetailView: View {
+  @ObservedObject var model: Player
+  let detail: PlaylistDetail
+  let bottomPad: CGFloat
+
+  var body: some View {
+    ScrollView(showsIndicators: false) {
+      VStack(spacing: 16) {
+        HStack(spacing: 12) {
+          Button { model.activePlaylist = nil } label: {
+            Image(systemName: "chevron.left")
+              .foregroundStyle(.white)
+              .frame(width: 38, height: 38)
+              .background(.ultraThinMaterial, in: Circle())
+          }
+          Text(detail.name).font(.headline).foregroundStyle(.white).lineLimit(1)
+          Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+
+        CoverImage(url: detail.cover, size: 190, radius: 18)
+          .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+        Text(detail.name).font(.title2.bold()).foregroundStyle(.white).multilineTextAlignment(.center).padding(.horizontal, 20)
+        if !detail.description.isEmpty {
+          Text(detail.description).font(.footnote).foregroundStyle(Color(hex: 0xB0AAB9)).lineLimit(2).multilineTextAlignment(.center).padding(.horizontal, 24)
+        }
+        HStack(spacing: 12) {
+          Button { model.playFromList(detail.tracks, startIndex: 0) } label: {
+            Label("播放全部", systemImage: "play.fill")
+              .font(.subheadline.bold())
+              .foregroundStyle(Color(hex: 0x141018))
+              .padding(.horizontal, 20)
+              .padding(.vertical, 10)
+              .background(model.palette.accent, in: Capsule())
+          }
+          Button { model.playFromList(detail.tracks, startIndex: 0, shuffleStart: true) } label: {
+            Label("随机播放", systemImage: "shuffle")
+              .font(.subheadline.weight(.medium))
+              .foregroundStyle(.white)
+              .padding(.horizontal, 18)
+              .padding(.vertical, 10)
+              .background(.ultraThinMaterial, in: Capsule())
+          }
+        }
+
+        if model.playlistLoading {
+          ProgressView().tint(model.palette.accent).padding(.vertical, 32)
+        } else {
+          LazyVStack(spacing: 2) {
+            ForEach(Array(detail.tracks.enumerated()), id: \.offset) { idx, song in
+              TrackRow(song: song, index: idx, list: detail.tracks, showIndex: true, model: model)
+            }
+          }
+          .padding(.horizontal, 8)
+        }
+      }
+      .padding(.bottom, bottomPad)
+    }
+  }
+}
+
+struct ArtistDetailView: View {
+  @ObservedObject var model: Player
+  let detail: ArtistDetail
+  let bottomPad: CGFloat
+
+  var body: some View {
+    ScrollView(showsIndicators: false) {
+      VStack(spacing: 14) {
+        HStack(spacing: 12) {
+          Button { model.activeArtist = nil } label: {
+            Image(systemName: "chevron.left")
+              .foregroundStyle(.white)
+              .frame(width: 38, height: 38)
+              .background(.ultraThinMaterial, in: Circle())
+          }
+          Text(detail.name).font(.headline).foregroundStyle(.white).lineLimit(1)
+          Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+
+        CoverImage(url: detail.cover, size: 140, radius: 70)
+          .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
+        Text(detail.name).font(.title2.bold()).foregroundStyle(.white)
+        if !detail.description.isEmpty {
+          Text(detail.description).font(.caption).foregroundStyle(Color(hex: 0xB0AAB9)).lineLimit(3).multilineTextAlignment(.center).padding(.horizontal, 24)
+        }
+        HStack(spacing: 12) {
+          Button { model.playFromList(detail.songs, startIndex: 0) } label: {
+            Label("播放热门单曲", systemImage: "play.fill")
+              .font(.subheadline.bold())
+              .foregroundStyle(Color(hex: 0x141018))
+              .padding(.horizontal, 20)
+              .padding(.vertical, 10)
+              .background(model.palette.accent, in: Capsule())
+          }
+          Button { model.playFromList(detail.songs, startIndex: 0, shuffleStart: true) } label: {
+            Label("随机", systemImage: "shuffle")
+              .font(.subheadline.weight(.medium))
+              .foregroundStyle(.white)
+              .padding(.horizontal, 18)
+              .padding(.vertical, 10)
+              .background(.ultraThinMaterial, in: Capsule())
+          }
+        }
+        if model.artistLoading {
+          ProgressView().tint(model.palette.accent).padding(.vertical, 32)
+        } else {
+          LazyVStack(spacing: 2) {
+            ForEach(Array(detail.songs.enumerated()), id: \.offset) { idx, song in
+              TrackRow(song: song, index: idx, list: detail.songs, showIndex: true, model: model)
+            }
+          }
+          .padding(.horizontal, 8)
+        }
+      }
+      .padding(.bottom, bottomPad)
+    }
+  }
+}
+
+struct SearchTab: View {
+  @ObservedObject var model: Player
+  let bottomPad: CGFloat
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("搜索").font(.largeTitle.bold()).foregroundStyle(.white).padding(.horizontal, 16).padding(.top, 10)
+
+      HStack(spacing: 10) {
+        Image(systemName: "magnifyingglass").foregroundStyle(Color(hex: 0xC4BED0))
+        TextField("搜索歌曲、艺人或歌单", text: $model.query)
+          .foregroundStyle(.white)
+          .submitLabel(.search)
+          .onSubmit { model.runSearch() }
+        if !model.query.isEmpty {
+          Button {
+            model.query = ""
+            model.songResults = []
+            model.artistResults = []
+            model.playlistResults = []
+            model.searchMessage = ""
+          } label: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+          }
+        }
+        Button("搜索") { model.runSearch() }
+          .font(.footnote.bold())
+          .foregroundStyle(Color(hex: 0x141018))
+          .padding(.horizontal, 14)
+          .padding(.vertical, 7)
+          .background(model.palette.accent, in: Capsule())
+      }
+      .padding(.leading, 14)
+      .padding(.trailing, 8)
+      .frame(height: 50)
+      .background(.ultraThinMaterial, in: Capsule())
+      .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.8))
+      .padding(.horizontal, 16)
+
+      HStack(spacing: 8) {
+        ForEach(SearchKind.allCases, id: \.self) { kind in
+          Button {
+            model.searchKind = kind
+            if !model.query.trimmingCharacters(in: .whitespaces).isEmpty { model.runSearch() }
+          } label: {
+            Text(kind.rawValue)
+              .font(.footnote.bold())
+              .foregroundStyle(model.searchKind == kind ? Color(hex: 0x141018) : Color(hex: 0xE6E2EE))
+              .padding(.horizontal, 15)
+              .padding(.vertical, 6)
+              .background(model.searchKind == kind ? model.palette.accent : Color.white.opacity(0.14), in: Capsule())
           }
         }
       }
-      if size == .regular, let song = model.selected { details(song) }
+      .padding(.horizontal, 16)
+
+      if model.searching {
+        ProgressView().tint(model.palette.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if model.searchKind == .tracks && !model.songResults.isEmpty {
+        ScrollView(showsIndicators: false) {
+          LazyVStack(spacing: 2) {
+            ForEach(Array(model.songResults.enumerated()), id: \.element.id) { idx, song in
+              TrackRow(song: song, index: idx, list: model.songResults, showIndex: false, model: model)
+            }
+          }
+          .padding(.horizontal, 8)
+          .padding(.bottom, bottomPad)
+        }
+      } else if model.searchKind == .artists && !model.artistResults.isEmpty {
+        ScrollView(showsIndicators: false) {
+          LazyVStack(spacing: 8) {
+            ForEach(model.artistResults) { artist in
+              Button { model.openArtist(id: artist.id, fallbackName: artist.name, fallbackCover: artist.cover) } label: {
+                HStack(spacing: 12) {
+                  CoverImage(url: artist.cover, size: 52, radius: 26)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(artist.name).font(.headline).foregroundStyle(.white)
+                    Text("查看艺人热门作品").font(.caption).foregroundStyle(Color(hex: 0x9B95A6))
+                  }
+                  Spacer()
+                  Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+              }
+            }
+          }
+          .padding(.horizontal, 12)
+          .padding(.bottom, bottomPad)
+        }
+      } else if model.searchKind == .playlists && !model.playlistResults.isEmpty {
+        ScrollView(showsIndicators: false) {
+          LazyVStack(spacing: 8) {
+            ForEach(model.playlistResults) { pl in
+              Button { model.openPlaylist(pl) } label: {
+                HStack(spacing: 12) {
+                  CoverImage(url: pl.cover, size: 54, radius: 12)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(pl.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                    Text(pl.subtitle).font(.caption).foregroundStyle(Color(hex: 0x9B95A6)).lineLimit(1)
+                  }
+                  Spacer()
+                  Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+              }
+            }
+          }
+          .padding(.horizontal, 12)
+          .padding(.bottom, bottomPad)
+        }
+      } else {
+        ScrollView(showsIndicators: false) {
+          VStack(alignment: .leading, spacing: 18) {
+            if !model.searchMessage.isEmpty {
+              Text(model.searchMessage).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+              Text("大家在搜 / 最近搜索").font(.headline).foregroundStyle(.white)
+              ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                  ForEach(model.recentQueries, id: \.self) { term in
+                    Button { model.runSearch(term) } label: {
+                      Text(term)
+                        .font(.footnote)
+                        .foregroundStyle(Color(hex: 0xECE8F3))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                    }
+                  }
+                }
+              }
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+              Text("浏览全部风格").font(.title3.bold()).foregroundStyle(.white)
+              LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(BROWSE_CATEGORIES) { cat in
+                  Button {
+                    model.searchKind = .tracks
+                    model.runSearch(cat.query)
+                  } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                      Text(cat.title).font(.headline.bold()).foregroundStyle(.white)
+                      Text(cat.subtitle).font(.caption2).foregroundStyle(.white.opacity(0.82)).lineLimit(1)
+                      Spacer()
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+                    .padding(14)
+                    .background(LinearGradient(colors: [Color(hex: cat.startHex), Color(hex: cat.endHex)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16))
+                  }
+                }
+              }
+            }
+          }
+          .padding(.horizontal, 16)
+          .padding(.bottom, bottomPad)
+        }
+      }
     }
-    .sheet(isPresented: $expanded) {
-      if let song = model.selected { details(song).presentationDragIndicator(.visible) }
+  }
+}
+
+struct LibraryTab: View {
+  @ObservedObject var model: Player
+  let bottomPad: CGFloat
+
+  var body: some View {
+    let tabs = [
+      "队列 (\(model.queue.count))",
+      "歌单 (\(model.userPlaylists.count))",
+      "红心 (\(model.likedSongs.count))",
+      "最近 (\(model.recentTracks.count))",
+      "下载 (\(model.downloads.count))"
+    ]
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("音乐库").font(.largeTitle.bold()).foregroundStyle(.white)
+        Spacer()
+        if model.account == nil {
+          Button("扫码登录") { model.openQrLogin() }
+            .font(.footnote.bold())
+            .foregroundStyle(model.palette.accent)
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 10)
+
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(Array(tabs.enumerated()), id: \.offset) { idx, label in
+            Button { model.librarySegment = idx } label: {
+              Text(label)
+                .font(.footnote.bold())
+                .foregroundStyle(model.librarySegment == idx ? Color(hex: 0x141018) : Color(hex: 0xECE8F3))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(model.librarySegment == idx ? model.palette.accent : Color.white.opacity(0.14), in: Capsule())
+            }
+          }
+        }
+        .padding(.horizontal, 16)
+      }
+
+      ScrollView(showsIndicators: false) {
+        Group {
+          if model.librarySegment == 0 {
+            SongListOrEmpty(songs: model.queue, showIndex: true, empty: "播放队列为空", model: model)
+          } else if model.librarySegment == 1 {
+            if model.userPlaylists.isEmpty {
+              EmptyNotice(text: model.account == nil ? "登录后查看个人歌单" : "暂无个人歌单")
+            } else {
+              LazyVStack(spacing: 8) {
+                ForEach(model.userPlaylists) { pl in
+                  Button { model.openPlaylist(pl) } label: {
+                    HStack(spacing: 12) {
+                      CoverImage(url: pl.cover, size: 54, radius: 12)
+                      VStack(alignment: .leading, spacing: 2) {
+                        Text(pl.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                        Text(pl.subtitle).font(.caption).foregroundStyle(Color(hex: 0x9B95A6))
+                      }
+                      Spacer()
+                      Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                  }
+                }
+              }
+              .padding(.horizontal, 12)
+            }
+          } else if model.librarySegment == 2 {
+            SongListOrEmpty(songs: model.likedSongs, showIndex: false, empty: "还没有喜欢的歌曲", model: model)
+          } else if model.librarySegment == 3 {
+            SongListOrEmpty(songs: model.recentTracks, showIndex: false, empty: "还没有播放记录", model: model)
+          } else {
+            if model.downloads.isEmpty {
+              EmptyNotice(text: "还没有离线下载")
+            } else {
+              LazyVStack(spacing: 8) {
+                ForEach(Array(model.downloads.enumerated()), id: \.element.id) { idx, item in
+                  HStack(spacing: 12) {
+                    Button { model.playFromList(model.downloads.map(\.song), startIndex: idx) } label: {
+                      HStack(spacing: 12) {
+                        CoverImage(url: item.song.cover, size: 50, radius: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                          Text(item.song.name).foregroundStyle(model.selected?.id == item.song.id ? model.palette.accent : .white).lineLimit(1)
+                          Text("\(item.song.artists) · \(item.quality.label)").font(.caption).foregroundStyle(Color(hex: 0x9B95A6)).lineLimit(1)
+                        }
+                        Spacer()
+                      }
+                    }
+                    Button { model.deleteDownload(item) } label: {
+                      Image(systemName: "trash").foregroundStyle(Color(hex: 0xB88B98))
+                    }
+                  }
+                  .padding(10)
+                  .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                }
+              }
+              .padding(.horizontal, 12)
+            }
+          }
+        }
+        .padding(.bottom, bottomPad)
+      }
+    }
+  }
+}
+
+struct SongListOrEmpty: View {
+  let songs: [Song]
+  let showIndex: Bool
+  let empty: String
+  @ObservedObject var model: Player
+
+  var body: some View {
+    if songs.isEmpty {
+      EmptyNotice(text: empty)
+    } else {
+      LazyVStack(spacing: 2) {
+        ForEach(Array(songs.enumerated()), id: \.offset) { idx, song in
+          TrackRow(song: song, index: idx, list: songs, showIndex: showIndex, model: model)
+        }
+      }
+      .padding(.horizontal, 8)
+    }
+  }
+}
+
+struct EmptyNotice: View {
+  let text: String
+  var body: some View {
+    Text(text).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 96)
+  }
+}
+
+struct TrackRow: View {
+  let song: Song
+  let index: Int
+  let list: [Song]
+  let showIndex: Bool
+  @ObservedObject var model: Player
+
+  var body: some View {
+    let active = model.selected?.id == song.id
+    HStack(spacing: 10) {
+      Button { model.playFromList(list, startIndex: index) } label: {
+        HStack(spacing: 10) {
+          if showIndex {
+            if active {
+              Image(systemName: "waveform").foregroundStyle(model.palette.accent).frame(width: 22)
+            } else {
+              Text("\(index + 1)").font(.caption).foregroundStyle(.secondary).frame(width: 22)
+            }
+          }
+          CoverImage(url: song.cover, size: 48, radius: 10)
+          VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+              Text(song.name)
+                .font(.subheadline.weight(active ? .bold : .medium))
+                .foregroundStyle(active ? model.palette.accent : .white)
+                .lineLimit(1)
+              if model.findDownload(song.id) != nil {
+                Image(systemName: "checkmark.circle.fill").font(.caption2).foregroundStyle(.green)
+              }
+            }
+            Text(song.album.isEmpty ? song.artists : "\(song.artists) · \(song.album)")
+              .font(.caption)
+              .foregroundStyle(Color(hex: 0x9B95A6))
+              .lineLimit(1)
+          }
+          Spacer()
+        }
+      }
+      Button { model.enqueueNext(song) } label: {
+        Image(systemName: "plus.circle").foregroundStyle(.secondary)
+      }
+      Button { model.toggleLike(song) } label: {
+        Image(systemName: model.isLiked(song.id) ? "heart.fill" : "heart")
+          .foregroundStyle(model.isLiked(song.id) ? model.palette.accent : .secondary)
+      }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 7)
+    .background(active ? Color.white.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+  }
+}
+
+struct CoverImage: View {
+  let url: URL?
+  let size: CGFloat
+  let radius: CGFloat
+
+  var body: some View {
+    AsyncImage(url: url) { image in
+      image.resizable().scaledToFill()
+    } placeholder: {
+      Color.white.opacity(0.1)
+    }
+    .frame(width: size, height: size)
+    .clipShape(RoundedRectangle(cornerRadius: radius))
+  }
+}
+
+struct FloatingMiniPlayer: View {
+  @ObservedObject var model: Player
+
+  var body: some View {
+    if let song = model.selected {
+      let progress = min(1, max(0, model.elapsed / max(1, model.duration)))
+      VStack(spacing: 0) {
+        HStack(spacing: 10) {
+          Button { model.expanded = true } label: {
+            HStack(spacing: 10) {
+              CoverImage(url: song.cover, size: 44, radius: 10)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(song.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                Text(song.artists).font(.caption).foregroundStyle(Color(hex: 0xCBC5D6)).lineLimit(1)
+              }
+              Spacer()
+            }
+          }
+          Button { model.toggleLike(song) } label: {
+            Image(systemName: model.isLiked(song.id) ? "heart.fill" : "heart")
+              .foregroundStyle(model.isLiked(song.id) ? model.palette.accent : .white)
+              .frame(width: 32, height: 32)
+          }
+          Button { model.togglePlay() } label: {
+            Image(systemName: model.playing ? "pause.fill" : "play.fill")
+              .foregroundStyle(.white)
+              .frame(width: 36, height: 36)
+              .background(Color.white.opacity(0.16), in: Circle())
+          }
+          Button { model.stepTrack(1) } label: {
+            Image(systemName: "forward.end.fill").foregroundStyle(.white).frame(width: 32, height: 32)
+          }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 59)
+
+        GeometryReader { geo in
+          ZStack(alignment: .leading) {
+            Capsule().fill(Color.white.opacity(0.15))
+            Capsule().fill(model.palette.accent).frame(width: geo.size.width * progress)
+          }
+        }
+        .frame(height: 2.5)
+        .padding(.horizontal, 14)
+      }
+      .frame(height: 62)
+      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+      .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+    }
+  }
+}
+
+struct FloatingGlassDock: View {
+  @ObservedObject var model: Player
+  let namespace: Namespace.ID
+
+  private let items: [(Int, String, String)] = [
+    (0, "首页", "house.fill"),
+    (1, "搜索", "magnifyingglass"),
+    (2, "音乐库", "music.note.list")
+  ]
+
+  var body: some View {
+    HStack(spacing: 4) {
+      ForEach(items, id: \.0) { idx, title, icon in
+        let active = model.activeTab == idx
+        Button {
+          withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+            model.activeTab = idx
+            model.activePlaylist = nil
+            model.activeArtist = nil
+          }
+        } label: {
+          ZStack {
+            if active {
+              Capsule()
+                .fill(Color.white.opacity(0.18))
+                .matchedGeometryEffect(id: "dockPill", in: namespace)
+            }
+            VStack(spacing: 3) {
+              Image(systemName: icon)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(active ? model.palette.accent : Color(hex: 0xCFC9DA))
+              Text(title)
+                .font(.system(size: 10, weight: active ? .bold : .medium))
+                .foregroundStyle(active ? .white : Color(hex: 0xB5AFC1))
+            }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }
+    }
+    .padding(6)
+    .frame(height: 62)
+    .background(.ultraThinMaterial, in: Capsule())
+    .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.9))
+  }
+}
+
+struct NowPlayingStage: View {
+  @ObservedObject var model: Player
+  let isSplitPane: Bool
+  @State private var dragging = false
+  @State private var dragValue = 0.0
+
+  var body: some View {
+    let elapsedMs = Int64((dragging ? dragValue : model.elapsed) * 1000)
+    let activeIdx = Catalog.activeLyricIndex(model.lyricLines, elapsedMs: elapsedMs)
+
+    ZStack {
+      LinearGradient(
+        colors: [model.palette.glowTop, model.palette.glowMid, Color(hex: 0x0A090E)],
+        startPoint: .top,
+        endPoint: .bottom
+      )
+      .ignoresSafeArea()
+
+      VStack(spacing: 14) {
+        HStack {
+          if !isSplitPane {
+            Button { model.expanded = false } label: {
+              Image(systemName: "chevron.down")
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .background(.ultraThinMaterial, in: Circle())
+            }
+          } else {
+            Spacer().frame(width: 38)
+          }
+          Spacer()
+          HStack(spacing: 4) {
+            ForEach([(false, "封面"), (true, "歌词")], id: \.0) { isLyric, label in
+              Button {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { model.lyricsMode = isLyric }
+              } label: {
+                Text(label)
+                  .font(.footnote.bold())
+                  .foregroundStyle(model.lyricsMode == isLyric ? Color(hex: 0x141018) : .white)
+                  .padding(.horizontal, 16)
+                  .padding(.vertical, 6)
+                  .background(model.lyricsMode == isLyric ? Color.white : Color.clear, in: Capsule())
+              }
+            }
+          }
+          .padding(4)
+          .background(.ultraThinMaterial, in: Capsule())
+          Spacer()
+          Button { model.queueSheetOpen = true } label: {
+            Image(systemName: "list.bullet")
+              .foregroundStyle(.white)
+              .frame(width: 38, height: 38)
+              .background(.ultraThinMaterial, in: Circle())
+          }
+        }
+
+        if let song = model.selected {
+          if !model.lyricsMode {
+            Spacer()
+            CoverImage(url: song.largeCover, size: isSplitPane ? 240 : 290, radius: 24)
+              .scaleEffect(model.playing ? 1.0 : 0.91)
+              .animation(.spring(response: 0.45, dampingFraction: 0.72), value: model.playing)
+              .shadow(color: .black.opacity(0.5), radius: 28, y: 14)
+              .onTapGesture { model.lyricsMode = true }
+            Spacer()
+
+            HStack(spacing: 10) {
+              VStack(alignment: .leading, spacing: 3) {
+                Text(song.name).font(.title3.bold()).foregroundStyle(.white).lineLimit(1)
+                Button {
+                  if song.primaryArtistId > 0 {
+                    if !isSplitPane { model.expanded = false }
+                    model.openArtist(id: song.primaryArtistId, fallbackName: song.artists)
+                  }
+                } label: {
+                  Text(song.artists).font(.subheadline).foregroundStyle(Color(hex: 0xD4CEE0)).lineLimit(1)
+                }
+              }
+              Spacer()
+              Button { model.downloadSong(song) } label: {
+                if model.downloadingIds.contains(song.id) {
+                  ProgressView().tint(model.palette.accent).frame(width: 40, height: 40)
+                } else {
+                  Image(systemName: model.findDownload(song.id) != nil ? "checkmark.circle.fill" : "arrow.down.circle")
+                    .font(.title3)
+                    .foregroundStyle(model.findDownload(song.id) != nil ? .green : .white)
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
+                }
+              }
+              Button { model.toggleLike(song) } label: {
+                Image(systemName: model.isLiked(song.id) ? "heart.fill" : "heart")
+                  .font(.title3)
+                  .foregroundStyle(model.isLiked(song.id) ? model.palette.accent : .white)
+                  .frame(width: 40, height: 40)
+                  .background(.ultraThinMaterial, in: Circle())
+              }
+            }
+
+            HStack(spacing: 8) {
+              Button {
+                let all = AudioQuality.allCases
+                if let i = all.firstIndex(of: model.playQuality) {
+                  model.setPlayQuality(all[(i + 1) % all.count])
+                }
+              } label: {
+                Text(model.isLocalPlayback ? "本地 · \(model.actualQuality.label)" : model.actualQuality.label)
+                  .font(.caption2.bold())
+                  .foregroundStyle(model.palette.accent)
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 4)
+                  .background(Color.white.opacity(0.14), in: Capsule())
+              }
+              if model.isTrialStream {
+                Text("试听片段")
+                  .font(.caption2.bold())
+                  .foregroundStyle(.orange)
+                  .padding(.horizontal, 9)
+                  .padding(.vertical, 4)
+                  .background(Color.orange.opacity(0.18), in: Capsule())
+              }
+              Button { model.lyricsMode = true } label: {
+                Text(model.activeLyricSource == "amll" ? "AMLL 逐字" : "网易云歌词")
+                  .font(.caption2)
+                  .foregroundStyle(Color(hex: 0xC6C0D2))
+                  .padding(.horizontal, 9)
+                  .padding(.vertical, 4)
+                  .background(Color.white.opacity(0.1), in: Capsule())
+              }
+              Spacer()
+            }
+
+            Button { model.lyricsMode = true } label: {
+              VStack(alignment: .leading, spacing: 3) {
+                Text(
+                  model.lyricsLoading ? "正在同步歌词…" :
+                  (model.lyricsSynced && !model.lyricLines.isEmpty ? model.lyricLines[max(0, activeIdx)].text : (model.plainLyric.components(separatedBy: .newlines).first ?? "点击查看歌词"))
+                )
+                  .font(.subheadline.weight(.medium))
+                  .foregroundStyle(.white)
+                  .lineLimit(1)
+                if model.showTranslation && activeIdx >= 0 && activeIdx < model.lyricLines.count && !model.lyricLines[activeIdx].translation.isEmpty {
+                  Text(model.lyricLines[activeIdx].translation)
+                    .font(.caption)
+                    .foregroundStyle(model.palette.accent)
+                    .lineLimit(1)
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 14)
+              .padding(.vertical, 10)
+              .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+          } else {
+            HStack(spacing: 10) {
+              CoverImage(url: song.cover, size: 40, radius: 10)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(song.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                Text(song.artists).font(.caption).foregroundStyle(Color(hex: 0xCBC5D6)).lineLimit(1)
+              }
+              Spacer()
+              Button(model.lyricSourcePref == .auto ? (model.activeLyricSource == "amll" ? "AMLL" : "自动") : "网易云") {
+                model.setLyricSource(model.lyricSourcePref == .auto ? .netease : .auto)
+              }
+              .font(.caption2.bold())
+              .foregroundStyle(model.activeLyricSource == "amll" ? Color(hex: 0x141018) : .white)
+              .padding(.horizontal, 9)
+              .padding(.vertical, 5)
+              .background(model.activeLyricSource == "amll" ? model.palette.accent : Color.white.opacity(0.16), in: Capsule())
+
+              Button("译") { model.toggleTranslation() }
+                .font(.caption2.bold())
+                .foregroundStyle(model.showTranslation ? Color(hex: 0x141018) : .white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(model.showTranslation ? model.palette.accent : Color.white.opacity(0.16), in: Capsule())
+
+              Button("音") { model.toggleRomanization() }
+                .font(.caption2.bold())
+                .foregroundStyle(model.showRomanization ? Color(hex: 0x141018) : .white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(model.showRomanization ? model.palette.accent : Color.white.opacity(0.16), in: Capsule())
+            }
+
+            if model.lyricsLoading {
+              ProgressView().tint(model.palette.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.lyricsSynced && !model.lyricLines.isEmpty {
+              ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                  LazyVStack(spacing: 18) {
+                    ForEach(Array(model.lyricLines.enumerated()), id: \.element.id) { idx, line in
+                      let isCurrent = idx == activeIdx
+                      let right = line.agent == "v2"
+                      VStack(alignment: right ? .trailing : .leading, spacing: 4) {
+                        if isCurrent && !line.words.isEmpty {
+                          wordHighlightedText(line.words, elapsedMs: elapsedMs)
+                            .font(.title3.bold())
+                            .multilineTextAlignment(right ? .trailing : .leading)
+                        } else {
+                          Text(line.text)
+                            .font(isCurrent ? .title3.bold() : .body.weight(.medium))
+                            .foregroundStyle(isCurrent ? .white : .white.opacity(0.48))
+                            .multilineTextAlignment(right ? .trailing : .leading)
+                        }
+                        if model.showRomanization && !line.romanization.isEmpty {
+                          Text(line.romanization)
+                            .font(.caption)
+                            .foregroundStyle(isCurrent ? Color(hex: 0xC8C2D8) : .white.opacity(0.32))
+                        }
+                        if model.showTranslation && !line.translation.isEmpty {
+                          Text(line.translation)
+                            .font(isCurrent ? .subheadline : .caption)
+                            .foregroundStyle(isCurrent ? model.palette.accent : .white.opacity(0.36))
+                        }
+                      }
+                      .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
+                      .id(idx)
+                      .onTapGesture { model.seek(Double(line.timeMs) / 1000.0) }
+                    }
+                  }
+                  .padding(.vertical, 56)
+                }
+                .onChange(of: activeIdx) { _, newValue in
+                  if newValue >= 0 {
+                    withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(newValue, anchor: .center) }
+                  }
+                }
+              }
+            } else {
+              ScrollView {
+                Text(model.plainLyric.isEmpty ? "暂无歌词" : model.plainLyric)
+                  .font(.body)
+                  .foregroundStyle(Color(hex: 0xEAE6F2))
+                  .lineSpacing(10)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.vertical, 24)
+              }
+            }
+          }
+
+          VStack(spacing: 4) {
+            Slider(
+              value: Binding(
+                get: { dragging ? dragValue : model.elapsed },
+                set: { dragValue = $0 }
+              ),
+              in: 0...max(1, model.duration),
+              onEditingChanged: { editing in
+                dragging = editing
+                if !editing { model.seek(dragValue) }
+              }
+            )
+            .tint(model.palette.accent)
+            HStack {
+              Text(Catalog.formatTime(dragging ? dragValue : model.elapsed)).font(.caption2).foregroundStyle(.secondary)
+              Spacer()
+              Text(Catalog.formatTime(model.duration)).font(.caption2).foregroundStyle(.secondary)
+            }
+          }
+
+          HStack {
+            Button { model.cyclePlayMode() } label: {
+              Image(systemName: playModeIcon)
+                .font(.title3)
+                .foregroundStyle(model.playMode == .loop && !model.heartbeatActive ? Color(hex: 0xC4BED0) : model.palette.accent)
+            }
+            Spacer()
+            Button { model.stepTrack(-1) } label: {
+              Image(systemName: "backward.end.fill").font(.title).foregroundStyle(.white)
+            }
+            Spacer()
+            Button { model.togglePlay() } label: {
+              Image(systemName: model.playing ? "pause.fill" : "play.fill")
+                .font(.title)
+                .foregroundStyle(Color(hex: 0x141018))
+                .frame(width: 66, height: 66)
+                .background(Color.white, in: Circle())
+            }
+            Spacer()
+            Button { model.stepTrack(1) } label: {
+              Image(systemName: "forward.end.fill").font(.title).foregroundStyle(.white)
+            }
+            Spacer()
+            Button { model.lyricsMode.toggle() } label: {
+              Image(systemName: "quote.bubble")
+                .font(.title3)
+                .foregroundStyle(model.lyricsMode ? model.palette.accent : Color(hex: 0xC4BED0))
+            }
+          }
+          .padding(.horizontal, 8)
+        } else {
+          Spacer()
+          Text("选择一首喜欢的歌开始播放").foregroundStyle(.secondary)
+          Spacer()
+        }
+      }
+      .padding(.horizontal, 20)
+      .padding(.vertical, 12)
+    }
+    .sheet(isPresented: $model.queueSheetOpen) {
+      NavigationStack {
+        List {
+          ForEach(Array(model.queue.enumerated()), id: \.offset) { idx, song in
+            HStack {
+              TrackRow(song: song, index: idx, list: model.queue, showIndex: true, model: model)
+              if idx != model.currentIndex {
+                Button { model.removeQueueAt(idx) } label: {
+                  Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary)
+                }
+              }
+            }
+            .listRowBackground(Color.clear)
+          }
+        }
+        .listStyle(.plain)
+        .navigationTitle("播放队列 · \(model.queue.count) 首")
+        .navigationBarTitleDisplayMode(.inline)
+      }
+      .presentationDetents([.medium, .large])
+      .presentationDragIndicator(.visible)
     }
   }
 
-  private func artwork(_ song: Song, _ dimension: CGFloat) -> some View {
-    AsyncImage(url: song.cover) { image in image.resizable().scaledToFill() }
-      placeholder: { Color.secondary.opacity(0.1) }
-      .frame(width: dimension, height: dimension).clipShape(RoundedRectangle(cornerRadius: dimension / 7))
+  private var playModeIcon: String {
+    switch model.playMode {
+    case .sequential: return "text.line.first.and.arrowtriangle.forward"
+    case .loop: return "repeat"
+    case .repeatOne: return "repeat.1"
+    case .shuffle: return "shuffle"
+    }
   }
 
-  private var playButton: some View {
-    Button(action: model.toggle) { Image(systemName: model.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44) }
-      .accessibilityLabel(model.playing ? "暂停" : "播放")
+  private func wordHighlightedText(_ words: [LyricWord], elapsedMs: Int64) -> Text {
+    words.reduce(Text("")) { acc, word in
+      acc + Text(word.text).foregroundColor(elapsedMs >= word.startMs ? .white : .white.opacity(0.45))
+    }
   }
+}
 
-  private func details(_ song: Song) -> some View {
-    VStack(spacing: 14) {
-      artwork(song, 144)
-      Text(song.name).font(.title2.bold()).lineLimit(2)
-      Text(song.artists).foregroundStyle(.secondary)
-      ScrollView { Text(model.lyrics).lineSpacing(10).multilineTextAlignment(.center) }.id(song.id)
-      Slider(value: Binding(get: { model.elapsed }, set: model.seek), in: 0...max(1, model.duration))
-      HStack(spacing: 40) {
-        Button { model.move(-1) } label: { Image(systemName: "backward.end.fill") }.accessibilityLabel("上一首")
-        playButton
-        Button { model.move(1) } label: { Image(systemName: "forward.end.fill") }.accessibilityLabel("下一首")
-      }.font(.title2)
-    }.padding(24).frame(maxWidth: .infinity)
+struct QrLoginSheet: View {
+  @ObservedObject var model: Player
+
+  var body: some View {
+    VStack(spacing: 18) {
+      Text("扫码登录网易云音乐").font(.title3.bold()).foregroundStyle(.white)
+      ZStack {
+        RoundedRectangle(cornerRadius: 20).fill(Color.white).frame(width: 216, height: 216)
+        if !model.qrUrl.isEmpty, let img = QrCodeRenderer.render(model.qrUrl) {
+          Image(uiImage: img)
+            .interpolation(.none)
+            .resizable()
+            .frame(width: 192, height: 192)
+        } else {
+          ProgressView().tint(model.palette.accent)
+        }
+      }
+      Text(model.qrStatus).font(.subheadline).foregroundStyle(Color(hex: 0xEAE6F2)).multilineTextAlignment(.center)
+      if model.qrExpired {
+        Button("刷新二维码") { model.openQrLogin() }
+          .buttonStyle(.borderedProminent)
+      }
+    }
+    .padding(24)
+  }
+}
+
+struct SettingsSheet: View {
+  @ObservedObject var model: Player
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("账号") {
+          HStack {
+            VStack(alignment: .leading) {
+              Text(model.account?.nickname ?? "未登录（游客模式）").font(.headline)
+              Text(model.account != nil ? "已登录网易云账号" : "扫码同步每日推荐、歌单与红心")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if model.account != nil {
+              Button("退出", role: .destructive) { model.logout() }
+            } else {
+              Button("扫码登录") { model.openQrLogin() }
+            }
+          }
+        }
+        Section("音质设置") {
+          Picker("默认播放音质", selection: Binding(get: { model.playQuality }, set: { model.setPlayQuality($0) })) {
+            ForEach(AudioQuality.allCases, id: \.self) { q in Text(q.label).tag(q) }
+          }
+          Picker("默认下载音质", selection: Binding(get: { model.downloadQuality }, set: { model.setDownloadQuality($0) })) {
+            ForEach(AudioQuality.allCases, id: \.self) { q in Text(q.label).tag(q) }
+          }
+        }
+        Section("歌词设置") {
+          Picker("歌词来源", selection: Binding(get: { model.lyricSourcePref }, set: { model.setLyricSource($0) })) {
+            ForEach(LyricSourcePref.allCases, id: \.self) { s in Text(s.label).tag(s) }
+          }
+          Toggle("显示译文", isOn: Binding(get: { model.showTranslation }, set: { _ in model.toggleTranslation() }))
+          Toggle("显示罗马音", isOn: Binding(get: { model.showRomanization }, set: { _ in model.toggleRomanization() }))
+        }
+      }
+      .navigationTitle("设置与账号")
+      .navigationBarTitleDisplayMode(.inline)
+    }
   }
 }

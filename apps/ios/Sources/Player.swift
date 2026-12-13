@@ -1,42 +1,179 @@
 import AVFoundation
 import MediaPlayer
 import SwiftUI
+import UIKit
 
 @MainActor
 final class Player: ObservableObject {
+  let store = LocalStore()
+
+  // Navigation
+  @Published var activeTab = 0
+  @Published var homeFilter = 0
+  @Published var librarySegment = 0
+  @Published var searchKind: SearchKind = .tracks
+
+  // Account & QR
+  @Published var account: AccountInfo?
+  @Published var qrOpen = false
+  @Published var qrUrl = ""
+  @Published var qrStatus = "正在生成登录二维码…"
+  @Published var qrExpired = false
+  @Published var settingsOpen = false
+  @Published var dailySongs: [Song] = []
+  @Published var userPlaylists: [PlaylistSummary] = []
+  @Published var heartbeatActive = false
+
+  // Discovery, Playlist & Artist
+  @Published var homeLoading = true
+  @Published var homeError = ""
+  @Published var recommendedPlaylists: [PlaylistSummary] = []
+  @Published var topCharts: [PlaylistSummary] = []
+  @Published var newSongs: [Song] = []
+  @Published var activePlaylist: PlaylistDetail?
+  @Published var playlistLoading = false
+  @Published var activeArtist: ArtistDetail?
+  @Published var artistLoading = false
+
+  // Search
   @Published var query = ""
-  @Published var results: [Song] = []
+  @Published var songResults: [Song] = []
+  @Published var artistResults: [ArtistRef] = []
+  @Published var playlistResults: [PlaylistSummary] = []
+  @Published var searching = false
+  @Published var searchMessage = ""
+  @Published var recentQueries = ["周杰伦", "陈奕迅", "林俊杰", "Taylor Swift"]
+
+  // Playback & Queue
+  @Published var queue: [Song] = []
+  @Published var currentIndex = -1
   @Published var selected: Song?
-  @Published var message = "搜索歌曲或艺人"
-  @Published var lyrics = ""
   @Published var playing = false
   @Published var elapsed = 0.0
-  @Published var duration = 0.0
+  @Published var duration = 1.0
+  @Published var playMode: PlayMode = .loop
+  @Published var playQuality: AudioQuality = .exhigh
+  @Published var actualQuality: AudioQuality = .exhigh
+  @Published var isTrialStream = false
+  @Published var isLocalPlayback = false
+  @Published var downloadQuality: AudioQuality = .lossless
+  @Published var downloadingIds: Set<Int64> = []
+  @Published var banner = ""
+
+  // Lyrics & Theme
+  @Published var expanded = false
+  @Published var lyricsMode = false
+  @Published var queueSheetOpen = false
+  @Published var lyricSourcePref: LyricSourcePref = .auto
+  @Published var activeLyricSource = "netease"
+  @Published var showTranslation = true
+  @Published var showRomanization = false
+  @Published var lyricLines: [LyricLine] = []
+  @Published var plainLyric = ""
+  @Published var lyricsSynced = false
+  @Published var lyricsLoading = false
+  @Published var palette: CoverPalette = .defaultPalette
+
+  // Library
+  @Published var recentTracks: [Song] = []
+  @Published var likedIds: Set<Int64> = []
+  @Published var likedSongs: [Song] = []
+  @Published var downloads: [DownloadedItem] = []
+
   private let audio = AVPlayer()
-  private var queue: [Song] = []
-  private var index = 0
-  private var loading: Task<Void, Never>?
-  private var searching: Task<Void, Never>?
+  private var loadingTask: Task<Void, Never>?
+  private var lyricTask: Task<Void, Never>?
+  private var themeTask: Task<Void, Never>?
+  private var searchTask: Task<Void, Never>?
+  private var qrTask: Task<Void, Never>?
+  private var bannerTask: Task<Void, Never>?
   private var clock: Any?
-  private var ended: NSObjectProtocol?
-  private var state: NSKeyValueObservation?
-  private var failed: NSKeyValueObservation?
+  private var endedObserver: NSObjectProtocol?
+  private var interruptionObserver: NSObjectProtocol?
+  private var routeObserver: NSObjectProtocol?
+  private var statusObs: NSKeyValueObservation?
+  private var itemFailObs: NSKeyValueObservation?
+  private var currentArtwork: MPMediaItemArtwork?
 
   init() {
-    clock = audio.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
+    let prefs = store.load()
+    playQuality = prefs.playQuality
+    actualQuality = prefs.playQuality
+    downloadQuality = prefs.downloadQuality
+    lyricSourcePref = prefs.lyricSource
+    showTranslation = prefs.showTranslation
+    showRomanization = prefs.showRomanization
+    recentTracks = prefs.recentTracks
+    likedSongs = prefs.localLikedSongs
+    likedIds = Set(prefs.localLikedSongs.map(\.id))
+    downloads = prefs.downloads
+    if !prefs.cookie.isEmpty {
+      Catalog.setSessionCookie(prefs.cookie)
+      Task { await restoreAccount() }
+    }
+
+    setupAudioObservers()
+    setupRemoteCommands()
+    Task { await loadHome() }
+  }
+
+  private func setupAudioObservers() {
+    clock = audio.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) { [weak self] time in
       Task { @MainActor in
-        guard let self, let length = audio.currentItem?.duration.seconds, length.isFinite, time.seconds.isFinite else { return }
-        duration = length
-        elapsed = time.seconds
+        guard let self else { return }
+        if time.seconds.isFinite { elapsed = max(0, time.seconds) }
+        if let len = audio.currentItem?.duration.seconds, len.isFinite, len > 0 {
+          duration = len
+        }
       }
     }
-    state = audio.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+
+    statusObs = audio.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
       Task { @MainActor in
         guard let self else { return }
         playing = audio.timeControlStatus != .paused
-        updateMetadata()
+        updateNowPlayingInfo()
       }
     }
+
+    interruptionObserver = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.interruptionNotification,
+      object: AVAudioSession.sharedInstance(),
+      queue: .main
+    ) { [weak self] note in
+      Task { @MainActor in
+        guard let self,
+              let info = note.userInfo,
+              let typeRaw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeRaw)
+        else { return }
+        if type == .began {
+          audio.pause()
+        } else if type == .ended,
+                  let optRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt,
+                  AVAudioSession.InterruptionOptions(rawValue: optRaw).contains(.shouldResume) {
+          audio.play()
+        }
+      }
+    }
+
+    routeObserver = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.routeChangeNotification,
+      object: AVAudioSession.sharedInstance(),
+      queue: .main
+    ) { [weak self] note in
+      Task { @MainActor in
+        guard let self,
+              let info = note.userInfo,
+              let reasonRaw = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              AVAudioSession.RouteChangeReason(rawValue: reasonRaw) == .oldDeviceUnavailable
+        else { return }
+        audio.pause()
+      }
+    }
+  }
+
+  private func setupRemoteCommands() {
     let center = MPRemoteCommandCenter.shared()
     center.playCommand.addTarget { [weak self] _ in
       Task { @MainActor in self?.audio.play() }
@@ -46,108 +183,497 @@ final class Player: ObservableObject {
       Task { @MainActor in self?.audio.pause() }
       return .success
     }
+    center.togglePlayPauseCommand.addTarget { [weak self] _ in
+      Task { @MainActor in self?.togglePlay() }
+      return .success
+    }
     center.nextTrackCommand.addTarget { [weak self] _ in
-      Task { @MainActor in self?.move(1) }
+      Task { @MainActor in self?.stepTrack(1) }
       return .success
     }
     center.previousTrackCommand.addTarget { [weak self] _ in
-      Task { @MainActor in self?.move(-1) }
+      Task { @MainActor in self?.stepTrack(-1) }
+      return .success
+    }
+    center.changePlaybackPositionCommand.addTarget { [weak self] event in
+      guard let pos = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+      Task { @MainActor in self?.seek(pos.positionTime) }
       return .success
     }
   }
 
-  func search() {
-    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !term.isEmpty else { return }
-    searching?.cancel()
-    message = "正在搜索…"
-    searching = Task {
-      do {
-        let songs = try await Catalog.search(term)
-        try Task.checkCancellation()
-        results = songs
-        message = songs.isEmpty ? "没有相关歌曲" : ""
-      } catch {
-        if !Task.isCancelled { message = "搜索失败，请检查网络" }
+  func showBanner(_ text: String) {
+    banner = text
+    bannerTask?.cancel()
+    bannerTask = Task {
+      try? await Task.sleep(nanoseconds: 2_400_000_000)
+      if !Task.isCancelled { banner = "" }
+    }
+  }
+
+  func loadHome() async {
+    homeLoading = true
+    homeError = ""
+    async let playlists = (try? Catalog.fetchRecommendedPlaylists(limit: 12)) ?? []
+    async let charts = (try? Catalog.fetchTopCharts(limit: 8)) ?? []
+    async let songs = (try? Catalog.fetchNewSongs(limit: 12)) ?? []
+    recommendedPlaylists = await playlists
+    topCharts = await charts
+    newSongs = await songs
+    if recommendedPlaylists.isEmpty && topCharts.isEmpty && newSongs.isEmpty {
+      homeError = "无法连接推荐内容，请检查网络后重试"
+    }
+    homeLoading = false
+  }
+
+  private func restoreAccount() async {
+    account = try? await Catalog.fetchAccount()
+    if let acc = account {
+      async let daily = (try? Catalog.fetchDailyRecommendations()) ?? []
+      async let pls = (try? Catalog.fetchUserPlaylists(uid: acc.id)) ?? []
+      async let likes = (try? Catalog.fetchLikedIds(uid: acc.id)) ?? []
+      dailySongs = await daily
+      userPlaylists = await pls
+      likedIds.formUnion(await likes)
+    }
+  }
+
+  func openQrLogin() {
+    settingsOpen = false
+    qrOpen = true
+    qrExpired = false
+    qrUrl = ""
+    qrStatus = "正在生成登录二维码…"
+    qrTask?.cancel()
+    qrTask = Task {
+      guard let key = try? await Catalog.createQrKey(), !key.isEmpty else {
+        qrStatus = "获取二维码失败，请重试"
+        qrExpired = true
+        return
+      }
+      qrUrl = Catalog.qrLoginUrl(key)
+      qrStatus = "请用网易云音乐 App 扫码登录"
+      while !Task.isCancelled && qrOpen {
+        try? await Task.sleep(nanoseconds: 2_200_000_000)
+        guard let res = try? await Catalog.checkQrLogin(key) else { continue }
+        if res.status == "scanned" {
+          qrStatus = res.nickname.isEmpty ? "已扫码，请在手机确认" : "已扫码（\(res.nickname)），请在手机确认"
+        } else if res.status == "expired" {
+          qrStatus = "二维码已过期，点击刷新"
+          qrExpired = true
+          break
+        } else if res.status == "authorized" {
+          if !res.cookie.isEmpty {
+            Catalog.setSessionCookie(res.cookie)
+            store.saveCookie(res.cookie)
+          }
+          qrOpen = false
+          await restoreAccount()
+          showBanner(account.map { "欢迎回来，\($0.nickname)" } ?? "登录成功")
+          break
+        }
       }
     }
   }
 
-  func toggle() {
-    if audio.currentItem == nil || audio.currentItem?.status == .failed { start(index) }
-    else if playing { audio.pause() }
+  func closeQrLogin() {
+    qrTask?.cancel()
+    qrOpen = false
+  }
+
+  func logout() {
+    Catalog.setSessionCookie("")
+    store.saveCookie("")
+    account = nil
+    dailySongs = []
+    userPlaylists = []
+    heartbeatActive = false
+    settingsOpen = false
+    showBanner("已退出登录")
+  }
+
+  func startHeartbeat() {
+    guard account != nil else {
+      showBanner("请先扫码登录以使用心动模式")
+      openQrLogin()
+      return
+    }
+    guard let likedPid = userPlaylists.first(where: { $0.group == "liked" })?.id,
+          let seed = selected?.id ?? likedIds.first ?? dailySongs.first?.id
     else {
+      showBanner("请先收藏至少一首喜欢的歌曲")
+      return
+    }
+    showBanner("正在开启心动模式…")
+    Task {
+      let tracks = (try? await Catalog.fetchHeartbeatTracks(seedSongId: seed, likedPlaylistId: likedPid)) ?? []
+      if tracks.isEmpty {
+        showBanner("暂时无法获取心动推荐")
+      } else {
+        heartbeatActive = true
+        playMode = .loop
+        playFromList(tracks, startIndex: 0, keepHeartbeat: true)
+        showBanner("心动模式已开启 · \(tracks.count) 首")
+      }
+    }
+  }
+
+  func openPlaylist(_ summary: PlaylistSummary) {
+    activeArtist = nil
+    playlistLoading = true
+    activePlaylist = PlaylistDetail(id: summary.id, name: summary.name, cover: summary.cover, description: summary.subtitle, tracks: [])
+    Task {
+      if let detail = try? await Catalog.fetchPlaylistDetail(id: summary.id) {
+        activePlaylist = detail
+      }
+      playlistLoading = false
+    }
+  }
+
+  func openDailyPlaylist() {
+    guard !dailySongs.isEmpty else {
+      showBanner("暂无每日推荐")
+      return
+    }
+    activeArtist = nil
+    playlistLoading = false
+    activePlaylist = PlaylistDetail(id: -100, name: "每日歌曲推荐", cover: dailySongs.first?.cover, description: "根据你的音乐口味每日更新", tracks: dailySongs)
+  }
+
+  func openArtist(id: Int64, fallbackName: String = "艺人主页", fallbackCover: URL? = nil) {
+    guard id > 0 else { return }
+    activePlaylist = nil
+    artistLoading = true
+    activeArtist = ArtistDetail(id: id, name: fallbackName, cover: fallbackCover, description: "", songs: [])
+    Task {
+      if let detail = try? await Catalog.fetchArtistDetail(id: id) {
+        activeArtist = detail
+      }
+      artistLoading = false
+    }
+  }
+
+  func runSearch(_ keyword: String? = nil) {
+    let term = (keyword ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !term.isEmpty else { return }
+    query = term
+    recentQueries = Array(([term] + recentQueries.filter { $0 != term }).prefix(8))
+    searchTask?.cancel()
+    searching = true
+    searchMessage = ""
+    searchTask = Task {
+      do {
+        switch searchKind {
+        case .tracks:
+          let res = try await Catalog.searchSongs(term)
+          try Task.checkCancellation()
+          songResults = res
+          searchMessage = res.isEmpty ? "没有找到相关歌曲" : ""
+        case .artists:
+          let res = try await Catalog.searchArtists(term)
+          try Task.checkCancellation()
+          artistResults = res
+          searchMessage = res.isEmpty ? "没有找到相关艺人" : ""
+        case .playlists:
+          let res = try await Catalog.searchPlaylists(term)
+          try Task.checkCancellation()
+          playlistResults = res
+          searchMessage = res.isEmpty ? "没有找到相关歌单" : ""
+        }
+      } catch {
+        if !Task.isCancelled { searchMessage = "搜索失败，请检查网络" }
+      }
+      if !Task.isCancelled { searching = false }
+    }
+  }
+
+  func isLiked(_ id: Int64) -> Bool { likedIds.contains(id) }
+
+  func toggleLike(_ song: Song) {
+    let willLike = !isLiked(song.id)
+    if willLike {
+      likedIds.insert(song.id)
+      likedSongs = [song] + likedSongs.filter { $0.id != song.id }
+      showBanner(account != nil ? "已同步红心到云端" : "已加入本机红心")
+    } else {
+      likedIds.remove(song.id)
+      likedSongs.removeAll { $0.id == song.id }
+      showBanner("已取消喜欢")
+    }
+    store.saveLocalLiked(likedSongs)
+    if account != nil {
+      Task { await Catalog.setCloudLiked(songId: song.id, liked: willLike) }
+    }
+  }
+
+  func findDownload(_ id: Int64) -> DownloadedItem? { downloads.first { $0.song.id == id } }
+
+  func downloadSong(_ song: Song) {
+    if findDownload(song.id) != nil {
+      showBanner("该歌曲已离线下载")
+      return
+    }
+    guard !downloadingIds.contains(song.id) else { return }
+    downloadingIds.insert(song.id)
+    showBanner("开始下载（\(downloadQuality.label)）…")
+    Task {
+      defer { downloadingIds.remove(song.id) }
+      guard let resolved = await Catalog.resolveStream(id: song.id, quality: downloadQuality) else {
+        showBanner("暂无可下载音源")
+        return
+      }
+      do {
+        let item = try await store.downloadTrack(song: song, url: resolved.url, quality: resolved.quality)
+        downloads = [item] + downloads.filter { $0.song.id != song.id }
+        store.saveDownloads(downloads)
+        showBanner("下载完成 · \(item.quality.label)")
+      } catch {
+        showBanner("下载失败，请检查网络")
+      }
+    }
+  }
+
+  func deleteDownload(_ item: DownloadedItem) {
+    store.deleteDownload(item)
+    downloads.removeAll { $0.song.id == item.song.id }
+    store.saveDownloads(downloads)
+    showBanner("已删除本地下载")
+  }
+
+  func enqueueNext(_ song: Song) {
+    if queue.isEmpty {
+      playFromList([song], startIndex: 0)
+      return
+    }
+    let idx = min(max(0, currentIndex + 1), queue.count)
+    queue.insert(song, at: idx)
+    showBanner("已加入下一首：\(song.name)")
+  }
+
+  func removeQueueAt(_ idx: Int) {
+    guard queue.indices.contains(idx), idx != currentIndex else { return }
+    queue.remove(at: idx)
+    if idx < currentIndex { currentIndex -= 1 }
+  }
+
+  func cyclePlayMode() {
+    if heartbeatActive {
+      showBanner("心动模式下锁定列表循环")
+      return
+    }
+    let all = PlayMode.allCases
+    if let idx = all.firstIndex(of: playMode) {
+      playMode = all[(idx + 1) % all.count]
+      showBanner("播放方式：\(playMode.rawValue)")
+    }
+  }
+
+  func setPlayQuality(_ quality: AudioQuality) {
+    playQuality = quality
+    store.savePlayQuality(quality)
+    showBanner("默认播放音质：\(quality.label)")
+    if selected != nil && !isLocalPlayback && currentIndex >= 0 {
+      playAt(currentIndex, resumeSeconds: elapsed)
+    }
+  }
+
+  func setDownloadQuality(_ quality: AudioQuality) {
+    downloadQuality = quality
+    store.saveDownloadQuality(quality)
+    showBanner("默认下载音质：\(quality.label)")
+  }
+
+  func setLyricSource(_ pref: LyricSourcePref) {
+    lyricSourcePref = pref
+    store.saveLyricSource(pref)
+    showBanner("歌词来源：\(pref.label)")
+    if let song = selected { loadLyrics(for: song.id) }
+  }
+
+  func toggleTranslation() {
+    showTranslation.toggle()
+    store.saveShowTranslation(showTranslation)
+  }
+
+  func toggleRomanization() {
+    showRomanization.toggle()
+    store.saveShowRomanization(showRomanization)
+  }
+
+  func playFromList(_ songs: [Song], startIndex: Int, shuffleStart: Bool = false, keepHeartbeat: Bool = false) {
+    guard !songs.isEmpty else { return }
+    if !keepHeartbeat { heartbeatActive = false }
+    queue = songs
+    if shuffleStart {
+      playMode = .shuffle
+      playAt(Int.random(in: songs.indices))
+    } else {
+      playAt(min(max(0, startIndex), songs.count - 1))
+    }
+  }
+
+  private func nextIndex(step: Int, automatic: Bool) -> Int {
+    guard !queue.isEmpty else { return -1 }
+    if queue.count == 1 { return (automatic && playMode == .sequential) ? -1 : 0 }
+    if playMode == .shuffle && !heartbeatActive {
+      let pick = Int.random(in: queue.indices)
+      return pick == currentIndex ? (pick + 1) % queue.count : pick
+    }
+    if automatic && playMode == .sequential && !heartbeatActive {
+      let next = currentIndex + step
+      return queue.indices.contains(next) ? next : -1
+    }
+    return (currentIndex + step + queue.count) % queue.count
+  }
+
+  func stepTrack(_ delta: Int) {
+    let target = nextIndex(step: delta, automatic: false)
+    if target >= 0 { playAt(target) }
+  }
+
+  func togglePlay() {
+    if audio.currentItem == nil || audio.currentItem?.status == .failed {
+      if currentIndex >= 0 { playAt(currentIndex) }
+    } else if playing {
+      audio.pause()
+    } else {
       if duration > 0 && elapsed >= duration - 0.25 { seek(0) }
       audio.play()
     }
   }
 
   func seek(_ seconds: Double) {
-    audio.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
-    elapsed = seconds
-    updateMetadata()
+    let clamped = min(max(0, seconds), max(1, duration))
+    audio.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
+    elapsed = clamped
+    updateNowPlayingInfo()
   }
 
-  func select(_ song: Song) {
-    guard let i = results.firstIndex(where: { $0.id == song.id }) else { return }
-    queue = results
-    start(i)
+  private func loadLyrics(for songId: Int64) {
+    lyricTask?.cancel()
+    lyricsLoading = true
+    lyricTask = Task {
+      let parsed = await Catalog.fetchLyrics(id: songId, sourcePref: lyricSourcePref)
+      guard !Task.isCancelled else { return }
+      lyricLines = parsed.lines
+      plainLyric = parsed.plain
+      lyricsSynced = parsed.synced
+      activeLyricSource = parsed.source
+      lyricsLoading = false
+    }
   }
 
-  func move(_ offset: Int) { start(index + offset) }
-
-  private func updateMetadata() {
+  private func updateNowPlayingInfo() {
     guard let song = selected else { return }
-    MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-      MPMediaItemPropertyTitle: song.name, MPMediaItemPropertyArtist: song.artists,
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: song.name,
+      MPMediaItemPropertyArtist: song.artists,
+      MPMediaItemPropertyAlbumTitle: song.album,
+      MPMediaItemPropertyPlaybackDuration: max(1, duration),
       MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
       MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0
     ]
+    if let art = currentArtwork {
+      info[MPMediaItemPropertyArtwork] = art
+    }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
   }
 
-  private func start(_ i: Int) {
-    guard queue.indices.contains(i) else { return }
-    index = i
-    let song = queue[i]
+  func playAt(_ index: Int, resumeSeconds: Double = 0) {
+    guard queue.indices.contains(index) else { return }
+    currentIndex = index
+    let song = queue[index]
     selected = song
-    loading?.cancel()
-    if let ended { NotificationCenter.default.removeObserver(ended) }
-    failed = nil
-    audio.replaceCurrentItem(with: nil)
-    elapsed = 0
-    duration = 0
-    message = ""
-    lyrics = "正在加载…"
-    loading = Task {
-      do {
-        let url = try await Catalog.url(song)
-        try Task.checkCancellation()
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback)
-        try session.setActive(true)
-        let item = AVPlayerItem(url: url)
-        ended = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
-          object: item, queue: .main) { [weak self] _ in
-          Task { @MainActor in
-            if self?.audio.currentItem === item { self?.move(1) }
-          }
-        }
-        failed = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-          Task { @MainActor in
-            if self?.audio.currentItem === item && item.status == .failed { self?.message = "播放失败，请换一首试试" }
-          }
-        }
-        audio.replaceCurrentItem(with: item)
-        audio.play()
-        let text = try? await Catalog.lyrics(song)
-        try Task.checkCancellation()
-        lyrics = (text ?? "").isEmpty ? "暂无歌词" : (text ?? "")
-      } catch {
+    elapsed = resumeSeconds
+    duration = max(1, Double(song.durationMs) / 1000.0)
+    isTrialStream = false
+    isLocalPlayback = false
+    currentArtwork = nil
+    recentTracks = Array(([song] + recentTracks.filter { $0.id != song.id }).prefix(100))
+    store.saveRecent(recentTracks)
+
+    loadLyrics(for: song.id)
+    themeTask?.cancel()
+    themeTask = Task {
+      let nextPalette = await CoverThemeExtractor.extract(from: song.coverString)
+      if !Task.isCancelled {
+        withAnimation(.easeOut(duration: 0.5)) { palette = nextPalette }
+      }
+      if let coverUrl = song.cover, let (data, _) = try? await URLSession.shared.data(from: coverUrl), let img = UIImage(data: data) {
         if !Task.isCancelled {
-          message = "当前歌曲无法播放，请换一首试试"
-          lyrics = message
+          currentArtwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+          updateNowPlayingInfo()
         }
       }
+    }
+
+    loadingTask?.cancel()
+    if let endedObserver { NotificationCenter.default.removeObserver(endedObserver) }
+    itemFailObs = nil
+    audio.replaceCurrentItem(with: nil)
+
+    loadingTask = Task {
+      let streamURL: URL
+      if let offline = findDownload(song.id) {
+        let localURL = store.fileURL(for: offline)
+        if FileManager.default.fileExists(atPath: localURL.path) {
+          streamURL = localURL
+          actualQuality = offline.quality
+          isLocalPlayback = true
+        } else {
+          guard let resolved = await Catalog.resolveStream(id: song.id, quality: playQuality) else {
+            showBanner("当前歌曲暂无可播放音源")
+            return
+          }
+          streamURL = resolved.url
+          actualQuality = resolved.quality
+          isTrialStream = resolved.isTrial
+        }
+      } else {
+        guard let resolved = await Catalog.resolveStream(id: song.id, quality: playQuality) else {
+          showBanner("当前歌曲暂无可播放音源（可扫码登录）")
+          return
+        }
+        streamURL = resolved.url
+        actualQuality = resolved.quality
+        isTrialStream = resolved.isTrial
+      }
+
+      guard !Task.isCancelled else { return }
+      do {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default)
+        try session.setActive(true)
+      } catch {
+        // Continue playback attempt even if simulator audio session complains.
+      }
+
+      let item = AVPlayerItem(url: streamURL)
+      endedObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+        Task { @MainActor in
+          guard let self, self.audio.currentItem === item else { return }
+          if self.playMode == .repeatOne && !self.heartbeatActive {
+            self.seek(0)
+            self.audio.play()
+          } else {
+            let next = self.nextIndex(step: 1, automatic: true)
+            if next >= 0 { self.playAt(next) }
+          }
+        }
+      }
+      itemFailObs = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+        Task { @MainActor in
+          if self?.audio.currentItem === observed && observed.status == .failed {
+            self?.showBanner("播放遇到波动，试试切歌")
+          }
+        }
+      }
+      audio.replaceCurrentItem(with: item)
+      if resumeSeconds > 0 {
+        await audio.seek(to: CMTime(seconds: resumeSeconds, preferredTimescale: 600))
+      }
+      audio.play()
+      updateNowPlayingInfo()
     }
   }
 }
