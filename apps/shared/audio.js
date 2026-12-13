@@ -73,10 +73,35 @@ function beatGrid(samples) {
     }
   }
   if (best / energy < 0.24) return null
-  const folded = new Float32Array(period)
-  for (let i = 0; i < frames; i++) folded[i % period] += attacks[i]
-  const phase = folded.indexOf(Math.max(...folded))
-  return [period * 5, phase * 5]
+  // Refine with the phase of all strong attacks. A one-frame tempo error
+  // accumulates to seconds when extrapolating the intro to the outro.
+  const peaks = []
+  const floor = Math.sqrt(energy / frames) * 1.5
+  for (let i = 0; i < frames; i++) {
+    if (attacks[i] > floor && attacks[i] >= (attacks[i - 1] || 0) &&
+      attacks[i] > (attacks[i + 1] || 0)) peaks.push(i)
+  }
+  if (peaks.length < 5) return null
+  let coherence = 0
+  let grid = null
+  for (let ms = period * 5 - 24; ms <= period * 5 + 24; ms++) {
+    let x = 0
+    let y = 0
+    let total = 0
+    for (const i of peaks) {
+      const angle = 2 * Math.PI * i * 5 / ms
+      const weight = attacks[i] ** 2
+      x += weight * Math.cos(angle)
+      y += weight * Math.sin(angle)
+      total += weight
+    }
+    const strength = Math.hypot(x, y) / total
+    if (strength > coherence) {
+      coherence = strength
+      grid = [ms, (Math.round(Math.atan2(y, x) * ms / (2 * Math.PI)) + ms) % ms]
+    }
+  }
+  return coherence >= 0.25 ? grid : null
 }
 
 function beats(rate) {

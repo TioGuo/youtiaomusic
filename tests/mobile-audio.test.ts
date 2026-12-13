@@ -43,3 +43,10 @@ test('AutoMix finds the phase of a 120 BPM click track and skips short or silent
   assert.deepEqual(Array.from(context.beatGrid(samples)), [500, 125])
   assert.equal(context.beatGrid(samples.slice(0, 2000)), null)
 })
+
+test('AutoMix refines quantized attack times across multiple measures', () => {
+  const samples = new Float32Array(80000)
+  for (let i = 0; i < 20; i++) samples[Math.round(i * 4000 / 186) * 186] = 1
+  const grid = engine().beatGrid(samples)
+  assert.ok(grid && Math.abs(grid[0] - 500) <= 1)
+})
