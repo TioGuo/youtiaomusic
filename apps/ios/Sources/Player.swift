@@ -121,9 +121,9 @@ final class Player: ObservableObject {
     clock = audio.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) { [weak self] time in
       Task { @MainActor in
         guard let self else { return }
-        if time.seconds.isFinite { elapsed = max(0, time.seconds) }
-        if let len = audio.currentItem?.duration.seconds, len.isFinite, len > 0 {
-          duration = len
+        if time.seconds.isFinite { self.elapsed = max(0, time.seconds) }
+        if let len = self.audio.currentItem?.duration.seconds, len.isFinite, len > 0 {
+          self.duration = len
         }
       }
     }
@@ -131,8 +131,8 @@ final class Player: ObservableObject {
     statusObs = audio.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
       Task { @MainActor in
         guard let self else { return }
-        playing = audio.timeControlStatus != .paused
-        updateNowPlayingInfo()
+        self.playing = self.audio.timeControlStatus != .paused
+        self.updateNowPlayingInfo()
       }
     }
 
@@ -148,11 +148,11 @@ final class Player: ObservableObject {
               let type = AVAudioSession.InterruptionType(rawValue: typeRaw)
         else { return }
         if type == .began {
-          audio.pause()
+          self.audio.pause()
         } else if type == .ended,
                   let optRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt,
                   AVAudioSession.InterruptionOptions(rawValue: optRaw).contains(.shouldResume) {
-          audio.play()
+          self.audio.play()
         }
       }
     }
@@ -168,7 +168,7 @@ final class Player: ObservableObject {
               let reasonRaw = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
               AVAudioSession.RouteChangeReason(rawValue: reasonRaw) == .oldDeviceUnavailable
         else { return }
-        audio.pause()
+        self.audio.pause()
       }
     }
   }
