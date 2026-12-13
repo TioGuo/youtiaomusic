@@ -93,6 +93,19 @@ data class QrCheckResult(
   val nickname: String = ""
 )
 
+data class SmsLoginResult(
+  val ok: Boolean,
+  val cookie: String = "",
+  val message: String = ""
+)
+
+data class CookieLoginResult(
+  val ok: Boolean,
+  val cookie: String = "",
+  val account: AccountInfo? = null,
+  val message: String = ""
+)
+
 data class StreamResolution(
   val url: String,
   val quality: AudioQuality,
@@ -176,26 +189,63 @@ object Catalog {
 
   private data class HttpBox(val body: String, val setCookie: String)
 
-  private suspend fun fetchFull(fullUrl: String, withCookie: Boolean = true, timeoutMs: Int = 12000): HttpBox =
+  private val authCookieKeys = setOf("MUSIC_U", "__csrf", "MUSIC_R_T")
+
+  fun normalizeAuthCookie(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val pairs = linkedMapOf<String, String>()
+    trimmed.split(Regex("[;\r\n]+")).forEach { frag ->
+      val clean = frag.trim()
+      val eq = clean.indexOf('=')
+      if (eq > 0) {
+        val k = clean.substring(0, eq).trim()
+        val v = clean.substring(eq + 1).trim()
+        if (k in authCookieKeys && v.isNotEmpty() && !pairs.containsKey(k)) {
+          pairs[k] = "$k=$v"
+        }
+      }
+    }
+    if (!pairs.containsKey("MUSIC_U") && !trimmed.contains('=') && trimmed.length >= 24 && !trimmed.any(Char::isWhitespace)) {
+      pairs["MUSIC_U"] = "MUSIC_U=$trimmed"
+    }
+    if (!pairs.containsKey("MUSIC_U")) return ""
+    return pairs.values.joinToString("; ")
+  }
+
+  private suspend fun fetchFull(
+    fullUrl: String,
+    withCookie: Boolean = true,
+    timeoutMs: Int = 12000,
+    method: String = "GET",
+    formBody: String? = null
+  ): HttpBox =
     withContext(Dispatchers.IO) {
       val conn = URL(fullUrl).openConnection() as HttpsURLConnection
       try {
+        conn.requestMethod = method
         conn.connectTimeout = timeoutMs.coerceAtMost(8000)
         conn.readTimeout = timeoutMs
         conn.setRequestProperty("Referer", "https://music.163.com/")
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36")
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
         if (withCookie && sessionCookie.isNotEmpty()) {
-          conn.setRequestProperty("Cookie", sessionCookie)
+          conn.setRequestProperty("Cookie", "$sessionCookie; os=pc; appver=3.1.3.203419")
+        } else if (!withCookie && method == "POST") {
+          conn.setRequestProperty("Cookie", "os=pc; appver=3.1.3.203419")
+        }
+        if (method == "POST") {
+          conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+          conn.doOutput = true
+          conn.outputStream.use { it.write((formBody ?: "").toByteArray(Charsets.UTF_8)) }
         }
         val code = conn.responseCode
         if (code != 200) throw IllegalStateException("HTTP $code")
         val cookies = conn.headerFields.entries
           .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
           .flatMap { it.value.orEmpty() }
-          .mapNotNull { it.substringBefore(";").trim().takeIf(String::isNotEmpty) }
-          .joinToString("; ")
+          .joinToString("\n")
         val text = conn.inputStream.bufferedReader().use { it.readText() }
-        HttpBox(text, cookies)
+        HttpBox(text, normalizeAuthCookie(cookies))
       } finally {
         conn.disconnect()
       }
@@ -241,25 +291,82 @@ object Catalog {
     )
   }
 
-  // --- QR Login & Account ---
+  // --- QR, SMS & Cookie Login ---
 
-  suspend fun createQrKey(): String =
-    fetchApi("login/qrcode/unikey?type=1&timestamp=${System.currentTimeMillis()}").optString("unikey")
+  suspend fun createQrKey(): String {
+    val box = fetchFull(
+      "https://music.163.com/api/login/qrcode/unikey?type=3&timestamp=${System.currentTimeMillis()}",
+      withCookie = false,
+      method = "POST",
+      formBody = "type=3"
+    )
+    return JSONObject(box.body).optString("unikey")
+  }
 
   fun qrLoginUrl(key: String): String = "https://music.163.com/login?codekey=${encode(key)}"
 
   suspend fun checkQrLogin(key: String): QrCheckResult {
+    val body = "type=3&key=${encode(key)}"
     val box = fetchFull(
-      "https://music.163.com/api/login/qrcode/client/login?type=1&key=${encode(key)}&timestamp=${System.currentTimeMillis()}",
-      withCookie = false
+      "https://music.163.com/api/login/qrcode/client/login?$body&timestamp=${System.currentTimeMillis()}",
+      withCookie = false,
+      method = "POST",
+      formBody = body
     )
     val json = JSONObject(box.body)
     return when (json.optInt("code")) {
-      803 -> QrCheckResult("authorized", box.setCookie, json.optString("nickname"))
+      803 -> QrCheckResult("authorized", normalizeAuthCookie("${box.setCookie}\n${json.optString("cookie")}"), json.optString("nickname"))
       802 -> QrCheckResult("scanned", "", json.optString("nickname"))
       800 -> QrCheckResult("expired")
       else -> QrCheckResult("waiting")
     }
+  }
+
+  suspend fun sendSmsCaptcha(phone: String): String {
+    val clean = phone.filter(Char::isDigit)
+    if (clean.length < 7) return "请输入正确的手机号"
+    val body = "cellphone=${encode(clean)}&ctcode=86"
+    val box = fetchFull(
+      "https://music.163.com/api/sms/captcha/sent?$body&timestamp=${System.currentTimeMillis()}",
+      withCookie = false,
+      method = "POST",
+      formBody = body
+    )
+    val json = JSONObject(box.body)
+    return if (json.optInt("code") == 200) "" else json.optString("message").ifBlank { json.optString("msg").ifBlank { "验证码发送失败，可切到网页登录" } }
+  }
+
+  suspend fun loginWithSms(phone: String, captcha: String): SmsLoginResult {
+    val cleanPhone = phone.filter(Char::isDigit)
+    val cleanCode = captcha.trim()
+    if (cleanPhone.length < 7 || cleanCode.length < 4) return SmsLoginResult(false, message = "请填写手机号和验证码")
+    val body = "phone=${encode(cleanPhone)}&countrycode=86&captcha=${encode(cleanCode)}&remember=true&type=1&https=true"
+    val box = fetchFull(
+      "https://music.163.com/api/login/cellphone?timestamp=${System.currentTimeMillis()}",
+      withCookie = false,
+      method = "POST",
+      formBody = body
+    )
+    val json = JSONObject(box.body)
+    if (json.optInt("code") == 200) {
+      val cookie = normalizeAuthCookie("${box.setCookie}\n${json.optString("cookie")}")
+      return if (cookie.isNotEmpty()) SmsLoginResult(true, cookie = cookie)
+      else SmsLoginResult(false, message = "未获取到登录凭证，请改用网页登录")
+    }
+    return SmsLoginResult(false, message = json.optString("message").ifBlank { json.optString("msg").ifBlank { "验证码登录失败，可切到网页登录" } })
+  }
+
+  suspend fun loginWithCookie(rawInput: String): CookieLoginResult {
+    val normalized = normalizeAuthCookie(rawInput)
+    if (normalized.isEmpty()) return CookieLoginResult(false, message = "未识别到有效的 MUSIC_U 凭证")
+    val previous = sessionCookie
+    setSessionCookie(normalized)
+    val account = runCatching { fetchAccount() }.getOrNull()
+    if (account == null) {
+      setSessionCookie(previous)
+      return CookieLoginResult(false, message = "Cookie 已失效或无法验证账号")
+    }
+    return CookieLoginResult(true, cookie = normalized, account = account)
   }
 
   suspend fun fetchAccount(): AccountInfo? {

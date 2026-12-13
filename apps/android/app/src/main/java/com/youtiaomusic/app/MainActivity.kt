@@ -4,6 +4,10 @@ import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -97,12 +101,19 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var librarySegment by mutableIntStateOf(0)
   var searchKind by mutableStateOf(SearchKind.TRACKS)
 
-  // Account & QR
+  // Account & Multi-method Login
   var account by mutableStateOf<AccountInfo?>(null)
   var qrOpen by mutableStateOf(false)
+  var loginTab by mutableIntStateOf(0)
   var qrUrl by mutableStateOf("")
   var qrStatus by mutableStateOf("正在生成登录二维码…")
   var qrExpired by mutableStateOf(false)
+  var phoneInput by mutableStateOf("")
+  var captchaInput by mutableStateOf("")
+  var smsCooldown by mutableIntStateOf(0)
+  var cookieInput by mutableStateOf("")
+  var loginBusy by mutableStateOf(false)
+  var loginError by mutableStateOf("")
   var settingsOpen by mutableStateOf(false)
   var dailySongs by mutableStateOf<List<Song>>(emptyList())
   var userPlaylists by mutableStateOf<List<PlaylistSummary>>(emptyList())
@@ -274,9 +285,22 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
   }
 
-  fun openQrLogin() {
+  fun openQrLogin(initialTab: Int = 0) {
     settingsOpen = false
     qrOpen = true
+    loginTab = initialTab
+    loginError = ""
+    loginBusy = false
+    if (initialTab == 2) startQrFlow() else qrJob?.cancel()
+  }
+
+  fun switchLoginTab(tab: Int) {
+    loginTab = tab
+    loginError = ""
+    if (tab == 2) startQrFlow() else qrJob?.cancel()
+  }
+
+  fun startQrFlow() {
     qrExpired = false
     qrUrl = ""
     qrStatus = "正在生成登录二维码…"
@@ -290,7 +314,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
       }
       qrUrl = Catalog.qrLoginUrl(key)
       qrStatus = "请用网易云音乐 App 扫码确认登录"
-      while (isActive && qrOpen) {
+      while (isActive && qrOpen && loginTab == 2) {
         delay(2200L)
         val res = runCatching { Catalog.checkQrLogin(key) }.getOrNull() ?: continue
         when (res.status) {
@@ -301,13 +325,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
             break
           }
           "authorized" -> {
-            if (res.cookie.isNotEmpty()) {
-              Catalog.setSessionCookie(res.cookie)
-              store.saveCookie(res.cookie)
-            }
-            qrOpen = false
-            restoreAccount()
-            showBanner(account?.let { "欢迎回来，${it.nickname}" } ?: "登录成功")
+            completeLoginWithCookie(res.cookie)
             break
           }
         }
@@ -315,9 +333,95 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
   }
 
+  private suspend fun completeLoginWithCookie(cookie: String) {
+    if (cookie.isEmpty()) {
+      loginError = "未获取到登录凭证（MUSIC_U），请改用网页或 Cookie 登录"
+      return
+    }
+    Catalog.setSessionCookie(cookie)
+    store.saveCookie(cookie)
+    restoreAccount()
+    if (account != null) {
+      closeQrLogin()
+      showBanner("欢迎回来，${account!!.nickname}")
+    } else {
+      loginError = "账号状态校验未通过，请重试"
+    }
+  }
+
+  fun requestSmsCode() {
+    if (smsCooldown > 0 || loginBusy) return
+    loginError = ""
+    loginBusy = true
+    viewModelScope.launch {
+      val err = runCatching { Catalog.sendSmsCaptcha(phoneInput) }.getOrElse { "发送失败，请检查网络" }
+      loginBusy = false
+      if (err.isNotEmpty()) {
+        loginError = err
+      } else {
+        showBanner("验证码已发送，请查收短信")
+        smsCooldown = 60
+        while (smsCooldown > 0) {
+          delay(1000L)
+          smsCooldown--
+        }
+      }
+    }
+  }
+
+  fun submitSmsLogin() {
+    if (loginBusy) return
+    loginError = ""
+    loginBusy = true
+    viewModelScope.launch {
+      val res = runCatching { Catalog.loginWithSms(phoneInput, captchaInput) }
+        .getOrElse { SmsLoginResult(false, message = "登录请求失败，请检查网络") }
+      loginBusy = false
+      if (res.ok && res.cookie.isNotEmpty()) {
+        completeLoginWithCookie(res.cookie)
+      } else {
+        loginError = res.message
+      }
+    }
+  }
+
+  fun submitCookieLogin() {
+    if (loginBusy) return
+    loginError = ""
+    loginBusy = true
+    viewModelScope.launch {
+      val res = runCatching { Catalog.loginWithCookie(cookieInput) }
+        .getOrElse { CookieLoginResult(false, message = "Cookie 验证失败") }
+      loginBusy = false
+      if (res.ok && res.account != null) {
+        store.saveCookie(res.cookie)
+        account = res.account
+        restoreAccount()
+        closeQrLogin()
+        showBanner("欢迎回来，${res.account.nickname}")
+      } else {
+        loginError = res.message
+      }
+    }
+  }
+
+  fun syncWebViewCookies(manual: Boolean) {
+    val cm = CookieManager.getInstance()
+    val raw = listOf("https://music.163.com", "https://y.music.163.com")
+      .mapNotNull { cm.getCookie(it) }
+      .joinToString(";")
+    val cookie = Catalog.normalizeAuthCookie(raw)
+    if (cookie.isNotEmpty()) {
+      viewModelScope.launch { completeLoginWithCookie(cookie) }
+    } else if (manual) {
+      loginError = "暂未检测到登录状态，请先在网页中完成登录"
+    }
+  }
+
   fun closeQrLogin() {
     qrJob?.cancel()
     qrOpen = false
+    loginError = ""
   }
 
   fun logout() {
@@ -878,9 +982,9 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
               }
             }
             Column(Modifier.weight(1f)) {
-              Text(if (model.account != null) "每日推荐" else "扫码登录网易云", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+              Text(if (model.account != null) "每日推荐" else "登录网易云音乐", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
               Text(
-                if (model.account != null) "${model.dailySongs.size} 首专属日推" else "同步日推、歌单与红心",
+                if (model.account != null) "${model.dailySongs.size} 首专属日推" else "验证码 / 网页 / 扫码 / Cookie",
                 color = Color(0xFFC6C0D2),
                 fontSize = 11.sp,
                 maxLines = 1
@@ -1908,33 +2012,139 @@ private fun MiniToggle(label: String, active: Boolean, accent: Color, onClick: (
 @Composable
 private fun QrLoginDialog(model: MusicModel, accent: Color, dockTint: Color) {
   val qrBitmap = remember(model.qrUrl) { if (model.qrUrl.isNotEmpty()) generateQrBitmap(model.qrUrl) else null }
+  val tabs = listOf("验证码", "网页", "扫码", "Cookie")
   Dialog(onDismissRequest = { model.closeQrLogin() }) {
     Column(
       Modifier
         .fillMaxWidth()
         .clip(RoundedCornerShape(28.dp))
-        .background(dockTint)
+        .background(Color(0xF016131D))
         .border(0.9.dp, Color(0x3CFFFFFF), RoundedCornerShape(28.dp))
-        .padding(24.dp),
+        .padding(20.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(16.dp)
+      verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-      Text("扫码登录网易云音乐", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-      Box(
-        Modifier.size(216.dp).clip(RoundedCornerShape(20.dp)).background(Color.White),
-        contentAlignment = Alignment.Center
-      ) {
-        if (qrBitmap != null) {
-          Image(qrBitmap, null, Modifier.size(192.dp))
-        } else {
-          CircularProgressIndicator(color = accent)
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("登录网易云音乐", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+        IconButton(onClick = { model.closeQrLogin() }) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
+      }
+
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        tabs.forEachIndexed { idx, label ->
+          val active = model.loginTab == idx
+          Box(
+            Modifier
+              .weight(1f)
+              .clip(RoundedCornerShape(14.dp))
+              .background(if (active) accent else Color(0x22FFFFFF))
+              .clickable { model.switchLoginTab(idx) }
+              .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(label, color = if (active) Color(0xFF141018) else Color(0xFFE6E2EE), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
         }
       }
-      Text(model.qrStatus, color = Color(0xFFEAE6F2), fontSize = 14.sp, textAlign = TextAlign.Center)
-      if (model.qrExpired) {
-        Button(onClick = { model.openQrLogin() }, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))) {
-          Text("刷新二维码", fontWeight = FontWeight.Bold)
+
+      when (model.loginTab) {
+        0 -> {
+          OutlinedTextField(
+            value = model.phoneInput,
+            onValueChange = { model.phoneInput = it },
+            placeholder = { Text("输入 11 位中国大陆手机号") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+              value = model.captchaInput,
+              onValueChange = { model.captchaInput = it },
+              placeholder = { Text("短信验证码") },
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            Button(
+              onClick = { model.requestSmsCode() },
+              enabled = model.smsCooldown == 0 && !model.loginBusy,
+              colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+            ) {
+              Text(if (model.smsCooldown > 0) "${model.smsCooldown}s" else "获取", fontWeight = FontWeight.Bold)
+            }
+          }
+          Button(
+            onClick = { model.submitSmsLogin() },
+            enabled = !model.loginBusy,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+          ) {
+            Text(if (model.loginBusy) "正在登录…" else "验证码登录", fontWeight = FontWeight.Bold)
+          }
+          Text("遇滑块风控时可切到「网页」直接完成官方登录", color = Color(0xFF9F99AD), fontSize = 11.sp)
         }
+        1 -> {
+          AndroidView(
+            factory = { ctx ->
+              WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                webViewClient = object : WebViewClient() {
+                  override fun onPageFinished(view: WebView?, url: String?) {
+                    model.syncWebViewCookies(manual = false)
+                  }
+                }
+                loadUrl("https://y.music.163.com/m/login")
+              }
+            },
+            modifier = Modifier.fillMaxWidth().height(340.dp).clip(RoundedCornerShape(16.dp))
+          )
+          Button(
+            onClick = { model.syncWebViewCookies(manual = true) },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+          ) {
+            Text("我已完成登录 · 同步账号", fontWeight = FontWeight.Bold)
+          }
+        }
+        2 -> {
+          Box(
+            Modifier.size(210.dp).clip(RoundedCornerShape(20.dp)).background(Color.White),
+            contentAlignment = Alignment.Center
+          ) {
+            if (qrBitmap != null) Image(qrBitmap, null, Modifier.size(188.dp))
+            else CircularProgressIndicator(color = accent)
+          }
+          Text(model.qrStatus, color = Color(0xFFEAE6F2), fontSize = 13.sp, textAlign = TextAlign.Center)
+          Button(
+            onClick = { model.startQrFlow() },
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+          ) {
+            Text(if (model.qrExpired) "刷新二维码" else "重新生成", fontWeight = FontWeight.Bold)
+          }
+        }
+        else -> {
+          OutlinedTextField(
+            value = model.cookieInput,
+            onValueChange = { model.cookieInput = it },
+            placeholder = { Text("粘贴 MUSIC_U 值或完整 Cookie") },
+            minLines = 3,
+            maxLines = 5,
+            modifier = Modifier.fillMaxWidth()
+          )
+          Button(
+            onClick = { model.submitCookieLogin() },
+            enabled = !model.loginBusy,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF141018))
+          ) {
+            Text(if (model.loginBusy) "正在验证…" else "导入并登录", fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+
+      if (model.loginError.isNotEmpty()) {
+        Text(model.loginError, color = Color(0xFFFF9E9E), fontSize = 12.sp, textAlign = TextAlign.Center)
       }
     }
   }
