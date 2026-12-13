@@ -142,10 +142,13 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
           <div className="settings-row">
             <div className="settings-copy">
               <strong>淡入淡出</strong>
-              <span>切歌、暂停与继续播放时平滑过渡音量</span>
+              <span id="fade-description">{player.autoMix
+                ? '已随 AutoMix 开启，无法混音时自动使用淡入淡出'
+                : '切歌、暂停与继续播放时平滑过渡音量'}</span>
             </div>
             <button type="button" role="switch" className={'settings-switch' + (player.fadeEnabled ? ' is-on' : '')}
-              aria-label="淡入淡出" aria-checked={player.fadeEnabled}
+              aria-label="淡入淡出" aria-checked={player.fadeEnabled} aria-describedby="fade-description"
+              disabled={player.autoMix}
               onClick={() => player.setFadeEnabled(!player.fadeEnabled)}>
               <span />
             </button>

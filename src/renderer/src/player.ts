@@ -96,7 +96,8 @@ export function usePlayer(accountId?: string) {
   const [volume, setVolume] = useState(readVolume)
   const [muted, setMuted] = useState(false)
   const [autoMix, setAutoMixState] = useState(readAutoMix)
-  const [fadeEnabled, setFadeEnabledState] = useState(readFadeEnabled)
+  const [fadePreference, setFadePreference] = useState(readFadeEnabled)
+  const fadeEnabled = autoMix || fadePreference
   const [fadeSeconds, setFadeSecondsState] = useState(readFadeSeconds)
   const volumeRef = useRef(volume)
   const mutedRef = useRef(muted)
@@ -197,17 +198,22 @@ export function usePlayer(accountId?: string) {
     fadeFrame.current = requestAnimationFrame(step)
   }, [applyAudioVolume, cancelFade])
 
-  function setFadeEnabled(next: boolean) {
-    fadeEnabledRef.current = next
-    setFadeEnabledState(next)
-    try { localStorage.setItem('youtiao-fade-enabled', String(next)) } catch { /* Playback remains available. */ }
-    if (!next) {
+  useEffect(() => {
+    fadeEnabledRef.current = fadeEnabled
+    if (!fadeEnabled) {
       cancelFade()
+      if (!shouldPlay.current) audio.pause()
       pendingFadeInMs.current = 0
       rampGain.current = 1
       tailGain.current = 1
       applyAudioVolume()
     }
+  }, [audio, fadeEnabled, cancelFade, applyAudioVolume])
+
+  function setFadeEnabled(next: boolean) {
+    if (autoMix) return
+    setFadePreference(next)
+    try { localStorage.setItem('youtiao-fade-enabled', String(next)) } catch { /* Playback remains available. */ }
   }
 
   function setFadeSeconds(next: number) {

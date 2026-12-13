@@ -66,7 +66,7 @@ export function useAutoMix({ enabled, audio, current, next, duration, nextDurati
       }, 200)
     }
     void prepare().catch(() => {
-      if (!signal.aborted) setMessage('本次使用常规切歌')
+      if (!signal.aborted) setMessage('本次切歌将使用淡入淡出')
     })
     return () => {
       controller.abort()
