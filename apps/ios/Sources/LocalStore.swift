@@ -115,6 +115,8 @@ struct UserPrefs {
   var recentTracks: [Song] = []
   var localLikedSongs: [Song] = []
   var downloads: [DownloadedItem] = []
+  var lastQueue: [Song] = []
+  var lastQueueIndex: Int = -1
 }
 
 final class LocalStore {
@@ -146,6 +148,11 @@ final class LocalStore {
     if let data = defaults.data(forKey: "yt_downloads"), let list = try? decoder.decode([DownloadedItem].self, from: data) {
       prefs.downloads = list.filter { FileManager.default.fileExists(atPath: fileURL(for: $0).path) }
     }
+    if let data = defaults.data(forKey: "yt_lastQueue"), let list = try? decoder.decode([Song].self, from: data) {
+      prefs.lastQueue = list
+      let idx = defaults.integer(forKey: "yt_lastQueueIdx")
+      prefs.lastQueueIndex = list.indices.contains(idx) ? idx : -1
+    }
     return prefs
   }
 
@@ -158,6 +165,12 @@ final class LocalStore {
   func saveRecent(_ songs: [Song]) { if let data = try? encoder.encode(songs) { defaults.set(data, forKey: "yt_recent") } }
   func saveLocalLiked(_ songs: [Song]) { if let data = try? encoder.encode(songs) { defaults.set(data, forKey: "yt_liked") } }
   func saveDownloads(_ items: [DownloadedItem]) { if let data = try? encoder.encode(items) { defaults.set(data, forKey: "yt_downloads") } }
+  func saveLastQueue(_ songs: [Song], index: Int) {
+    if let data = try? encoder.encode(songs) {
+      defaults.set(data, forKey: "yt_lastQueue")
+      defaults.set(index, forKey: "yt_lastQueueIdx")
+    }
+  }
 
   func downloadTrack(song: Song, url: URL, quality: AudioQuality) async throws -> DownloadedItem {
     var req = URLRequest(url: url, timeoutInterval: 60)

@@ -497,6 +497,33 @@ object Catalog {
     return code == 200 || code == 502
   }
 
+  suspend fun editPlaylistTracksBatch(playlistId: Long, songIds: List<String>, op: String): Boolean {
+    if (sessionCookie.isEmpty() || playlistId <= 0L) return false
+    val unique = songIds.filter { it.isNotBlank() }.distinct()
+    if (unique.isEmpty()) return false
+    var anyOk = false
+    for (chunk in unique.chunked(100)) {
+      if (chunk.size == 1) {
+        if (editPlaylistTracks(playlistId, chunk[0], op)) anyOk = true
+        continue
+      }
+      val idsJson = chunk.joinToString(",", prefix = "[", postfix = "]")
+      val code = runCatching {
+        val box = fetchFull(
+          "https://music.163.com/api/playlist/manipulate/tracks?timestamp=${System.currentTimeMillis()}",
+          withCookie = true,
+          timeoutMs = 15000,
+          method = "POST",
+          formBody = "op=$op&pid=$playlistId&trackIds=${encode(idsJson)}&imme=true"
+        )
+        val json = JSONObject(box.body)
+        json.optJSONObject("body")?.optInt("code", 0)?.takeIf { it > 0 } ?: json.optInt("code", 0)
+      }.getOrDefault(0)
+      if (code == 200 || code == 502) anyOk = true
+    }
+    return anyOk
+  }
+
   suspend fun fetchHeartbeatTracks(seedSongId: String, likedPlaylistId: Long): List<Song> {
     if (sessionCookie.isEmpty() || likedPlaylistId <= 0L || seedSongId.isBlank()) return emptyList()
     val body = "songId=$seedSongId&type=fromPlayOne&playlistId=$likedPlaylistId&startMusicId=$seedSongId&count=1"

@@ -19,6 +19,8 @@ export interface UserPrefs {
   recentTracks: Song[]
   localLikedSongs: Song[]
   downloads: DownloadedItem[]
+  lastQueue: Song[]
+  lastQueueIndex: number
 }
 
 const PREFS_NAME = 'youtiaomusic_store'
@@ -33,7 +35,9 @@ export function defaultUserPrefs(): UserPrefs {
     showRomanization: false,
     recentTracks: [],
     localLikedSongs: [],
-    downloads: []
+    downloads: [],
+    lastQueue: [],
+    lastQueueIndex: -1
   }
 }
 
@@ -57,10 +61,14 @@ export class LocalStore {
       const recentRaw = (await this.pref.get('recentTracks', '[]')) as string
       const likedRaw = (await this.pref.get('localLikedSongs', '[]')) as string
       const downloadsRaw = (await this.pref.get('downloads', '[]')) as string
+      const lastQueueRaw = (await this.pref.get('lastQueue', '[]')) as string
+      const lastQueueIndexRaw = (await this.pref.get('lastQueueIndex', '-1')) as string
 
       let recentTracks: Song[] = []
       let localLikedSongs: Song[] = []
       let downloads: DownloadedItem[] = []
+      let lastQueue: Song[] = []
+      let lastQueueIndex = -1
       try {
         recentTracks = JSON.parse(recentRaw) as Song[]
       } catch {
@@ -77,6 +85,16 @@ export class LocalStore {
       } catch {
         downloads = []
       }
+      try {
+        lastQueue = JSON.parse(lastQueueRaw) as Song[]
+        const parsedIdx = Number(lastQueueIndexRaw)
+        if (!isNaN(parsedIdx) && parsedIdx >= 0 && parsedIdx < lastQueue.length) {
+          lastQueueIndex = parsedIdx
+        }
+      } catch {
+        lastQueue = []
+        lastQueueIndex = -1
+      }
 
       return {
         cookie: cookie,
@@ -87,7 +105,9 @@ export class LocalStore {
         showRomanization: showRomanization,
         recentTracks: recentTracks,
         localLikedSongs: localLikedSongs,
-        downloads: downloads
+        downloads: downloads,
+        lastQueue: lastQueue,
+        lastQueueIndex: lastQueueIndex
       }
     } catch {
       return defaultUserPrefs()

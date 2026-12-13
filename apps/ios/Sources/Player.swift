@@ -38,6 +38,9 @@ final class Player: ObservableObject {
   @Published var topCharts: [PlaylistSummary] = []
   @Published var newSongs: [Song] = []
   @Published var activePlaylist: PlaylistDetail?
+  @Published var playlistFilter = ""
+  @Published var playlistSelectMode = false
+  @Published var selectedTrackIds: Set<Int64> = []
   @Published var playlistLoading = false
   @Published var activeArtist: ArtistDetail?
   @Published var artistLoading = false
@@ -90,7 +93,12 @@ final class Player: ObservableObject {
   @Published var downloads: [DownloadedItem] = []
   @Published var createPlaylistOpen = false
   @Published var playlistPickerSong: Song?
+  @Published var playlistPickerBatch: [Song] = []
   @Published var playlistActionBusy = false
+
+  // Sleep timer
+  @Published var sleepMode = "off"
+  @Published var sleepRemainingSec = 0
 
   private let audio = AVPlayer()
   private var loadingTask: Task<Void, Never>?
@@ -99,6 +107,8 @@ final class Player: ObservableObject {
   private var searchTask: Task<Void, Never>?
   private var qrTask: Task<Void, Never>?
   private var bannerTask: Task<Void, Never>?
+  private var sleepTask: Task<Void, Never>?
+  private var consecutiveFailures = 0
   private var clock: Any?
   private var endedObserver: NSObjectProtocol?
   private var interruptionObserver: NSObjectProtocol?
@@ -119,6 +129,18 @@ final class Player: ObservableObject {
     likedSongs = prefs.localLikedSongs
     likedIds = Set(prefs.localLikedSongs.map(\.id))
     downloads = prefs.downloads
+    if !prefs.lastQueue.isEmpty && prefs.lastQueue.indices.contains(prefs.lastQueueIndex) {
+      queue = prefs.lastQueue
+      currentIndex = prefs.lastQueueIndex
+      let restored = prefs.lastQueue[prefs.lastQueueIndex]
+      selected = restored
+      duration = max(1, Double(restored.durationMs) / 1000.0)
+      loadLyrics(for: restored)
+      themeTask = Task {
+        let p = await CoverThemeExtractor.extract(from: restored.coverString)
+        if !Task.isCancelled { palette = p }
+      }
+    }
     lyricCacheBytes = store.lyricCacheBytes()
     if !prefs.cookie.isEmpty {
       Catalog.setSessionCookie(prefs.cookie)
@@ -523,6 +545,9 @@ final class Player: ObservableObject {
 
   func openPlaylist(_ summary: PlaylistSummary) {
     activeArtist = nil
+    playlistFilter = ""
+    playlistSelectMode = false
+    selectedTrackIds = []
     playlistLoading = true
     activePlaylist = PlaylistDetail(id: summary.id, name: summary.name, cover: summary.cover, description: summary.subtitle, tracks: [])
     Task {
@@ -535,8 +560,191 @@ final class Player: ObservableObject {
 
   func openVirtualPlaylist(id: Int64, name: String, description: String, tracks: [Song]) {
     activeArtist = nil
+    playlistFilter = ""
+    playlistSelectMode = false
+    selectedTrackIds = []
     playlistLoading = false
     activePlaylist = PlaylistDetail(id: id, name: name, cover: tracks.first?.cover, description: description, tracks: tracks)
+  }
+
+  func filteredActivePlaylistTracks() -> [Song] {
+    guard let all = activePlaylist?.tracks else { return [] }
+    let q = playlistFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if q.isEmpty { return all }
+    return all.filter {
+      $0.name.lowercased().contains(q) || $0.artists.lowercased().contains(q) || $0.album.lowercased().contains(q)
+    }
+  }
+
+  func exitPlaylistSelectMode() {
+    playlistSelectMode = false
+    selectedTrackIds = []
+  }
+
+  func toggleTrackSelection(_ id: Int64) {
+    if selectedTrackIds.contains(id) { selectedTrackIds.remove(id) }
+    else { selectedTrackIds.insert(id) }
+  }
+
+  func toggleSelectAllFiltered() {
+    let visible = filteredActivePlaylistTracks()
+    guard !visible.isEmpty else { return }
+    if visible.allSatisfy({ selectedTrackIds.contains($0.id) }) {
+      selectedTrackIds = []
+    } else {
+      selectedTrackIds = Set(visible.map(\.id))
+    }
+  }
+
+  private func selectedSongs() -> [Song] {
+    (activePlaylist?.tracks ?? []).filter { selectedTrackIds.contains($0.id) }
+  }
+
+  func batchEnqueueSelected() {
+    let picked = selectedSongs()
+    guard !picked.isEmpty else { showBanner("请先选择至少一首歌曲"); return }
+    if queue.isEmpty {
+      playFromList(picked, startIndex: 0)
+    } else {
+      let idx = min(max(0, currentIndex + 1), queue.count)
+      queue.insert(contentsOf: picked, at: idx)
+      persistQueueState()
+    }
+    exitPlaylistSelectMode()
+    showBanner("已将 \(picked.count) 首加入下一首播放")
+  }
+
+  func openBatchPlaylistPicker() {
+    let picked = selectedSongs()
+    guard !picked.isEmpty else { showBanner("请先选择至少一首歌曲"); return }
+    guard account != nil else {
+      showBanner("登录后可将歌曲加入歌单")
+      openQrLogin()
+      return
+    }
+    playlistPickerSong = nil
+    playlistPickerBatch = picked
+  }
+
+  func addBatchToPlaylist(_ playlist: PlaylistSummary, songs: [Song]) {
+    guard !playlistActionBusy, !songs.isEmpty else { return }
+    playlistActionBusy = true
+    Task {
+      defer { playlistActionBusy = false }
+      let ok = await Catalog.editPlaylistTracksBatch(playlistId: playlist.id, songIds: songs.map(\.id), op: "add")
+      guard ok else { showBanner("批量添加失败"); return }
+      playlistPickerBatch = []
+      exitPlaylistSelectMode()
+      showBanner("已添加 \(songs.count) 首到「\(playlist.name)」")
+      if let acc = account, let refreshed = try? await Catalog.fetchUserPlaylists(uid: acc.id), !refreshed.isEmpty {
+        userPlaylists = refreshed
+      }
+    }
+  }
+
+  func batchDownloadSelected() {
+    let picked = selectedSongs()
+    guard !picked.isEmpty else { showBanner("请先选择至少一首歌曲"); return }
+    exitPlaylistSelectMode()
+    var queued = 0
+    for song in picked {
+      if findDownload(song.id) == nil && !downloadingIds.contains(song.id) {
+        queued += 1
+        downloadSong(song)
+      }
+    }
+    showBanner(queued > 0 ? "开始批量下载 \(queued) 首歌曲…" : "所选歌曲均已离线下载")
+  }
+
+  func batchRemoveSelected() {
+    guard let active = activePlaylist, !playlistActionBusy else { return }
+    let picked = selectedSongs()
+    guard !picked.isEmpty else { return }
+    if active.id == -103 {
+      for song in picked { if let dl = findDownload(song.id) { deleteDownload(dl) } }
+      let idSet = Set(picked.map(\.id))
+      let remaining = active.tracks.filter { !idSet.contains($0.id) }
+      activePlaylist = PlaylistDetail(id: active.id, name: active.name, cover: remaining.first?.cover ?? active.cover, description: active.description, tracks: remaining)
+      exitPlaylistSelectMode()
+      showBanner("已删除 \(picked.count) 首离线下载")
+      return
+    }
+    guard isActiveCreatedPlaylist() else { return }
+    playlistActionBusy = true
+    Task {
+      defer { playlistActionBusy = false }
+      let ids = picked.map(\.id)
+      let ok = await Catalog.editPlaylistTracksBatch(playlistId: active.id, songIds: ids, op: "del")
+      guard ok else { showBanner("批量移出失败"); return }
+      let idSet = Set(ids)
+      let remaining = active.tracks.filter { !idSet.contains($0.id) }
+      activePlaylist = PlaylistDetail(id: active.id, name: active.name, cover: active.cover, description: "\(remaining.count) 首歌曲", tracks: remaining)
+      exitPlaylistSelectMode()
+      showBanner("已移出 \(ids.count) 首歌曲")
+      if let acc = account, let refreshed = try? await Catalog.fetchUserPlaylists(uid: acc.id), !refreshed.isEmpty {
+        userPlaylists = refreshed
+      }
+    }
+  }
+
+  private func persistQueueState() {
+    let capped: [Song]
+    let savedIdx: Int
+    if queue.count <= 100 {
+      capped = queue
+      savedIdx = currentIndex
+    } else {
+      let start = max(0, min(currentIndex - 20, queue.count - 100))
+      capped = Array(queue[start..<(start + 100)])
+      savedIdx = max(0, min(currentIndex - start, capped.count - 1))
+    }
+    store.saveLastQueue(capped, index: savedIdx)
+  }
+
+  func clearUpcomingQueue() {
+    guard queue.count > 1, queue.indices.contains(currentIndex) else { return }
+    queue = [queue[currentIndex]]
+    currentIndex = 0
+    persistQueueState()
+    showBanner("已清空待播队列")
+  }
+
+  func setSleepTimer(_ mode: String) {
+    sleepTask?.cancel()
+    sleepMode = mode
+    if mode == "off" {
+      sleepRemainingSec = 0
+      showBanner("已关闭定时停止")
+      return
+    }
+    if mode == "track" {
+      sleepRemainingSec = 0
+      showBanner("将在播完当前曲目后暂停")
+      return
+    }
+    guard let mins = Int(mode), mins > 0 else { return }
+    sleepRemainingSec = mins * 60
+    showBanner("已设定时关闭：\(mins) 分钟")
+    sleepTask = Task {
+      while !Task.isCancelled && sleepRemainingSec > 0 {
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        if Task.isCancelled { return }
+        sleepRemainingSec -= 1
+      }
+      if !Task.isCancelled {
+        sleepMode = "off"
+        audio.pause()
+        showBanner("定时关闭已生效，祝好梦")
+      }
+    }
+  }
+
+  func sleepTimerBadge() -> String {
+    if sleepMode == "track" { return "播完本首" }
+    if sleepMode != "off" && sleepRemainingSec > 0 {
+      return String(format: "%d:%02d", sleepRemainingSec / 60, sleepRemainingSec % 60)
+    }
+    return ""
   }
 
   func openDailyPlaylist() {
@@ -674,6 +882,7 @@ final class Player: ObservableObject {
     }
     let idx = min(max(0, currentIndex + 1), queue.count)
     queue.insert(song, at: idx)
+    persistQueueState()
     showBanner("已加入下一首：\(song.name)")
   }
 
@@ -681,6 +890,7 @@ final class Player: ObservableObject {
     guard queue.indices.contains(idx), idx != currentIndex else { return }
     queue.remove(at: idx)
     if idx < currentIndex { currentIndex -= 1 }
+    persistQueueState()
   }
 
   func cyclePlayMode() {
@@ -828,6 +1038,7 @@ final class Player: ObservableObject {
     currentArtwork = nil
     recentTracks = Array(([song] + recentTracks.filter { $0.id != song.id }).prefix(100))
     store.saveRecent(recentTracks)
+    persistQueueState()
 
     loadLyrics(for: song)
     themeTask?.cancel()
@@ -868,7 +1079,18 @@ final class Player: ObservableObject {
         }
       } else {
         guard let resolved = await Catalog.resolveStream(id: song.id, quality: playQuality) else {
-          showBanner("当前歌曲暂无可播放音源（可扫码登录）")
+          if queue.count > 1 && consecutiveFailures < 3 {
+            consecutiveFailures += 1
+            showBanner("《\(song.name)》暂无音源，已自动跳过")
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            if !Task.isCancelled {
+              let next = nextIndex(step: 1, automatic: true)
+              if next >= 0 && next != currentIndex { playAt(next) }
+            }
+          } else {
+            consecutiveFailures = 0
+            showBanner("当前歌曲暂无可播放音源（可扫码登录）")
+          }
           return
         }
         streamURL = resolved.url
@@ -889,6 +1111,13 @@ final class Player: ObservableObject {
       endedObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
         Task { @MainActor in
           guard let self, self.audio.currentItem === item else { return }
+          if self.sleepMode == "track" {
+            self.sleepMode = "off"
+            self.sleepRemainingSec = 0
+            self.audio.pause()
+            self.showBanner("已播完本首，定时暂停生效")
+            return
+          }
           if self.playMode == .repeatOne && !self.heartbeatActive {
             self.seek(0)
             self.audio.play()
@@ -900,8 +1129,20 @@ final class Player: ObservableObject {
       }
       itemFailObs = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
         Task { @MainActor in
-          if self?.audio.currentItem === observed && observed.status == .failed {
-            self?.showBanner("播放遇到波动，试试切歌")
+          guard let self, self.audio.currentItem === observed else { return }
+          if observed.status == .readyToPlay {
+            self.consecutiveFailures = 0
+          } else if observed.status == .failed {
+            if self.queue.count > 1 && self.consecutiveFailures < 3 {
+              self.consecutiveFailures += 1
+              self.showBanner("《\(song.name)》播放异常，已自动跳过")
+              try? await Task.sleep(nanoseconds: 650_000_000)
+              let next = self.nextIndex(step: 1, automatic: true)
+              if next >= 0 && next != self.currentIndex { self.playAt(next) }
+            } else {
+              self.consecutiveFailures = 0
+              self.showBanner("播放遇到波动，试试切歌")
+            }
           }
         }
       }

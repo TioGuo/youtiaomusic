@@ -88,8 +88,11 @@ struct RootShell: View {
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
     }
-    .sheet(item: $model.playlistPickerSong) { song in
-      PlaylistPickerSheet(model: model, song: song)
+    .sheet(isPresented: Binding(
+      get: { model.playlistPickerSong != nil || !model.playlistPickerBatch.isEmpty },
+      set: { if !$0 { model.playlistPickerSong = nil; model.playlistPickerBatch = [] } }
+    )) {
+      PlaylistPickerSheet(model: model, song: model.playlistPickerSong, batch: model.playlistPickerBatch)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
@@ -416,7 +419,18 @@ struct PlaylistDetailView: View {
           }
           Text(detail.name).font(.headline).foregroundStyle(.white).lineLimit(1)
           Spacer()
-          if model.isActiveCreatedPlaylist() {
+          if !detail.tracks.isEmpty {
+            Button(model.playlistSelectMode ? "完成" : "多选") {
+              if model.playlistSelectMode { model.exitPlaylistSelectMode() }
+              else { model.playlistSelectMode = true; model.selectedTrackIds = [] }
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(model.playlistSelectMode ? Color(hex: 0x141018) : Color(hex: 0xECE8F3))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(model.playlistSelectMode ? model.palette.accent : Color.white.opacity(0.12), in: Capsule())
+          }
+          if model.isActiveCreatedPlaylist() && !model.playlistSelectMode {
             Button { model.deleteActivePlaylist() } label: {
               Image(systemName: "trash")
                 .foregroundStyle(Color(hex: 0xFF8F8F))
@@ -456,15 +470,78 @@ struct PlaylistDetailView: View {
         if model.playlistLoading {
           ProgressView().tint(model.palette.accent).padding(.vertical, 32)
         } else {
+          let visibleTracks = model.filteredActivePlaylistTracks()
+          if detail.tracks.count >= 6 {
+            HStack(spacing: 8) {
+              Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(Color(hex: 0x9E98AA))
+              TextField("在 \(detail.tracks.count) 首歌曲中筛选…", text: $model.playlistFilter)
+                .font(.footnote)
+                .foregroundStyle(.white)
+              if !model.playlistFilter.isEmpty {
+                Button { model.playlistFilter = "" } label: {
+                  Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(Color(hex: 0x8E889C))
+                }
+              }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(Color.white.opacity(0.09), in: Capsule())
+            .padding(.horizontal, 16)
+          }
+          if model.playlistSelectMode {
+            HStack(spacing: 6) {
+              Text(model.selectedTrackIds.isEmpty ? "点击多选" : "已选 \(model.selectedTrackIds.count) 首")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.white)
+              Spacer()
+              Button("全选") { model.toggleSelectAllFiltered() }
+                .font(.caption2.bold()).foregroundStyle(model.palette.accent)
+                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.white.opacity(0.12), in: Capsule())
+              Button("下一首") { model.batchEnqueueSelected() }
+                .font(.caption2.bold()).foregroundStyle(.white)
+                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.white.opacity(0.14), in: Capsule())
+              Button("加歌单") { model.openBatchPlaylistPicker() }
+                .font(.caption2.bold()).foregroundStyle(.white)
+                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.white.opacity(0.14), in: Capsule())
+              Button("下载") { model.batchDownloadSelected() }
+                .font(.caption2.bold()).foregroundStyle(.white)
+                .padding(.horizontal, 9).padding(.vertical, 5).background(Color.white.opacity(0.14), in: Capsule())
+              if model.isActiveCreatedPlaylist() || detail.id == -103 {
+                Button("移出") { model.batchRemoveSelected() }
+                  .font(.caption2.bold()).foregroundStyle(Color(hex: 0xFF9E9E))
+                  .padding(.horizontal, 9).padding(.vertical, 5).background(Color.red.opacity(0.2), in: Capsule())
+              }
+            }
+            .padding(.horizontal, 16)
+          }
           LazyVStack(spacing: 2) {
-            ForEach(Array(detail.tracks.enumerated()), id: \.offset) { idx, song in
-              HStack(spacing: 2) {
-                TrackRow(song: song, index: idx, list: detail.tracks, showIndex: true, model: model)
-                if model.isActiveCreatedPlaylist() || detail.id == -103 {
-                  Button { model.removeSongFromActivePlaylist(song) } label: {
-                    Image(systemName: "minus.circle")
-                      .foregroundStyle(Color(hex: 0xFF8F8F))
-                      .frame(width: 32, height: 36)
+            ForEach(Array(visibleTracks.enumerated()), id: \.offset) { idx, song in
+              if model.playlistSelectMode {
+                let picked = model.selectedTrackIds.contains(song.id)
+                Button { model.toggleTrackSelection(song.id) } label: {
+                  HStack(spacing: 10) {
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                      .foregroundStyle(picked ? model.palette.accent : Color(hex: 0x7E788C))
+                    CoverImage(url: song.cover, size: 44, radius: 9)
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(song.name).font(.subheadline.weight(.medium)).foregroundStyle(.white).lineLimit(1)
+                      Text(song.artists).font(.caption).foregroundStyle(Color(hex: 0x9B95A6)).lineLimit(1)
+                    }
+                    Spacer()
+                  }
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 7)
+                  .background(picked ? Color.white.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                }
+              } else {
+                HStack(spacing: 2) {
+                  TrackRow(song: song, index: idx, list: visibleTracks, showIndex: true, model: model)
+                  if model.isActiveCreatedPlaylist() || detail.id == -103 {
+                    Button { model.removeSongFromActivePlaylist(song) } label: {
+                      Image(systemName: "minus.circle")
+                        .foregroundStyle(Color(hex: 0xFF8F8F))
+                        .frame(width: 32, height: 36)
+                    }
                   }
                 }
               }
@@ -495,14 +572,6 @@ struct ArtistDetailView: View {
           }
           Text(detail.name).font(.headline).foregroundStyle(.white).lineLimit(1)
           Spacer()
-          if model.isActiveCreatedPlaylist() {
-            Button { model.deleteActivePlaylist() } label: {
-              Image(systemName: "trash")
-                .foregroundStyle(Color(hex: 0xFF8F8F))
-                .frame(width: 38, height: 38)
-                .background(.ultraThinMaterial, in: Circle())
-            }
-          }
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
@@ -1093,6 +1162,14 @@ struct NowPlayingStage: View {
         .listStyle(.plain)
         .navigationTitle("播放队列 · \(model.queue.count) 首")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          if model.queue.count > 1 {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button("清空待播") { model.clearUpcomingQueue() }
+                .font(.footnote)
+            }
+          }
+        }
       }
       .presentationDetents([.medium, .large])
       .presentationDragIndicator(.visible)
@@ -1799,6 +1876,15 @@ struct SettingsSheet: View {
           Toggle("显示译文", isOn: Binding(get: { model.showTranslation }, set: { _ in model.toggleTranslation() }))
           Toggle("显示罗马音", isOn: Binding(get: { model.showRomanization }, set: { _ in model.toggleRomanization() }))
         }
+        Section("定时关闭") {
+          Picker(model.sleepTimerBadge().isEmpty ? "定时停止播放" : "剩余 \(model.sleepTimerBadge())", selection: Binding(get: { model.sleepMode }, set: { model.setSleepTimer($0) })) {
+            Text("关闭").tag("off")
+            Text("15 分钟").tag("15")
+            Text("30 分钟").tag("30")
+            Text("60 分钟").tag("60")
+            Text("播完本首后").tag("track")
+          }
+        }
         Section("本地缓存") {
           HStack {
             VStack(alignment: .leading, spacing: 2) {
@@ -1848,7 +1934,8 @@ struct CreatePlaylistSheet: View {
 
 struct PlaylistPickerSheet: View {
   @ObservedObject var model: Player
-  let song: Song
+  let song: Song?
+  let batch: [Song]
 
   var body: some View {
     let created = model.userPlaylists.filter { $0.group == "created" }
@@ -1859,7 +1946,8 @@ struct PlaylistPickerSheet: View {
         } else {
           ForEach(created) { pl in
             Button {
-              model.addSongToPlaylist(pl, song: song)
+              if !batch.isEmpty { model.addBatchToPlaylist(pl, songs: batch) }
+              else if let song { model.addSongToPlaylist(pl, song: song) }
             } label: {
               HStack(spacing: 12) {
                 CoverImage(url: pl.cover, size: 44, radius: 8)
@@ -1872,15 +1960,19 @@ struct PlaylistPickerSheet: View {
           }
         }
       }
-      .navigationTitle("添加到歌单")
+      .navigationTitle(batch.isEmpty ? "添加到歌单" : "添加 \(batch.count) 首到歌单")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") { model.playlistPickerSong = nil }
+          Button("关闭") {
+            model.playlistPickerSong = nil
+            model.playlistPickerBatch = []
+          }
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("新建") {
             model.playlistPickerSong = nil
+            model.playlistPickerBatch = []
             model.createPlaylistOpen = true
           }
         }

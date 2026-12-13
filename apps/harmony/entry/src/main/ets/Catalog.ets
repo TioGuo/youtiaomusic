@@ -836,6 +836,49 @@ export async function editPlaylistTracks(playlistId: number, songId: number, op:
   return code === 200 || code === 502
 }
 
+export async function editPlaylistTracksBatch(
+  playlistId: number,
+  songIds: number[],
+  op: 'add' | 'del'
+): Promise<boolean> {
+  if (!sessionCookie || playlistId <= 0 || songIds.length === 0) return false
+  const unique: number[] = []
+  const seen = new Set<number>()
+  for (let i = 0; i < songIds.length; i++) {
+    const id = songIds[i]
+    if (id > 0 && !seen.has(id)) {
+      seen.add(id)
+      unique.push(id)
+    }
+  }
+  if (unique.length === 0) return false
+  let anyOk = false
+  for (let start = 0; start < unique.length; start += 100) {
+    const chunk = unique.slice(start, Math.min(start + 100, unique.length))
+    if (chunk.length === 1) {
+      if (await editPlaylistTracks(playlistId, chunk[0], op)) anyOk = true
+      continue
+    }
+    const idsJson = '[' + chunk.join(',') + ']'
+    const body = `op=${op}&pid=${playlistId}&trackIds=${encodeURIComponent(idsJson)}&imme=true`
+    try {
+      const box = await requestFull(
+        `https://music.163.com/api/playlist/manipulate/tracks?timestamp=${Date.now()}`,
+        true,
+        15000,
+        http.RequestMethod.POST,
+        body
+      )
+      const parsed = JSON.parse(box.body) as PlaylistTracksResponse
+      const code = parsed.body?.code ?? parsed.code ?? 0
+      if (code === 200 || code === 502) anyOk = true
+    } catch {
+      // Continue remaining chunks if a chunk fails.
+    }
+  }
+  return anyOk
+}
+
 export async function fetchHeartbeatTracks(seedSongId: number, likedPlaylistId: number): Promise<Song[]> {
   if (!sessionCookie || seedSongId <= 0 || likedPlaylistId <= 0) return []
   const body = `songId=${seedSongId}&type=fromPlayOne&playlistId=${likedPlaylistId}&startMusicId=${seedSongId}&count=1`

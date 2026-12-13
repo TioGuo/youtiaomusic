@@ -556,6 +556,38 @@ enum Catalog {
     return code == 200 || code == 502
   }
 
+  static func editPlaylistTracksBatch(playlistId: Int64, songIds: [Int64], op: String) async -> Bool {
+    guard !getSessionCookie().isEmpty, playlistId > 0 else { return false }
+    var seen = Set<Int64>()
+    let unique = songIds.filter { $0 > 0 && seen.insert($0).inserted }
+    guard !unique.isEmpty else { return false }
+    var anyOk = false
+    var start = 0
+    while start < unique.count {
+      let end = min(start + 100, unique.count)
+      let chunk = Array(unique[start..<end])
+      start = end
+      if chunk.count == 1 {
+        if await editPlaylistTracks(playlistId: playlistId, songId: chunk[0], op: op) { anyOk = true }
+        continue
+      }
+      let idsJson = "[" + chunk.map { "\($0)" }.joined(separator: ",") + "]"
+      let encoded = idsJson.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? idsJson
+      if let (json, _) = try? await fetchJSON(
+        "playlist/manipulate/tracks",
+        ["timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+        includeCookie: true,
+        method: "POST",
+        formBody: "op=\(op)&pid=\(playlistId)&trackIds=\(encoded)&imme=true"
+      ) {
+        let inner = (json["body"] as? [String: Any]).map { int64($0["code"]) } ?? 0
+        let code = inner > 0 ? inner : int64(json["code"])
+        if code == 200 || code == 502 { anyOk = true }
+      }
+    }
+    return anyOk
+  }
+
   static func fetchHeartbeatTracks(seedSongId: Int64, likedPlaylistId: Int64) async throws -> [Song] {
     guard !getSessionCookie().isEmpty, likedPlaylistId > 0, seedSongId > 0 else { return [] }
     let body = "songId=\(seedSongId)&type=fromPlayOne&playlistId=\(likedPlaylistId)&startMusicId=\(seedSongId)&count=1"

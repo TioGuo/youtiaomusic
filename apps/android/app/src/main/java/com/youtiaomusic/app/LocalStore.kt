@@ -18,7 +18,9 @@ data class UserPrefs(
   val showRomanization: Boolean = false,
   val recentTracks: List<Song> = emptyList(),
   val localLikedSongs: List<Song> = emptyList(),
-  val downloads: List<DownloadedItem> = emptyList()
+  val downloads: List<DownloadedItem> = emptyList(),
+  val lastQueue: List<Song> = emptyList(),
+  val lastQueueIndex: Int = -1
 )
 
 class LocalStore(private val context: Context) {
@@ -35,7 +37,9 @@ class LocalStore(private val context: Context) {
     val liked = decodeSongs(prefs.getString("localLikedSongs", "[]").orEmpty())
     val downloads = decodeDownloads(prefs.getString("downloads", "[]").orEmpty())
       .filter { File(it.filePath).exists() }
-    return UserPrefs(cookie, playQuality, downloadQuality, lyricSource, showTranslation, showRomanization, recent, liked, downloads)
+    val lastQueue = decodeSongs(prefs.getString("lastQueue", "[]").orEmpty())
+    val lastIdx = prefs.getInt("lastQueueIndex", -1).takeIf { it in lastQueue.indices } ?: -1
+    return UserPrefs(cookie, playQuality, downloadQuality, lyricSource, showTranslation, showRomanization, recent, liked, downloads, lastQueue, lastIdx)
   }
 
   fun saveCookie(value: String) { prefs.edit().putString("cookie", value).apply() }
@@ -47,6 +51,9 @@ class LocalStore(private val context: Context) {
   fun saveRecent(songs: List<Song>) { prefs.edit().putString("recentTracks", encodeSongs(songs)).apply() }
   fun saveLocalLiked(songs: List<Song>) { prefs.edit().putString("localLikedSongs", encodeSongs(songs)).apply() }
   fun saveDownloads(items: List<DownloadedItem>) { prefs.edit().putString("downloads", encodeDownloads(items)).apply() }
+  fun saveLastQueue(songs: List<Song>, index: Int) {
+    prefs.edit().putString("lastQueue", encodeSongs(songs)).putInt("lastQueueIndex", index).apply()
+  }
 
   suspend fun downloadTrack(song: Song, url: String, quality: AudioQuality): DownloadedItem =
     withContext(Dispatchers.IO) {

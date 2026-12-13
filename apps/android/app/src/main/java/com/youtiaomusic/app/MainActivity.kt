@@ -134,6 +134,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var topCharts by mutableStateOf<List<PlaylistSummary>>(emptyList())
   var newSongs by mutableStateOf<List<Song>>(emptyList())
   var activePlaylist by mutableStateOf<PlaylistDetail?>(null)
+  var playlistFilter by mutableStateOf("")
+  var playlistSelectMode by mutableStateOf(false)
+  var selectedTrackIds by mutableStateOf<Set<String>>(emptySet())
   var playlistLoading by mutableStateOf(false)
   var activeArtist by mutableStateOf<ArtistDetail?>(null)
   var artistLoading by mutableStateOf(false)
@@ -186,7 +189,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var downloads by mutableStateOf<List<DownloadedItem>>(emptyList())
   var createPlaylistOpen by mutableStateOf(false)
   var playlistPickerSong by mutableStateOf<Song?>(null)
+  var playlistPickerBatch by mutableStateOf<List<Song>>(emptyList())
   var playlistActionBusy by mutableStateOf(false)
+
+  // Sleep timer
+  var sleepMode by mutableStateOf("off")
+  var sleepRemainingSec by mutableIntStateOf(0)
 
   private var playJob: Job? = null
   private var lyricJob: Job? = null
@@ -194,6 +202,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   private var searchJob: Job? = null
   private var qrJob: Job? = null
   private var bannerJob: Job? = null
+  private var sleepJob: Job? = null
+  private var consecutiveFailures = 0
 
   init {
     val prefs = store.load()
@@ -207,6 +217,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     likedSongs = prefs.localLikedSongs
     likedIds = prefs.localLikedSongs.map { it.id }.toSet()
     downloads = prefs.downloads
+    if (prefs.lastQueue.isNotEmpty() && prefs.lastQueueIndex in prefs.lastQueue.indices) {
+      queue = prefs.lastQueue
+      currentIndex = prefs.lastQueueIndex
+      val restored = prefs.lastQueue[prefs.lastQueueIndex]
+      currentSong = restored
+      durationMs = restored.durationMs.coerceAtLeast(1L)
+      loadLyricsFor(restored)
+      themeJob = viewModelScope.launch { palette = CoverThemeExtractor.extract(restored.cover) }
+    }
     lyricCacheBytes = store.lyricCacheBytes()
     if (prefs.cookie.isNotEmpty()) {
       Catalog.setSessionCookie(prefs.cookie)
@@ -244,6 +263,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   override fun onPlaybackStateChanged(playbackState: Int) {
     if (playbackState == Player.STATE_ENDED) {
+      if (sleepMode == "track") {
+        sleepMode = "off"
+        sleepRemainingSec = 0
+        controller?.pause()
+        showBanner("已播完本首，定时暂停生效")
+        return
+      }
       if (playMode == PlayMode.REPEAT && !heartbeatActive) {
         controller?.seekTo(0L)
         controller?.play()
@@ -256,10 +282,23 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   override fun onIsPlayingChanged(isPlaying: Boolean) {
     playing = isPlaying
+    if (isPlaying) consecutiveFailures = 0
   }
 
   override fun onPlayerError(error: PlaybackException) {
-    showBanner("播放失败，试试切歌或切换音质")
+    if (queue.size > 1 && consecutiveFailures < 3) {
+      consecutiveFailures++
+      val title = currentSong?.title ?: "当前歌曲"
+      showBanner("《$title》暂不可播，已自动跳过")
+      viewModelScope.launch {
+        delay(650L)
+        val next = nextIndex(1, automatic = true)
+        if (next >= 0 && next != currentIndex) playAt(next)
+      }
+    } else {
+      consecutiveFailures = 0
+      showBanner("播放失败，试试切歌或切换音质")
+    }
   }
 
   fun showBanner(text: String) {
@@ -600,6 +639,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   fun openPlaylist(summary: PlaylistSummary) {
     activeArtist = null
+    playlistFilter = ""
+    playlistSelectMode = false
+    selectedTrackIds = emptySet()
     playlistLoading = true
     activePlaylist = PlaylistDetail(summary.id, summary.name, summary.cover, summary.subtitle, emptyList())
     viewModelScope.launch {
@@ -611,8 +653,195 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   fun openVirtualPlaylist(id: Long, name: String, description: String, tracks: List<Song>) {
     activeArtist = null
+    playlistFilter = ""
+    playlistSelectMode = false
+    selectedTrackIds = emptySet()
     playlistLoading = false
     activePlaylist = PlaylistDetail(id, name, tracks.firstOrNull()?.cover, description, tracks)
+  }
+
+  fun filteredActivePlaylistTracks(): List<Song> {
+    val all = activePlaylist?.tracks ?: return emptyList()
+    val q = playlistFilter.trim().lowercase()
+    if (q.isEmpty()) return all
+    return all.filter {
+      it.title.lowercase().contains(q) || it.artists.lowercase().contains(q) || it.album.lowercase().contains(q)
+    }
+  }
+
+  fun exitPlaylistSelectMode() {
+    playlistSelectMode = false
+    selectedTrackIds = emptySet()
+  }
+
+  fun toggleTrackSelection(id: String) {
+    selectedTrackIds = if (id in selectedTrackIds) selectedTrackIds - id else selectedTrackIds + id
+  }
+
+  fun toggleSelectAllFiltered() {
+    val visible = filteredActivePlaylistTracks()
+    if (visible.isEmpty()) return
+    selectedTrackIds = if (visible.all { it.id in selectedTrackIds }) emptySet() else visible.map { it.id }.toSet()
+  }
+
+  private fun selectedSongs(): List<Song> =
+    (activePlaylist?.tracks ?: emptyList()).filter { it.id in selectedTrackIds }
+
+  fun batchEnqueueSelected() {
+    val picked = selectedSongs()
+    if (picked.isEmpty()) { showBanner("请先选择至少一首歌曲"); return }
+    if (queue.isEmpty()) {
+      playFromList(picked, 0)
+    } else {
+      val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
+      queue = queue.toMutableList().apply { addAll(insertAt, picked) }
+      persistQueueState()
+    }
+    exitPlaylistSelectMode()
+    showBanner("已将 ${picked.size} 首加入下一首播放")
+  }
+
+  fun openBatchPlaylistPicker() {
+    val picked = selectedSongs()
+    if (picked.isEmpty()) { showBanner("请先选择至少一首歌曲"); return }
+    if (account == null) {
+      showBanner("登录后可将歌曲加入歌单")
+      openQrLogin()
+      return
+    }
+    playlistPickerSong = null
+    playlistPickerBatch = picked
+  }
+
+  fun addBatchToPlaylist(playlist: PlaylistSummary, songs: List<Song>) {
+    if (playlistActionBusy || songs.isEmpty()) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ok = runCatching { Catalog.editPlaylistTracksBatch(playlist.id, songs.map { it.id }, "add") }.getOrDefault(false)
+        if (!ok) {
+          showBanner("批量添加失败")
+        } else {
+          playlistPickerBatch = emptyList()
+          exitPlaylistSelectMode()
+          showBanner("已添加 ${songs.size} 首到「${playlist.name}」")
+          account?.let { acc ->
+            val refreshed = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+            if (refreshed.isNotEmpty()) userPlaylists = refreshed
+          }
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  fun batchDownloadSelected() {
+    val picked = selectedSongs()
+    if (picked.isEmpty()) { showBanner("请先选择至少一首歌曲"); return }
+    exitPlaylistSelectMode()
+    var queued = 0
+    picked.forEach { song ->
+      if (findDownload(song.id) == null && song.id !in downloadingIds) {
+        queued++
+        downloadSong(song)
+      }
+    }
+    showBanner(if (queued > 0) "开始批量下载 $queued 首歌曲…" else "所选歌曲均已离线下载")
+  }
+
+  fun batchRemoveSelected() {
+    val active = activePlaylist ?: return
+    val picked = selectedSongs()
+    if (picked.isEmpty() || playlistActionBusy) return
+    if (active.id == -103L) {
+      picked.forEach { song -> findDownload(song.id)?.let { deleteDownload(it) } }
+      val removeIds = picked.map { it.id }.toSet()
+      val remaining = active.tracks.filterNot { it.id in removeIds }
+      activePlaylist = active.copy(cover = remaining.firstOrNull()?.cover ?: active.cover, tracks = remaining)
+      exitPlaylistSelectMode()
+      showBanner("已删除 ${picked.size} 首离线下载")
+      return
+    }
+    if (!isActiveCreatedPlaylist()) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ids = picked.map { it.id }
+        val ok = runCatching { Catalog.editPlaylistTracksBatch(active.id, ids, "del") }.getOrDefault(false)
+        if (!ok) {
+          showBanner("批量移出失败")
+        } else {
+          val idSet = ids.toSet()
+          val remaining = active.tracks.filterNot { it.id in idSet }
+          activePlaylist = active.copy(description = "${remaining.size} 首歌曲", tracks = remaining)
+          exitPlaylistSelectMode()
+          showBanner("已移出 ${ids.size} 首歌曲")
+          account?.let { acc ->
+            val refreshed = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+            if (refreshed.isNotEmpty()) userPlaylists = refreshed
+          }
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  private fun persistQueueState() {
+    val capped: List<Song>
+    val savedIdx: Int
+    if (queue.size <= 100) {
+      capped = queue
+      savedIdx = currentIndex
+    } else {
+      val start = (currentIndex - 20).coerceIn(0, queue.size - 100)
+      capped = queue.subList(start, start + 100)
+      savedIdx = (currentIndex - start).coerceIn(0, capped.lastIndex)
+    }
+    store.saveLastQueue(capped, savedIdx)
+  }
+
+  fun clearUpcomingQueue() {
+    if (queue.size <= 1) return
+    val cur = queue.getOrNull(currentIndex) ?: return
+    queue = listOf(cur)
+    currentIndex = 0
+    persistQueueState()
+    showBanner("已清空待播队列")
+  }
+
+  fun setSleepTimer(mode: String) {
+    sleepJob?.cancel()
+    sleepMode = mode
+    if (mode == "off") {
+      sleepRemainingSec = 0
+      showBanner("已关闭定时停止")
+      return
+    }
+    if (mode == "track") {
+      sleepRemainingSec = 0
+      showBanner("将在播完当前曲目后暂停")
+      return
+    }
+    val mins = mode.toIntOrNull() ?: return
+    sleepRemainingSec = mins * 60
+    showBanner("已设定时关闭：$mins 分钟")
+    sleepJob = viewModelScope.launch {
+      while (sleepRemainingSec > 0) {
+        delay(1000L)
+        sleepRemainingSec--
+      }
+      sleepMode = "off"
+      controller?.pause()
+      showBanner("定时关闭已生效，祝好梦")
+    }
+  }
+
+  fun sleepTimerBadge(): String = when {
+    sleepMode == "track" -> "播完本首"
+    sleepMode != "off" && sleepRemainingSec > 0 -> "%d:%02d".format(sleepRemainingSec / 60, sleepRemainingSec % 60)
+    else -> ""
   }
 
   fun openDailyPlaylist() {
@@ -757,6 +986,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
     val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
     queue = queue.toMutableList().apply { add(insertAt, song) }
+    persistQueueState()
     showBanner("已加入下一首：${song.title}")
   }
 
@@ -764,6 +994,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     if (index !in queue.indices || index == currentIndex) return
     queue = queue.filterIndexed { i, _ -> i != index }
     if (index < currentIndex) currentIndex--
+    persistQueueState()
   }
 
   fun cyclePlayMode() {
@@ -877,6 +1108,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     isLocalPlayback = false
     recentTracks = (listOf(song) + recentTracks.filter { it.id != song.id }).take(100)
     store.saveRecent(recentTracks)
+    persistQueueState()
 
     loadLyricsFor(song)
     themeJob?.cancel()
@@ -901,7 +1133,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         val resolved = runCatching { Catalog.resolveStream(song.id, playQuality) }.getOrNull()
         ensureActive()
         if (resolved == null) {
-          showBanner("当前歌曲暂无可播放音源（可扫码登录）")
+          if (queue.size > 1 && consecutiveFailures < 3) {
+            consecutiveFailures++
+            showBanner("《${song.title}》暂无音源，已自动跳过")
+            delay(650L)
+            val next = nextIndex(1, automatic = true)
+            if (next >= 0 && next != currentIndex) playAt(next)
+          } else {
+            consecutiveFailures = 0
+            showBanner("当前歌曲暂无可播放音源（可扫码登录）")
+          }
           return@launch
         }
         uri = Uri.parse(resolved.url)
@@ -970,15 +1211,23 @@ fun YoutiaoApp(model: MusicModel = viewModel()) {
       val isLandscapePhone = maxWidth > maxHeight && maxHeight < 520.dp
       val wide = maxWidth >= 700.dp && maxHeight >= 520.dp
 
-      BackHandler(enabled = model.qualitySheetOpen || model.qrOpen || model.settingsOpen || model.queueSheetOpen || (!wide && model.expanded) || model.activeArtist != null || model.activePlaylist != null || (model.activeTab == 0 && model.query.isNotBlank()) || model.activeTab != 0) {
+      BackHandler(enabled = model.qualitySheetOpen || model.playlistPickerSong != null || model.playlistPickerBatch.isNotEmpty() || model.qrOpen || model.settingsOpen || model.queueSheetOpen || (!wide && model.expanded) || model.activeArtist != null || model.activePlaylist != null || (model.activeTab == 0 && model.query.isNotBlank()) || model.activeTab != 0) {
         when {
           model.qualitySheetOpen -> model.qualitySheetOpen = false
+          model.playlistPickerSong != null || model.playlistPickerBatch.isNotEmpty() -> {
+            model.playlistPickerSong = null
+            model.playlistPickerBatch = emptyList()
+          }
           model.qrOpen -> model.closeQrLogin()
           model.settingsOpen -> model.settingsOpen = false
           model.queueSheetOpen -> model.queueSheetOpen = false
           !wide && model.expanded -> model.expanded = false
           model.activeArtist != null -> model.activeArtist = null
-          model.activePlaylist != null -> model.activePlaylist = null
+          model.activePlaylist != null -> when {
+            model.playlistSelectMode -> model.exitPlaylistSelectMode()
+            model.playlistFilter.isNotBlank() -> model.playlistFilter = ""
+            else -> model.activePlaylist = null
+          }
           model.activeTab == 0 && model.query.isNotBlank() -> model.clearSearch()
           model.activeTab != 0 -> model.activeTab = 0
         }
@@ -1009,7 +1258,9 @@ fun YoutiaoApp(model: MusicModel = viewModel()) {
       if (model.qrOpen) QrLoginDialog(model, accent, dockTint)
       if (model.createPlaylistOpen) CreatePlaylistDialog(model, accent, dockTint)
       if (model.qualitySheetOpen) QualityPickerDialog(model, accent, dockTint)
-      model.playlistPickerSong?.let { song -> PlaylistPickerDialog(model, song, accent, dockTint) }
+      if (model.playlistPickerSong != null || model.playlistPickerBatch.isNotEmpty()) {
+        PlaylistPickerDialog(model, model.playlistPickerSong, model.playlistPickerBatch, accent, dockTint)
+      }
 
       if (model.banner.isNotEmpty()) {
         Box(
@@ -1346,7 +1597,24 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
           Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White)
         }
         Text(detail.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (model.isActiveCreatedPlaylist()) {
+        if (detail.tracks.isNotEmpty()) {
+          Box(
+            Modifier
+              .clip(RoundedCornerShape(16.dp))
+              .background(if (model.playlistSelectMode) accent else Color(0x20FFFFFF))
+              .clickable {
+                if (model.playlistSelectMode) model.exitPlaylistSelectMode()
+                else {
+                  model.playlistSelectMode = true
+                  model.selectedTrackIds = emptySet()
+                }
+              }
+              .padding(horizontal = 12.dp, vertical = 7.dp)
+          ) {
+            Text(if (model.playlistSelectMode) "完成" else "多选", color = if (model.playlistSelectMode) Color(0xFF141018) else Color(0xFFECE8F3), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+          }
+        }
+        if (model.isActiveCreatedPlaylist() && !model.playlistSelectMode) {
           IconButton(onClick = { model.deleteActivePlaylist() }, modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x30FFFFFF))) {
             Icon(Icons.Rounded.DeleteOutline, null, tint = Color(0xFFFF8F8F))
           }
@@ -1377,14 +1645,101 @@ private fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acce
     if (model.playlistLoading) {
       item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) } }
     } else {
-      itemsIndexed(detail.tracks, key = { idx, s -> "pl-${detail.id}-$idx-${s.id}" }) { idx, song ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-          Box(Modifier.weight(1f)) {
-            TrackRow(song, idx, detail.tracks, showIndex = true, model = model, accent = accent)
+      val visibleTracks = model.filteredActivePlaylistTracks()
+      if (detail.tracks.size >= 6) {
+        item {
+          Row(
+            Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp)
+              .height(38.dp)
+              .clip(RoundedCornerShape(19.dp))
+              .background(Color(0x16FFFFFF))
+              .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Icon(Icons.Rounded.Search, null, tint = Color(0xFF9E98AA), modifier = Modifier.size(16.dp))
+            Box(Modifier.weight(1f)) {
+              if (model.playlistFilter.isEmpty()) Text("在 ${detail.tracks.size} 首歌曲中筛选…", color = Color(0xFF8A8497), fontSize = 13.sp)
+              BasicTextField(
+                value = model.playlistFilter,
+                onValueChange = { model.playlistFilter = it },
+                singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                cursorBrush = SolidColor(accent),
+                modifier = Modifier.fillMaxWidth()
+              )
+            }
+            if (model.playlistFilter.isNotEmpty()) {
+              Icon(Icons.Rounded.Cancel, null, tint = Color(0xFF8E889C), modifier = Modifier.size(16.dp).clickable { model.playlistFilter = "" })
+            }
           }
-          if (model.isActiveCreatedPlaylist() || detail.id == -103L) {
-            IconButton(onClick = { model.removeSongFromActivePlaylist(song) }, modifier = Modifier.size(34.dp)) {
-              Icon(Icons.Rounded.RemoveCircleOutline, null, tint = Color(0xFFFF8F8F), modifier = Modifier.size(18.dp))
+        }
+      }
+      if (model.playlistSelectMode) {
+        item {
+          Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Text(
+              if (model.selectedTrackIds.isNotEmpty()) "已选 ${model.selectedTrackIds.size} 首" else "点击多选",
+              color = Color.White,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Medium,
+              modifier = Modifier.weight(1f)
+            )
+            MiniToggle("全选", false, accent) { model.toggleSelectAllFiltered() }
+            MiniToggle("下一首", false, accent) { model.batchEnqueueSelected() }
+            MiniToggle("加歌单", false, accent) { model.openBatchPlaylistPicker() }
+            MiniToggle("下载", false, accent) { model.batchDownloadSelected() }
+            if (model.isActiveCreatedPlaylist() || detail.id == -103L) {
+              Box(
+                Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x28FF5252)).clickable { model.batchRemoveSelected() }.padding(horizontal = 9.dp, vertical = 5.dp)
+              ) {
+                Text("移出", color = Color(0xFFFF9E9E), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+        }
+      }
+      itemsIndexed(visibleTracks, key = { idx, s -> "pl-${detail.id}-$idx-${s.id}" }) { idx, song ->
+        if (model.playlistSelectMode) {
+          val picked = song.id in model.selectedTrackIds
+          Row(
+            Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .background(if (picked) Color(0x20FFFFFF) else Color.Transparent)
+              .clickable { model.toggleTrackSelection(song.id) }
+              .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(
+              if (picked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+              null,
+              tint = if (picked) accent else Color(0xFF7E788C),
+              modifier = Modifier.size(20.dp)
+            )
+            AsyncImage(song.cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF221E28)), contentScale = ContentScale.Crop)
+            Column(Modifier.weight(1f)) {
+              Text(song.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(song.artists, color = Color(0xFF9B95A6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+        } else {
+          Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+              TrackRow(song, idx, visibleTracks, showIndex = true, model = model, accent = accent)
+            }
+            if (model.isActiveCreatedPlaylist() || detail.id == -103L) {
+              IconButton(onClick = { model.removeSongFromActivePlaylist(song) }, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.RemoveCircleOutline, null, tint = Color(0xFFFF8F8F), modifier = Modifier.size(18.dp))
+              }
             }
           }
         }
@@ -2508,8 +2863,23 @@ private fun NowPlayingStage(
             .navigationBarsPadding()
             .padding(16.dp)
         ) {
-          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("播放队列 · ${model.queue.size} 首", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            val badge = model.sleepTimerBadge()
+            if (badge.isNotEmpty()) {
+              Box(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x20FFFFFF)).clickable { model.settingsOpen = true }.padding(horizontal = 8.dp, vertical = 4.dp)
+              ) {
+                Text(badge, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+            if (model.queue.size > 1) {
+              Box(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x18FFFFFF)).clickable { model.clearUpcomingQueue() }.padding(horizontal = 8.dp, vertical = 4.dp)
+              ) {
+                Text("清空待播", color = Color(0xFFB0AAB9), fontSize = 12.sp)
+              }
+            }
             IconButton(onClick = { model.queueSheetOpen = false }) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
           }
           LazyColumn(Modifier.weight(1f)) {
@@ -2770,6 +3140,23 @@ private fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
         }
       }
 
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("定时关闭", color = Color(0xFFEAE6F2), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        val slp = model.sleepTimerBadge()
+        if (slp.isNotEmpty()) Text(slp, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+      }
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("off" to "关闭", "15" to "15分", "30" to "30分", "60" to "60分", "track" to "本首后").forEach { (key, label) ->
+          val active = model.sleepMode == key
+          Box(
+            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.setSleepTimer(key) }.padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+
       Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x16FFFFFF)).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2886,9 +3273,12 @@ private fun CreatePlaylistDialog(model: MusicModel, accent: Color, dockTint: Col
 }
 
 @Composable
-private fun PlaylistPickerDialog(model: MusicModel, song: Song, accent: Color, dockTint: Color) {
+private fun PlaylistPickerDialog(model: MusicModel, song: Song?, batch: List<Song>, accent: Color, dockTint: Color) {
   val created = model.userPlaylists.filter { it.group == "created" }
-  Dialog(onDismissRequest = { model.playlistPickerSong = null }) {
+  Dialog(onDismissRequest = {
+    model.playlistPickerSong = null
+    model.playlistPickerBatch = emptyList()
+  }) {
     Column(
       Modifier
         .fillMaxWidth()
@@ -2901,10 +3291,17 @@ private fun PlaylistPickerDialog(model: MusicModel, song: Song, accent: Color, d
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
           Text("添加到歌单", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-          Text(song.title, color = Color(0xFFA8A2B3), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(
+            if (batch.isNotEmpty()) "已选 ${batch.size} 首歌曲" else song?.title.orEmpty(),
+            color = Color(0xFFA8A2B3),
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
         }
         TextButton(onClick = {
           model.playlistPickerSong = null
+          model.playlistPickerBatch = emptyList()
           model.createPlaylistOpen = true
         }) {
           Text("+ 新建", color = accent, fontWeight = FontWeight.Bold)
@@ -2920,7 +3317,10 @@ private fun PlaylistPickerDialog(model: MusicModel, song: Song, accent: Color, d
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color(0x16FFFFFF))
-                .clickable { model.addSongToPlaylist(pl, song) }
+                .clickable {
+                  if (batch.isNotEmpty()) model.addBatchToPlaylist(pl, batch)
+                  else if (song != null) model.addSongToPlaylist(pl, song)
+                }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(10.dp)
