@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { fileIo } from '@kit.CoreFileKit'
 import { http } from '@kit.NetworkKit'
-import { AudioQuality, DownloadedItem, LyricSourcePref, Song } from './Catalog'
+import { AudioQuality, DownloadedItem, LyricSourcePref, ParsedLyrics, Song } from './Catalog'
 
 export interface OpenedLocalFile {
   fd: number
@@ -40,9 +40,11 @@ export function defaultUserPrefs(): UserPrefs {
 export class LocalStore {
   private pref?: preferences.Preferences
   private filesDir: string = ''
+  private cacheDir: string = ''
 
   async init(context: common.UIAbilityContext): Promise<UserPrefs> {
     this.filesDir = context.filesDir
+    this.cacheDir = context.cacheDir
     try {
       this.pref = await preferences.getPreferences(context, PREFS_NAME)
       const defaults = defaultUserPrefs()
@@ -186,6 +188,85 @@ export class LocalStore {
       return opened
     } catch {
       return null
+    }
+  }
+
+  private ensureLyricCacheDir(): string {
+    const base = this.cacheDir || this.filesDir
+    if (!base) return ''
+    const dir = base + '/lyrics_cache'
+    try {
+      if (!fileIo.accessSync(dir)) fileIo.mkdirSync(dir)
+    } catch {
+      try { fileIo.mkdirSync(dir) } catch { /* ignore */ }
+    }
+    return dir
+  }
+
+  readCachedLyrics(songId: number, pref: LyricSourcePref): ParsedLyrics | null {
+    try {
+      const dir = this.ensureLyricCacheDir()
+      if (!dir) return null
+      const path = `${dir}/${songId}_${pref}.json`
+      if (!fileIo.accessSync(path)) return null
+      const raw = fileIo.readTextSync(path)
+      if (!raw) return null
+      const parsed = JSON.parse(raw) as ParsedLyrics
+      if (parsed && (parsed.lines.length > 0 || parsed.plain.length > 0)) {
+        return parsed
+      }
+      return null
+    } catch {
+      return null
+    }
+  }
+
+  writeCachedLyrics(songId: number, pref: LyricSourcePref, parsed: ParsedLyrics): void {
+    try {
+      if (parsed.lines.length === 0 && !parsed.plain) return
+      const dir = this.ensureLyricCacheDir()
+      if (!dir) return
+      const path = `${dir}/${songId}_${pref}.json`
+      const file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC)
+      try {
+        fileIo.writeSync(file.fd, JSON.stringify(parsed))
+      } finally {
+        fileIo.closeSync(file.fd)
+      }
+    } catch {
+      // Ignore cache write errors.
+    }
+  }
+
+  lyricCacheBytes(): number {
+    try {
+      const dir = this.ensureLyricCacheDir()
+      if (!dir || !fileIo.accessSync(dir)) return 0
+      const names = fileIo.listFileSync(dir)
+      let total = 0
+      for (let i = 0; i < names.length; i++) {
+        try {
+          total += fileIo.statSync(`${dir}/${names[i]}`).size
+        } catch {
+          // Skip unreadable file.
+        }
+      }
+      return total
+    } catch {
+      return 0
+    }
+  }
+
+  clearLyricCache(): void {
+    try {
+      const dir = this.ensureLyricCacheDir()
+      if (!dir || !fileIo.accessSync(dir)) return
+      const names = fileIo.listFileSync(dir)
+      for (let i = 0; i < names.length; i++) {
+        try { fileIo.unlinkSync(`${dir}/${names[i]}`) } catch { /* ignore */ }
+      }
+    } catch {
+      // Ignore clear errors.
     }
   }
 

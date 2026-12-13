@@ -10,11 +10,11 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class AudioQuality(val apiLevel: String, val label: String, val bitrate: Int) {
-  STANDARD("standard", "标准", 128000),
-  EXHIGH("exhigh", "极高", 320000),
-  LOSSLESS("lossless", "无损", 999000),
-  HIRES("hires", "Hi-Res", 999000);
+enum class AudioQuality(val apiLevel: String, val label: String, val bitrate: Int, val subtitle: String) {
+  STANDARD("standard", "标准", 128000, "128 kbps · 流畅省流"),
+  EXHIGH("exhigh", "极高", 320000, "320 kbps · 极高立体声"),
+  LOSSLESS("lossless", "无损", 999000, "FLAC · CD 级无损"),
+  HIRES("hires", "Hi-Res", 999000, "Hi-Res · 高解析度母带");
 
   companion object {
     fun fromKey(key: String?): AudioQuality = entries.firstOrNull { it.apiLevel == key } ?: EXHIGH
@@ -226,12 +226,17 @@ object Catalog {
         conn.requestMethod = method
         conn.connectTimeout = timeoutMs.coerceAtMost(8000)
         conn.readTimeout = timeoutMs
-        conn.setRequestProperty("Referer", "https://music.163.com/")
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-        if (withCookie && sessionCookie.isNotEmpty()) {
-          conn.setRequestProperty("Cookie", "$sessionCookie; os=pc; appver=3.1.3.203419")
-        } else if (!withCookie && method == "POST") {
-          conn.setRequestProperty("Cookie", "os=pc; appver=3.1.3.203419")
+        val isNetease = fullUrl.contains("music.163.com", ignoreCase = true) || fullUrl.contains("music.126.net", ignoreCase = true)
+        if (isNetease) {
+          conn.setRequestProperty("Referer", "https://music.163.com/")
+          conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+          if (withCookie && sessionCookie.isNotEmpty()) {
+            conn.setRequestProperty("Cookie", "$sessionCookie; os=pc; appver=3.1.3.203419")
+          } else if (!withCookie && method == "POST") {
+            conn.setRequestProperty("Cookie", "os=pc; appver=3.1.3.203419")
+          }
+        } else {
+          conn.setRequestProperty("User-Agent", "youtiaomusic-android/0.2.0")
         }
         if (method == "POST") {
           conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
@@ -759,6 +764,7 @@ object Catalog {
       var translation = ""
       var romanization = ""
       val words = mutableListOf<LyricWord>()
+      var lastWordEndIdx = -1
       for (sMatch in spanRegex.findAll(inner)) {
         val sAttrs = sMatch.groupValues[1]
         val sBody = sMatch.groupValues[2]
@@ -771,10 +777,18 @@ object Catalog {
             val wBegin = attrValue(sAttrs, "begin")
             val wText = stripTags(sBody)
             if (wBegin.isNotEmpty() && wText.isNotEmpty()) {
+              if (lastWordEndIdx >= 0 && sMatch.range.first > lastWordEndIdx) {
+                val between = inner.substring(lastWordEndIdx, sMatch.range.first)
+                if (between.any { it.isWhitespace() } && words.isNotEmpty() && !words.last().text.endsWith(" ")) {
+                  val prev = words.last()
+                  words[words.lastIndex] = prev.copy(text = prev.text + " ")
+                }
+              }
               val ws = parseTtmlTimestamp(wBegin)
               val wEnd = attrValue(sAttrs, "end")
               val we = if (wEnd.isNotEmpty()) parseTtmlTimestamp(wEnd) else ws + 300L
               words.add(LyricWord(ws, maxOf(we, ws + 60L), wText))
+              lastWordEndIdx = sMatch.range.last + 1
             }
           }
         }
@@ -854,29 +868,126 @@ object Catalog {
     return result
   }
 
-  private suspend fun fetchAmllTtml(id: String): List<LyricLine> {
+  private fun normalizeKey(text: String): String =
+    text.lowercase().replace(Regex("""[（(【\[][^）)\]】]*[）)\]】]"""), " ")
+      .replace(Regex("""[\s\-_/·.,!?'":;~`]+"""), "")
+
+  private fun cleanTitle(text: String): String =
+    text.replace(Regex("""[（(【\[][^）)\]】]*[）)\]】]"""), " ").replace(Regex("""\s+"""), " ").trim()
+
+  private suspend fun fetchAmllByFilename(filename: String): List<LyricLine> {
+    if (filename.isBlank()) return emptyList()
     runCatching {
-      val box = fetchFull("https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/$id.ttml", false, 4500)
+      val box = fetchFull("https://api.amll.dev/v1/lyrics/get?filename=${encode(filename)}", false, 6000)
+      val xml = if (box.body.contains("<tt")) box.body
+      else JSONObject(box.body).optJSONObject("data")?.optString("lyrics").orEmpty()
+      if (xml.contains("<tt")) {
+        val parsed = parseTtmlLyrics(xml)
+        if (parsed.isNotEmpty()) return parsed
+      }
+    }
+    runCatching {
+      val box = fetchFull("https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/raw-lyrics/${encode(filename)}", false, 5000)
       if (box.body.contains("<tt")) {
         val parsed = parseTtmlLyrics(box.body)
         if (parsed.isNotEmpty()) return parsed
       }
     }
+    return emptyList()
+  }
+
+  private suspend fun fetchAmllTtml(id: String, title: String = "", artists: String = ""): List<LyricLine> {
     runCatching {
-      val box = fetchFull("https://api.amll.dev/v1/lyrics/get?ncmMusicId=$id", false, 6000)
-      val xml = JSONObject(box.body).optJSONObject("data")?.optString("lyrics").orEmpty()
-      if (xml.contains("<tt")) return parseTtmlLyrics(xml)
+      val box = fetchFull("https://api.amll.dev/v1/lyrics/get?ncmMusicId=$id", false, 5500)
+      val xml = if (box.body.contains("<tt")) box.body
+      else JSONObject(box.body).optJSONObject("data")?.optString("lyrics").orEmpty()
+      if (xml.contains("<tt")) {
+        val parsed = parseTtmlLyrics(xml)
+        if (parsed.isNotEmpty()) return parsed
+      }
+    }
+    runCatching {
+      val box = fetchFull("https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/$id.ttml", false, 5000)
+      if (box.body.contains("<tt")) {
+        val parsed = parseTtmlLyrics(box.body)
+        if (parsed.isNotEmpty()) return parsed
+      }
+    }
+    val cleaned = cleanTitle(title)
+    if (cleaned.isNotEmpty()) {
+      runCatching {
+        val box = fetchFull("https://api.amll.dev/v1/lyrics/search?musicName=${encode(cleaned)}&pageSize=30&page=1", false, 6000)
+        val root = JSONObject(box.body)
+        val items = root.optJSONObject("data")?.optJSONArray("items")
+          ?: root.optJSONArray("items")
+          ?: root.optJSONArray("data")
+        if (items != null) {
+          val targetTitle = normalizeKey(title)
+          val targetArtists = artists.split(Regex("""[/、,&]""")).map { normalizeKey(it) }.filter { it.isNotEmpty() }
+          var bestFile = ""
+          var bestScore = -1
+          for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val fn = item.optString("filename")
+            if (fn.isBlank()) continue
+            var score = 0
+            val ncmIds = item.optJSONArray("ncmMusicIds")
+            if (ncmIds != null) {
+              for (j in 0 until ncmIds.length()) {
+                if (ncmIds.optString(j) == id) score += 100
+              }
+            }
+            val names = item.optJSONArray("musicNames")
+            var titleMatched = false
+            if (names != null) {
+              for (j in 0 until names.length()) {
+                val nk = normalizeKey(names.optString(j))
+                if (nk == targetTitle && targetTitle.isNotEmpty()) {
+                  score += 20; titleMatched = true; break
+                } else if (nk.isNotEmpty() && targetTitle.isNotEmpty() && (nk.contains(targetTitle) || targetTitle.contains(nk))) {
+                  score += 8; titleMatched = true
+                }
+              }
+            }
+            if (!titleMatched && score < 100) continue
+            val arts = item.optJSONArray("artistNames")
+            if (arts != null && targetArtists.isNotEmpty()) {
+              outer@ for (j in 0 until arts.length()) {
+                val ak = normalizeKey(arts.optString(j))
+                for (ta in targetArtists) {
+                  if (ak.isNotEmpty() && (ak.contains(ta) || ta.contains(ak))) {
+                    score += 15; break@outer
+                  }
+                }
+              }
+            }
+            if (score > bestScore) {
+              bestScore = score
+              bestFile = fn
+            }
+          }
+          if (bestFile.isNotEmpty() && bestScore >= 15) {
+            val found = fetchAmllByFilename(bestFile)
+            if (found.isNotEmpty()) return found
+          }
+        }
+      }
     }
     return emptyList()
   }
 
-  suspend fun fetchLyrics(id: String, sourcePref: LyricSourcePref = LyricSourcePref.AUTO): ParsedLyrics {
+  suspend fun fetchLyrics(
+    id: String,
+    sourcePref: LyricSourcePref = LyricSourcePref.AUTO,
+    title: String = "",
+    artists: String = ""
+  ): ParsedLyrics {
     val netease = runCatching { fetchApi("song/lyric?lv=-1&tv=-1&rv=-1&id=$id") }.getOrNull()
     val trans = parseTimedLrc(netease?.optJSONObject("tlyric")?.optString("lyric").orEmpty())
     val roman = parseTimedLrc(netease?.optJSONObject("romalrc")?.optString("lyric").orEmpty())
 
     if (sourcePref == LyricSourcePref.AUTO) {
-      val amll = fetchAmllTtml(id)
+      val amll = fetchAmllTtml(id, title, artists)
       if (amll.isNotEmpty()) {
         val enriched = alignExtra(alignExtra(amll, trans, true), roman, false)
         return ParsedLyrics(enriched, "", synced = true, source = "amll")

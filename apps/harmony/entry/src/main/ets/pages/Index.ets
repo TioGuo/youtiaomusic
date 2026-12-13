@@ -69,8 +69,7 @@ interface TabItem {
 
 const TABS: TabItem[] = [
   { index: 0, label: '首页', icon: $r('sys.symbol.house'), activeIcon: $r('sys.symbol.house_fill') },
-  { index: 1, label: '搜索', icon: $r('sys.symbol.magnifyingglass'), activeIcon: $r('sys.symbol.magnifyingglass') },
-  { index: 2, label: '音乐库', icon: $r('sys.symbol.music_note_list'), activeIcon: $r('sys.symbol.music_note_list_fill') }
+  { index: 1, label: '音乐库', icon: $r('sys.symbol.music_note_list'), activeIcon: $r('sys.symbol.music_note_list_fill') }
 ]
 
 const HOME_FILTERS: string[] = ['全部', '推荐歌单', '热门榜单', '新歌速递']
@@ -88,6 +87,8 @@ struct Index {
   @State private librarySegment: number = 0
   @State private searchKind: SearchKind = 'tracks'
   @State private wide: boolean = false
+  @State private isLandscapePhone: boolean = false
+  @State private lyricCacheSizeBytes: number = 0
   @State private dockWidth: number = 320
 
   // Account & Multi-method Login
@@ -138,6 +139,7 @@ struct Index {
   @State private playTrigger: number = -1
   @State private heartTrigger: number = -1
   @State private elapsedMs: number = 0
+  @State private smoothElapsedMs: number = 0
   @State private duration: number = 0
   @State private seeking: boolean = false
   @State private seekValue: number = 0
@@ -154,6 +156,8 @@ struct Index {
   @State private expanded: boolean = false
   @State private lyricsMode: boolean = false
   @State private queueSheetOpen: boolean = false
+  @State private qualitySheetOpen: boolean = false
+  @State private lyricViewportHeight: number = 420
   @State private lyricSourcePref: LyricSourcePref = 'auto'
   @State private activeLyricSource: 'amll' | 'netease' = 'netease'
   @State private showTranslation: boolean = true
@@ -187,6 +191,9 @@ struct Index {
   private smsCooldownTimer: number = -1
   private qrKey: string = ''
   private bannerTimer: number = -1
+  private lyricClockTimer: number = -1
+  private lyricAnchorMs: number = 0
+  private lyricAnchorWall: number = 0
   private manualScrollUntil: number = 0
   private openLocalFd: number = -1
   private player?: media.AVPlayer
@@ -215,6 +222,7 @@ struct Index {
       clearTimeout(this.bannerTimer)
       this.bannerTimer = -1
     }
+    this.stopLyricClock()
     this.store.closeFd(this.openLocalFd)
     this.openLocalFd = -1
     this.player?.release().catch(() => {})
@@ -234,6 +242,7 @@ struct Index {
       this.recentTracks = prefs.recentTracks
       this.likedSongs = prefs.localLikedSongs
       this.downloads = prefs.downloads
+      this.refreshCacheMetrics()
       const ids: number[] = []
       for (let i = 0; i < prefs.localLikedSongs.length; i++) {
         ids.push(prefs.localLikedSongs[i].id)
@@ -256,6 +265,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.qualitySheetOpen) {
+      this.qualitySheetOpen = false
+      return true
+    }
     if (this.playlistPickerSong !== null) {
       this.playlistPickerSong = null
       return true
@@ -288,11 +301,25 @@ struct Index {
       this.closePlaylist()
       return true
     }
+    if (this.activeTab === 0 && this.query.trim().length > 0) {
+      this.clearSearch()
+      return true
+    }
     if (this.activeTab !== 0) {
       this.switchTab(0)
       return true
     }
     return false
+  }
+
+  private clearSearch(): void {
+    this.searchId++
+    this.query = ''
+    this.searching = false
+    this.searchMessage = ''
+    this.songResults = []
+    this.artistResults = []
+    this.playlistResults = []
   }
 
   private greetingText(): string {
@@ -333,26 +360,55 @@ struct Index {
       this.expanded = open
       if (!open) {
         this.queueSheetOpen = false
+        this.qualitySheetOpen = false
+        this.lyricsMode = false
       }
     })
+    this.updateLyricClockState()
+    if (open && (this.isLandscapePhone || this.lyricsMode)) {
+      this.scheduleLyricCenterScroll(false, 120)
+    }
   }
 
   private setLyricsMode(open: boolean): void {
-    this.lyricsMode = open
+    const target = open ? 1 : 0
+    this.getUIContext().animateTo({
+      curve: curves.interpolatingSpring(0, 1, 260, 26)
+    }, () => {
+      this.lyricsMode = open
+    })
     try {
-      this.playerPageSwiper.changeIndex(open ? 1 : 0, true)
+      this.playerPageSwiper.changeIndex(target, true)
     } catch {
       // Ignore if Swiper is not currently mounted.
     }
-    if (open && this.activeLyricIdx >= 0) {
-      setTimeout(() => {
-        try {
-          this.lyricScroller.scrollToIndex(this.activeLyricIdx, true, ScrollAlign.CENTER)
-        } catch {
-          // Ignore scroll race while list mounts.
-        }
-      }, 80)
+    this.updateLyricClockState()
+    if (open) {
+      this.scheduleLyricCenterScroll(true, 120)
     }
+  }
+
+  private openQualitySheet(): void {
+    this.getUIContext().animateTo({
+      curve: curves.interpolatingSpring(0, 1, 250, 26)
+    }, () => {
+      this.qualitySheetOpen = true
+    })
+  }
+
+  private closeQualitySheet(): void {
+    this.getUIContext().animateTo({
+      curve: curves.interpolatingSpring(0, 1, 250, 28)
+    }, () => {
+      this.qualitySheetOpen = false
+    })
+  }
+
+  private qualitySubtitle(key: AudioQuality): string {
+    if (key === 'standard') return '128 kbps · 流畅省流'
+    if (key === 'exhigh') return '320 kbps · 极高立体声'
+    if (key === 'lossless') return 'FLAC · CD 级无损'
+    return 'Hi-Res · 高解析度母带'
   }
 
   private openQueueSheet(): void {
@@ -1213,7 +1269,7 @@ struct Index {
     this.store.saveString('lyricSource', pref).catch(() => {})
     this.showBanner(pref === 'auto' ? '歌词来源：自动 · AMLL 优先' : '歌词来源：仅网易云')
     if (this.song) {
-      this.reloadLyricsFor(this.song.id, this.playId)
+      this.reloadLyricsFor(this.song.id, this.playId, this.song.name, artistText(this.song), true)
     }
   }
 
@@ -1276,12 +1332,77 @@ struct Index {
     }).catch(() => {})
   }
 
+  private isLyricsVisible(): boolean {
+    if (this.wide) return this.lyricsMode
+    if (!this.expanded) return false
+    return this.isLandscapePhone || this.lyricsMode
+  }
+
+  private syncSmoothClock(timeMs: number, forceSnap: boolean = true): void {
+    this.lyricAnchorMs = timeMs
+    this.lyricAnchorWall = Date.now()
+    if (forceSnap || !this.playing || Math.abs(timeMs - this.smoothElapsedMs) > 90 || timeMs < this.smoothElapsedMs - 30) {
+      this.smoothElapsedMs = timeMs
+    }
+  }
+
+  private stopLyricClock(): void {
+    if (this.lyricClockTimer >= 0) {
+      clearInterval(this.lyricClockTimer)
+      this.lyricClockTimer = -1
+    }
+  }
+
+  private updateLyricClockState(): void {
+    const shouldTick = this.playing && this.lyricsSynced && this.lyricLines.length > 0 && this.isLyricsVisible()
+    if (shouldTick) {
+      if (this.lyricClockTimer < 0) {
+        this.lyricAnchorMs = this.elapsedMs
+        this.lyricAnchorWall = Date.now()
+        this.smoothElapsedMs = this.elapsedMs
+        this.lyricClockTimer = setInterval(() => {
+          if (!this.playing || !this.isLyricsVisible()) {
+            this.stopLyricClock()
+            return
+          }
+          const projected = Math.min(Math.max(this.duration, 1), this.lyricAnchorMs + Math.max(0, Date.now() - this.lyricAnchorWall))
+          this.smoothElapsedMs = projected
+          this.syncLyricCursor(projected)
+        }, 16)
+      }
+    } else {
+      this.stopLyricClock()
+      this.smoothElapsedMs = this.elapsedMs
+    }
+  }
+
+  private wordProgress(word: LyricWord): number {
+    const dur = Math.max(word.endMs - word.startMs, 140)
+    const raw = (this.smoothElapsedMs - word.startMs) / dur
+    if (raw <= 0) return 0
+    if (raw >= 1) return 1
+    return raw
+  }
+
+  private scheduleLyricCenterScroll(animated: boolean, delayMs: number = 80): void {
+    if (!this.lyricsSynced || this.lyricLines.length === 0) return
+    const targetIdx = this.activeLyricIdx >= 0 ? this.activeLyricIdx : 0
+    setTimeout(() => {
+      if (!this.isLyricsVisible() || Date.now() < this.manualScrollUntil) return
+      try {
+        this.lyricScroller.scrollToIndex(targetIdx, animated, ScrollAlign.CENTER)
+      } catch {
+        // Ignore scroll race while list mounts.
+      }
+    }, delayMs)
+  }
+
   private syncLyricCursor(timeMs: number): void {
     if (!this.lyricsSynced || this.lyricLines.length === 0) return
     const nextIdx = activeLyricIndex(this.lyricLines, timeMs)
     if (nextIdx !== this.activeLyricIdx) {
       this.activeLyricIdx = nextIdx
-      if (nextIdx >= 0 && (this.lyricsMode || this.wide) && Date.now() >= this.manualScrollUntil) {
+      if (nextIdx >= 0 && this.isLyricsVisible() && Date.now() >= this.manualScrollUntil) {
         try {
           this.lyricScroller.scrollToIndex(nextIdx, true, ScrollAlign.CENTER)
         } catch {
@@ -1291,16 +1412,58 @@ struct Index {
     }
   }
 
-  private reloadLyricsFor(songId: number, token: number): void {
+  private totalDownloadsBytes(): number {
+    let sum = 0
+    for (let i = 0; i < this.downloads.length; i++) {
+      sum += this.downloads[i].sizeBytes
+    }
+    return sum
+  }
+
+  private refreshCacheMetrics(): void {
+    this.lyricCacheSizeBytes = this.store.lyricCacheBytes()
+  }
+
+  private clearLyricDiskCache(): void {
+    this.store.clearLyricCache()
+    this.refreshCacheMetrics()
+    this.showBanner('已清理歌词缓存')
+  }
+
+  private reloadLyricsFor(
+    songId: number,
+    token: number,
+    title: string = '',
+    artists: string = '',
+    forceRefresh: boolean = false
+  ): void {
+    if (!forceRefresh) {
+      const cached = this.store.readCachedLyrics(songId, this.lyricSourcePref)
+      if (cached !== null) {
+        this.lyricLines = cached.lines
+        this.plainLyric = cached.plain
+        this.lyricsSynced = cached.synced
+        this.activeLyricSource = cached.source
+        this.lyricsLoading = false
+        this.syncLyricCursor(this.elapsedMs)
+        this.updateLyricClockState()
+        this.scheduleLyricCenterScroll(false, 90)
+        return
+      }
+    }
     this.lyricsLoading = true
-    fetchLyrics(songId, this.lyricSourcePref).then((parsed) => {
+    fetchLyrics(songId, this.lyricSourcePref, title, artists).then((parsed) => {
       if (token !== this.playId) return
       this.lyricLines = parsed.lines
       this.plainLyric = parsed.plain
       this.lyricsSynced = parsed.synced
       this.activeLyricSource = parsed.source
       this.lyricsLoading = false
+      this.store.writeCachedLyrics(songId, this.lyricSourcePref, parsed)
+      this.refreshCacheMetrics()
       this.syncLyricCursor(this.elapsedMs)
+      this.updateLyricClockState()
+      this.scheduleLyricCenterScroll(false, 90)
     }).catch(() => {
       if (token === this.playId) {
         this.lyricLines = []
@@ -1320,6 +1483,8 @@ struct Index {
     this.song = song
     this.playing = false
     this.elapsedMs = resumeSeekMs
+    this.syncSmoothClock(resumeSeekMs, true)
+    this.stopLyricClock()
     this.seekValue = resumeSeekMs
     this.seeking = false
     this.duration = Math.max(song.dt, 1)
@@ -1331,7 +1496,7 @@ struct Index {
     this.activeLyricIdx = -1
     this.recordRecent(song)
     this.updateCoverTheme(song.al.picUrl)
-    this.reloadLyricsFor(song.id, token)
+    this.reloadLyricsFor(song.id, token, song.name, artistText(song))
 
     const previous = this.player
     this.player = undefined
@@ -1386,6 +1551,7 @@ struct Index {
       player.on('timeUpdate', (time: number) => {
         if (token !== this.playId) return
         this.elapsedMs = time
+        this.syncSmoothClock(time, false)
         if (!this.seeking) {
           this.seekValue = time
         }
@@ -1397,6 +1563,8 @@ struct Index {
         if (isNowPlaying !== this.playing) {
           this.playing = isNowPlaying
           this.playTrigger++
+          this.syncSmoothClock(this.elapsedMs, true)
+          this.updateLyricClockState()
           this.bgMedia.updatePlaybackState(isNowPlaying, this.elapsedMs).catch(() => {})
           if (isNowPlaying) {
             this.bgMedia.startBackgroundTask().catch(() => {})
@@ -1461,6 +1629,7 @@ struct Index {
   private seekTo(ms: number): void {
     const clamped = Math.max(0, Math.min(Math.floor(ms), Math.max(this.duration, 1)))
     this.elapsedMs = clamped
+    this.syncSmoothClock(clamped, true)
     this.seekValue = clamped
     this.syncLyricCursor(clamped)
     if (this.player && (this.player.state === 'playing' || this.player.state === 'paused' || this.player.state === 'prepared' || this.player.state === 'completed')) {
@@ -1673,7 +1842,7 @@ struct Index {
   @Builder
   homeTab() {
     Scroll() {
-      Column({ space: 26 }) {
+      Column({ space: 20 }) {
         // Minimalist Header: Greeting + Single Avatar / Login Entry
         Row({ space: 12 }) {
           Text(this.greetingText())
@@ -1717,6 +1886,149 @@ struct Index {
         .width('100%')
         .padding({ left: 20, right: 20, top: this.safeTop + 14 })
 
+        // Clean Inline Search Bar at Top of Home
+        Column() {
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(17)
+              .fontColor(['#9E98AA'])
+            TextInput({ text: this.query, placeholder: '搜索歌曲、歌手或歌单' })
+              .placeholderColor('#8A8497')
+              .fontColor('#FFFFFF')
+              .fontSize(14)
+              .caretColor(this.palette.accent)
+              .backgroundColor(Color.Transparent)
+              .layoutWeight(1)
+              .height(40)
+              .padding(0)
+              .enterKeyType(EnterKeyType.Search)
+              .onChange((val: string) => {
+                this.query = val
+                if (!val.trim()) {
+                  this.songResults = []
+                  this.artistResults = []
+                  this.playlistResults = []
+                  this.searchMessage = ''
+                }
+              })
+              .onSubmit(() => {
+                this.runSearch()
+              })
+            if (this.query.length > 0) {
+              SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
+                .fontSize(17)
+                .fontColor(['#8E889C'])
+                .onClick(() => { this.clearSearch() })
+            }
+          }
+          .width('100%')
+          .height(42)
+          .padding({ left: 14, right: 14 })
+          .borderRadius(21)
+          .backgroundColor('#16FFFFFF')
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20 })
+
+        if (this.query.trim().length > 0) {
+          // Inline Minimalist Search Results
+          Column({ space: 12 }) {
+            Row({ space: 8 }) {
+              this.searchKindChip('歌曲', 'tracks')
+              this.searchKindChip('歌手', 'artists')
+              this.searchKindChip('歌单', 'playlists')
+            }
+            .width('100%')
+            .padding({ left: 20, right: 20 })
+
+            if (this.searching) {
+              Column({ space: 10 }) {
+                LoadingProgress().width(30).height(30).color(this.palette.accent)
+                Text('搜索中…').fontSize(13).fontColor('#9E98AA')
+              }
+              .width('100%')
+              .padding({ top: 36, bottom: 36 })
+            } else if (this.searchMessage) {
+              Text(this.searchMessage)
+                .fontSize(13)
+                .fontColor('#9E98AA')
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .padding({ top: 32, bottom: 32 })
+            } else if (this.searchKind === 'tracks' && this.songResults.length > 0) {
+              Column({ space: 2 }) {
+                ForEach(this.songResults, (song: Song, idx: number) => {
+                  this.trackRow(song, idx, this.songResults, false)
+                }, (song: Song) => 'hs-' + song.id)
+              }
+              .padding({ left: 10, right: 10 })
+            } else if (this.searchKind === 'artists' && this.artistResults.length > 0) {
+              Column({ space: 6 }) {
+                ForEach(this.artistResults, (artist: Artist) => {
+                  Row({ space: 12 }) {
+                    Image(artist.cover ?? '')
+                      .width(48)
+                      .height(48)
+                      .borderRadius(24)
+                      .objectFit(ImageFit.Cover)
+                      .backgroundColor('#231F2B')
+                    Text(artist.name)
+                      .fontSize(15)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#FFFFFF')
+                      .maxLines(1)
+                      .layoutWeight(1)
+                    SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor(['#7C7689'])
+                  }
+                  .width('100%')
+                  .padding({ left: 20, right: 20, top: 6, bottom: 6 })
+                  .onClick(() => {
+                    if (artist.id) this.openArtist(artist.id, artist.name, artist.cover ?? '')
+                  })
+                }, (artist: Artist) => 'ha-' + String(artist.id ?? artist.name))
+              }
+            } else if (this.searchKind === 'playlists' && this.playlistResults.length > 0) {
+              Column({ space: 6 }) {
+                ForEach(this.playlistResults, (pl: PlaylistSummary) => {
+                  Row({ space: 12 }) {
+                    Image(pl.cover)
+                      .width(50)
+                      .height(50)
+                      .borderRadius(10)
+                      .objectFit(ImageFit.Cover)
+                      .backgroundColor('#231F2B')
+                    Column({ space: 2 }) {
+                      Text(pl.name)
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor('#FFFFFF')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(pl.subtitle)
+                        .fontSize(12)
+                        .fontColor('#9B95A6')
+                        .maxLines(1)
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+                    SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor(['#7C7689'])
+                  }
+                  .width('100%')
+                  .padding({ left: 20, right: 20, top: 6, bottom: 6 })
+                  .onClick(() => { this.openPlaylist(pl) })
+                }, (pl: PlaylistSummary) => 'hp-' + pl.id)
+              }
+            } else {
+              Text('按回车键开始搜索')
+                .fontSize(13)
+                .fontColor('#8A8497')
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .padding({ top: 32, bottom: 32 })
+            }
+          }
+          .width('100%')
+        } else {
         // Clean 2-Card Hero Strip: Daily Picks + Heartbeat Mode
         Row({ space: 12 }) {
           Row({ space: 10 }) {
@@ -1840,6 +2152,7 @@ struct Index {
             }
             .width('100%')
           }
+        }
         }
       }
       .padding({ bottom: this.bottomListPadding() })
@@ -2553,14 +2866,14 @@ struct Index {
             }
           })
 
-          // Compact 3-chip utility strip (single row, zero vertical bloat)
-          Row({ space: 8 }) {
+          // Compact 2-chip utility strip: 最近播放 & 离线下载
+          Row({ space: 10 }) {
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.worldclock_fill_1')).fontSize(15).fontColor([this.palette.accent])
-              Text(`最近 ${this.recentTracks.length}`).fontSize(12).fontWeight(FontWeight.Medium).fontColor('#E8E4F0')
+              Text(`最近播放 · ${this.recentTracks.length}`).fontSize(12).fontWeight(FontWeight.Medium).fontColor('#E8E4F0')
             }
             .layoutWeight(1)
-            .height(38)
+            .height(40)
             .justifyContent(FlexAlign.Center)
             .borderRadius(12)
             .backgroundColor('#12FFFFFF')
@@ -2570,10 +2883,10 @@ struct Index {
 
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.download')).fontSize(15).fontColor(['#5EDB99'])
-              Text(`下载 ${this.downloads.length}`).fontSize(12).fontWeight(FontWeight.Medium).fontColor('#E8E4F0')
+              Text(`离线下载 · ${this.downloads.length}`).fontSize(12).fontWeight(FontWeight.Medium).fontColor('#E8E4F0')
             }
             .layoutWeight(1)
-            .height(38)
+            .height(40)
             .justifyContent(FlexAlign.Center)
             .borderRadius(12)
             .backgroundColor('#12FFFFFF')
@@ -2581,19 +2894,6 @@ struct Index {
               const dlSongs: Song[] = []
               for (let i = 0; i < this.downloads.length; i++) dlSongs.push(this.downloads[i].song)
               this.openVirtualPlaylist(-103, '离线下载', '已下载到本机的离线曲目', dlSongs)
-            })
-
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.list_bullet')).fontSize(15).fontColor(['#CFC9DA'])
-              Text(`队列 ${this.queue.length}`).fontSize(12).fontWeight(FontWeight.Medium).fontColor('#E8E4F0')
-            }
-            .layoutWeight(1)
-            .height(38)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(12)
-            .backgroundColor('#12FFFFFF')
-            .onClick(() => {
-              this.openVirtualPlaylist(-104, '当前播放队列', '点按任意曲目立即切歌', this.queue)
             })
           }
           .width('100%')
@@ -2814,32 +3114,59 @@ struct Index {
   lyricRow(line: LyricLine, idx: number) {
     Column({ space: 5 }) {
       if (idx === this.activeLyricIdx && line.words.length > 0) {
-        Text() {
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: line.agent === 'v2' ? FlexAlign.End : FlexAlign.Start,
+          alignItems: ItemAlign.Baseline
+        }) {
           ForEach(line.words, (word: LyricWord) => {
-            Span(word.text)
-              .fontSize(24)
+            Text(word.text)
+              .fontSize(this.isLandscapePhone ? 22 : 25)
               .fontWeight(FontWeight.Bold)
-              .fontColor(this.elapsedMs >= word.startMs ? '#FFFFFF' : '#70FFFFFF')
+              .fontColor('#FFFFFF')
+              .lineHeight(this.isLandscapePhone ? 32 : 36)
+              .opacity(0.36 + 0.64 * this.wordProgress(word))
+              .translate({
+                y: this.wordProgress(word) > 0
+                  ? (-3.2 * Math.sin(this.wordProgress(word) * Math.PI) - 1.0 * this.wordProgress(word))
+                  : 0
+              })
+              .scale({
+                x: 1 + 0.045 * Math.sin(this.wordProgress(word) * Math.PI),
+                y: 1 + 0.045 * Math.sin(this.wordProgress(word) * Math.PI)
+              })
+              .textShadow(
+                this.wordProgress(word) > 0.02
+                  ? {
+                      radius: 12 * Math.sin(this.wordProgress(word) * Math.PI) + 4 * this.wordProgress(word),
+                      color: this.wordProgress(word) < 0.96 ? this.palette.accent : '#42FFFFFF',
+                      offsetX: 0,
+                      offsetY: 0
+                    }
+                  : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
+              )
           }, (word: LyricWord, wi: number) => 'w-' + idx + '-' + wi + '-' + word.startMs)
         }
-        .lineHeight(34)
         .width('100%')
-        .textAlign(line.agent === 'v2' ? TextAlign.End : TextAlign.Start)
       } else {
         Text(line.text)
-          .fontSize(idx === this.activeLyricIdx ? 24 : 18)
+          .fontSize(idx === this.activeLyricIdx ? (this.isLandscapePhone ? 22 : 25) : (this.isLandscapePhone ? 16 : 18))
           .fontWeight(idx === this.activeLyricIdx ? FontWeight.Bold : FontWeight.Medium)
-          .fontColor(idx === this.activeLyricIdx ? '#FFFFFF' : '#76FFFFFF')
-          .lineHeight(idx === this.activeLyricIdx ? 33 : 26)
+          .fontColor(idx === this.activeLyricIdx ? '#FFFFFF' : '#78FFFFFF')
+          .lineHeight(idx === this.activeLyricIdx ? (this.isLandscapePhone ? 32 : 35) : (this.isLandscapePhone ? 24 : 26))
           .width('100%')
           .textAlign(line.agent === 'v2' ? TextAlign.End : TextAlign.Start)
-          .animation({ duration: 220, curve: Curve.EaseOut })
+          .textShadow(
+            idx === this.activeLyricIdx
+              ? { radius: 8, color: '#38FFFFFF', offsetX: 0, offsetY: 0 }
+              : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
+          )
       }
 
       if (this.showRomanization && line.romanization) {
         Text(line.romanization)
           .fontSize(12)
-          .fontColor(idx === this.activeLyricIdx ? '#C8C2D8' : '#50FFFFFF')
+          .fontColor(idx === this.activeLyricIdx ? '#C8C2D8' : '#4EFFFFFF')
           .lineHeight(18)
           .width('100%')
           .textAlign(line.agent === 'v2' ? TextAlign.End : TextAlign.Start)
@@ -2847,19 +3174,285 @@ struct Index {
 
       if (this.showTranslation && line.translation) {
         Text(line.translation)
-          .fontSize(idx === this.activeLyricIdx ? 15 : 13)
-          .fontColor(idx === this.activeLyricIdx ? this.palette.accent : '#5AFFFFFF')
-          .lineHeight(22)
+          .fontSize(idx === this.activeLyricIdx ? (this.isLandscapePhone ? 14 : 15) : 13)
+          .fontColor(idx === this.activeLyricIdx ? this.palette.accent : '#56FFFFFF')
+          .lineHeight(21)
           .width('100%')
           .textAlign(line.agent === 'v2' ? TextAlign.End : TextAlign.Start)
       }
     }
     .width('100%')
-    .padding({ left: 24, right: 24, top: 4, bottom: 4 })
+    .padding({ left: this.isLandscapePhone ? 16 : 24, right: this.isLandscapePhone ? 16 : 24, top: 6, bottom: 6 })
+    .opacity(
+      idx === this.activeLyricIdx
+        ? 1
+        : (this.activeLyricIdx >= 0 && Math.abs(idx - this.activeLyricIdx) === 1 ? 0.62 : 0.38)
+    )
+    .scale({
+      x: idx === this.activeLyricIdx ? 1.0 : 0.94,
+      y: idx === this.activeLyricIdx ? 1.0 : 0.94,
+      centerX: line.agent === 'v2' ? '100%' : '0%'
+    })
+    .animation({ curve: curves.interpolatingSpring(0, 1, 210, 24) })
     .onClick(() => {
       this.manualScrollUntil = 0
       this.seekTo(line.timeMs)
     })
+  }
+
+  @Builder
+  landscapeNowPlayingContent() {
+    if (this.song) {
+      Row({ space: 12 }) {
+        // Left Column (54%): Minimalist Live Centered Lyrics
+        Column({ space: 4 }) {
+          Row({ space: 10 }) {
+            Column() {
+              SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(20).fontColor(['#D8D2E2'])
+            }
+            .width(34)
+            .height(34)
+            .justifyContent(FlexAlign.Center)
+            .onClick(() => { this.setExpanded(false) })
+
+            Blank()
+
+            Text(this.lyricSourcePref === 'auto' ? (this.activeLyricSource === 'amll' ? 'AMLL' : '自动') : '网易云')
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.activeLyricSource === 'amll' ? this.palette.accent : '#9E98AA')
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .onClick(() => {
+                this.setLyricSourcePref(this.lyricSourcePref === 'auto' ? 'netease' : 'auto')
+              })
+            Text('译')
+              .fontSize(12)
+              .fontWeight(this.showTranslation ? FontWeight.Bold : FontWeight.Normal)
+              .fontColor(this.showTranslation ? this.palette.accent : '#7A7488')
+              .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+              .onClick(() => { this.toggleTranslation() })
+            Text('音')
+              .fontSize(12)
+              .fontWeight(this.showRomanization ? FontWeight.Bold : FontWeight.Normal)
+              .fontColor(this.showRomanization ? this.palette.accent : '#7A7488')
+              .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+              .onClick(() => { this.toggleRomanization() })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 8, top: 10 })
+
+          if (this.lyricsLoading) {
+            Column({ space: 8 }) {
+              LoadingProgress().width(24).height(24).color(this.palette.accent)
+              Text('正在匹配歌词…').fontSize(12).fontColor('#9E98AA')
+            }
+            .layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+          } else if (this.lyricsSynced && this.lyricLines.length > 0) {
+            List({ space: 14, scroller: this.lyricScroller }) {
+              ForEach(this.lyricLines, (line: LyricLine, idx: number) => {
+                ListItem() { this.lyricRow(line, idx) }
+              }, (line: LyricLine, idx: number) => 'lly-' + idx + '-' + line.timeMs)
+            }
+            .layoutWeight(1)
+            .width('100%')
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+            .contentStartOffset(Math.max(100, Math.round(this.lyricViewportHeight * 0.42)))
+            .contentEndOffset(Math.max(120, Math.round(this.lyricViewportHeight * 0.45)))
+            .onAreaChange((_: Area, area: Area) => {
+              const h = Number(area.height)
+              if (h > 80 && Math.abs(h - this.lyricViewportHeight) > 6) {
+                this.lyricViewportHeight = h
+                this.scheduleLyricCenterScroll(false, 40)
+              }
+            })
+            .onAppear(() => {
+              this.updateLyricClockState()
+              this.scheduleLyricCenterScroll(false, 80)
+            })
+            .onScrollStart(() => { this.manualScrollUntil = Date.now() + 2200 })
+            .onScrollStop(() => { this.manualScrollUntil = Date.now() + 2200 })
+          } else {
+            Scroll() {
+              Text(this.plainLyric || '暂无歌词')
+                .fontSize(16)
+                .fontColor('#D4CEE0')
+                .lineHeight(28)
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 20, bottom: 24 })
+            }
+            .align(Alignment.Top)
+            .layoutWeight(1)
+            .width('100%')
+            .scrollBar(BarState.Off)
+          }
+        }
+        .width('54%')
+        .height('100%')
+        .padding({ left: 10, bottom: 8 })
+
+        // Right Column (46%): Vertically Centered Minimalist Cover + Controls
+        Column({ space: 14 }) {
+          Row({ space: 14 }) {
+            Image(mediaUrl(this.song.al.picUrl, 480))
+              .width(114)
+              .height(114)
+              .borderRadius(16)
+              .objectFit(ImageFit.Cover)
+              .backgroundColor('#221D2A')
+              .scale({ x: this.playing ? 1 : 0.94, y: this.playing ? 1 : 0.94 })
+              .animation({ curve: curves.interpolatingSpring(0, 1, 180, 22) })
+              .shadow({ radius: 26, color: '#78000000', offsetY: 10 })
+
+            Column({ space: 5 }) {
+              Text(this.song.name)
+                .fontSize(18)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(artistText(this.song))
+                .fontSize(13)
+                .fontColor('#B8B2C4')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .onClick(() => {
+                  const firstArtist = this.song?.ar[0]
+                  if (firstArtist?.id) {
+                    this.setExpanded(false)
+                    this.openArtist(firstArtist.id, firstArtist.name)
+                  }
+                })
+
+              Row({ space: 12 }) {
+                SymbolGlyph(this.isLiked(this.song.id) ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+                  .fontSize(19)
+                  .fontColor([this.isLiked(this.song.id) ? this.palette.accent : '#B8B2C4'])
+                  .onClick(() => { if (this.song) this.toggleLike(this.song) })
+
+                SymbolGlyph($r('sys.symbol.folder_badge_plus'))
+                  .fontSize(18)
+                  .fontColor(['#B8B2C4'])
+                  .onClick(() => { if (this.song) this.openPlaylistPicker(this.song) })
+
+                if (this.isDownloading(this.song.id)) {
+                  LoadingProgress().width(16).height(16).color(this.palette.accent)
+                } else {
+                  SymbolGlyph(this.findDownload(this.song.id) !== null ? $r('sys.symbol.checkmark_circle_fill_1') : $r('sys.symbol.download'))
+                    .fontSize(18)
+                    .fontColor([this.findDownload(this.song.id) !== null ? '#5EDB99' : '#B8B2C4'])
+                    .onClick(() => { if (this.song) this.downloadSongNow(this.song) })
+                }
+
+                Text((this.isLocalPlayback ? `本地 · ${qualityLabel(this.actualQuality)}` : qualityLabel(this.actualQuality)) + ' ▾')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.palette.accent)
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .borderRadius(10)
+                  .backgroundColor('#1AFFFFFF')
+                  .onClick(() => { this.openQualitySheet() })
+              }
+              .padding({ top: 4 })
+              .alignItems(VerticalAlign.Center)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          // Minimalist Slim Progress Bar
+          Column({ space: 2 }) {
+            Slider({
+              value: this.seeking ? this.seekValue : this.elapsedMs,
+              min: 0,
+              max: Math.max(this.duration, 1),
+              style: SliderStyle.OutSet
+            })
+              .trackColor('#26FFFFFF')
+              .selectedColor('#FFFFFF')
+              .blockColor('#FFFFFF')
+              .trackThickness(3)
+              .onChange((value: number, mode: SliderChangeMode) => {
+                this.seeking = mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving
+                this.seekValue = value
+                if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+                  this.seeking = false
+                  this.seekTo(value)
+                }
+              })
+            Row() {
+              Text(formatTime(this.seeking ? this.seekValue : this.elapsedMs)).fontSize(10).fontColor('#9E98AA')
+              Blank()
+              Text(formatTime(this.duration)).fontSize(10).fontColor('#9E98AA')
+            }
+            .width('100%')
+            .padding({ left: 4, right: 4 })
+          }
+          .width('100%')
+
+          // Minimalist Transport Row (Bottom-Right = Queue)
+          Row() {
+            Column() {
+              SymbolGlyph(
+                this.playMode === 'sequential' ? $r('sys.symbol.order_play')
+                  : this.playMode === 'repeat' ? $r('sys.symbol.repeat_1')
+                    : this.playMode === 'shuffle' ? $r('sys.symbol.shuffle') : $r('sys.symbol.repeat')
+              )
+                .fontSize(19)
+                .fontColor([this.playMode === 'loop' && !this.heartbeatActive ? '#9E98AA' : this.palette.accent])
+            }
+            .width(36).height(36).justifyContent(FlexAlign.Center)
+            .onClick(() => { this.cyclePlayMode() })
+
+            Blank()
+
+            Column() {
+              SymbolGlyph($r('sys.symbol.backward_end_fill')).fontSize(24).fontColor(['#F2EFF7'])
+            }
+            .width(42).height(42).justifyContent(FlexAlign.Center)
+            .onClick(() => { this.stepTrack(-1) })
+
+            Blank()
+
+            Column() {
+              SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+                .fontSize(24)
+                .fontColor(['#141018'])
+                .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), this.playTrigger)
+            }
+            .width(50).height(50).borderRadius(25).backgroundColor('#FFFFFF').justifyContent(FlexAlign.Center)
+            .onClick(() => { this.togglePlay() })
+
+            Blank()
+
+            Column() {
+              SymbolGlyph($r('sys.symbol.forward_end_fill')).fontSize(24).fontColor(['#F2EFF7'])
+            }
+            .width(42).height(42).justifyContent(FlexAlign.Center)
+            .onClick(() => { this.stepTrack(1) })
+
+            Blank()
+
+            Column() {
+              SymbolGlyph($r('sys.symbol.list_bullet'))
+                .fontSize(19)
+                .fontColor([this.queueSheetOpen ? this.palette.accent : '#9E98AA'])
+            }
+            .width(36).height(36).justifyContent(FlexAlign.Center)
+            .onClick(() => { this.openQueueSheet() })
+          }
+          .width('100%')
+        }
+        .width('46%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding({ left: 8, right: 28, top: 12, bottom: 12 })
+      }
+      .width('100%')
+      .height('100%')
+    }
   }
 
   @Builder
@@ -2873,6 +3466,9 @@ struct Index {
           colors: [[this.palette.glowTop, 0], [this.palette.glowMid, 0.52], ['#0E0C13', 1]]
         })
 
+      if (this.isLandscapePhone && !isSplitPane && this.song !== null) {
+        this.landscapeNowPlayingContent()
+      } else {
       Column({ space: 12 }) {
         // Top Bar
         Row() {
@@ -2894,44 +3490,50 @@ struct Index {
 
           Blank()
 
-          Row({ space: 4 }) {
-            Text('封面')
-              .fontSize(13)
-              .fontWeight(!this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
-              .fontColor(!this.lyricsMode ? '#141018' : '#E7E3EF')
-              .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-              .borderRadius(16)
-              .backgroundColor(!this.lyricsMode ? '#FFFFFF' : Color.Transparent)
-              .onClick(() => { this.setLyricsMode(false) })
+          Stack({ alignContent: Alignment.Start }) {
+            // Elastic sliding pill indicator
+            Column()
+              .width(58)
+              .height(28)
+              .borderRadius(14)
+              .backgroundColor('#FFFFFF')
+              .shadow({ radius: 10, color: '#38000000', offsetY: 2 })
+              .translate({ x: this.lyricsMode ? 58 : 0 })
+              .animation({ curve: curves.interpolatingSpring(0, 1, 260, 26) })
 
-            Text('歌词')
-              .fontSize(13)
-              .fontWeight(this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
-              .fontColor(this.lyricsMode ? '#141018' : '#E7E3EF')
-              .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-              .borderRadius(16)
-              .backgroundColor(this.lyricsMode ? '#FFFFFF' : Color.Transparent)
-              .onClick(() => { this.setLyricsMode(true) })
+            Row() {
+              Text('封面')
+                .fontSize(13)
+                .fontWeight(!this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(!this.lyricsMode ? '#141018' : '#E7E3EF')
+                .width(58)
+                .height(28)
+                .textAlign(TextAlign.Center)
+                .animation({ duration: 200, curve: Curve.EaseInOut })
+                .onClick(() => { this.setLyricsMode(false) })
+
+              Text('歌词')
+                .fontSize(13)
+                .fontWeight(this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(this.lyricsMode ? '#141018' : '#E7E3EF')
+                .width(58)
+                .height(28)
+                .textAlign(TextAlign.Center)
+                .animation({ duration: 200, curve: Curve.EaseInOut })
+                .onClick(() => { this.setLyricsMode(true) })
+            }
           }
+          .width(124)
+          .height(36)
           .padding(4)
-          .borderRadius(20)
+          .borderRadius(18)
           .backgroundColor('#B31F1A28')
           .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
           .border({ width: 0.8, color: '#34FFFFFF' })
 
           Blank()
 
-          Column() {
-            SymbolGlyph($r('sys.symbol.list_bullet')).fontSize(20).fontColor(['#FFFFFF'])
-          }
-          .width(38)
-          .height(38)
-          .borderRadius(19)
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor('#A61E1A28')
-          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
-          .border({ width: 0.8, color: '#32FFFFFF' })
-          .onClick(() => { this.openQueueSheet() })
+          Row().width(38).height(38)
         }
         .width('100%')
         .padding({ left: 20, right: 20, top: isSplitPane ? 18 : this.safeTop + 12 })
@@ -3061,14 +3663,14 @@ struct Index {
               // Quality badge + Trial badge + Live Lyric Preview
               Column({ space: 8 }) {
                 Row({ space: 8 }) {
-                  Text(this.isLocalPlayback ? `本地 · ${qualityLabel(this.actualQuality)}` : qualityLabel(this.actualQuality))
+                  Text((this.isLocalPlayback ? `本地 · ${qualityLabel(this.actualQuality)}` : qualityLabel(this.actualQuality)) + ' ▾')
                     .fontSize(11)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.palette.accent)
                     .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                     .borderRadius(12)
                     .backgroundColor('#24FFFFFF')
-                    .onClick(() => { this.cycleQuality() })
+                    .onClick(() => { this.openQualitySheet() })
 
                   if (this.isTrialStream) {
                     Text('试听片段')
@@ -3204,8 +3806,19 @@ struct Index {
                 .width('100%')
                 .scrollBar(BarState.Off)
                 .edgeEffect(EdgeEffect.Spring)
-                .contentStartOffset(68)
-                .contentEndOffset(110)
+                .contentStartOffset(Math.max(160, Math.round(this.lyricViewportHeight * 0.42)))
+                .contentEndOffset(Math.max(180, Math.round(this.lyricViewportHeight * 0.46)))
+                .onAreaChange((_: Area, area: Area) => {
+                  const h = Number(area.height)
+                  if (h > 80 && Math.abs(h - this.lyricViewportHeight) > 6) {
+                    this.lyricViewportHeight = h
+                    this.scheduleLyricCenterScroll(false, 40)
+                  }
+                })
+                .onAppear(() => {
+                  this.updateLyricClockState()
+                  this.scheduleLyricCenterScroll(false, 80)
+                })
                 .onScrollStart(() => {
                   this.manualScrollUntil = Date.now() + 2200
                 })
@@ -3230,20 +3843,22 @@ struct Index {
             .width('100%')
             .height('100%')
           }
-          .index(this.lyricsMode ? 1 : 0)
           .indicator(false)
           .loop(true)
-          .curve(curves.interpolatingSpring(0, 1, 240, 28))
+          .duration(340)
+          .curve(curves.interpolatingSpring(0, 1, 220, 26))
+          .onAnimationStart((_: number, targetIdx: number) => {
+            this.getUIContext().animateTo({
+              curve: curves.interpolatingSpring(0, 1, 260, 26)
+            }, () => {
+              this.lyricsMode = targetIdx === 1
+            })
+          })
           .onChange((idx: number) => {
             this.lyricsMode = idx === 1
-            if (idx === 1 && this.activeLyricIdx >= 0) {
-              setTimeout(() => {
-                try {
-                  this.lyricScroller.scrollToIndex(this.activeLyricIdx, true, ScrollAlign.CENTER)
-                } catch {
-                  // Ignore scroll race.
-                }
-              }, 80)
+            this.updateLyricClockState()
+            if (idx === 1) {
+              this.scheduleLyricCenterScroll(true, 100)
             }
           })
           .layoutWeight(1)
@@ -3341,14 +3956,14 @@ struct Index {
             Blank()
 
             Column() {
-              SymbolGlyph($r('sys.symbol.lyrics_square'))
+              SymbolGlyph($r('sys.symbol.list_bullet'))
                 .fontSize(22)
-                .fontColor([this.lyricsMode ? this.palette.accent : '#C4BED0'])
+                .fontColor([this.queueSheetOpen ? this.palette.accent : '#C4BED0'])
             }
             .width(44)
             .height(44)
             .justifyContent(FlexAlign.Center)
-            .onClick(() => { this.setLyricsMode(!this.lyricsMode) })
+            .onClick(() => { this.openQueueSheet() })
           }
           .width('100%')
           .padding({ left: 24, right: 24, bottom: isSplitPane ? 24 : this.safeBottom + 16 })
@@ -3365,6 +3980,7 @@ struct Index {
       }
       .width('100%')
       .height('100%')
+      }
 
       // Queue Drawer
       if (this.queueSheetOpen) {
@@ -3794,6 +4410,31 @@ struct Index {
             }
             .width('100%')
           }
+
+          // Local Cache Section
+          Row({ space: 12 }) {
+            Column({ space: 3 }) {
+              Text('本地缓存').fontSize(14).fontWeight(FontWeight.Bold).fontColor('#EAE6F2')
+              Text(`歌词缓存 ${formatSize(this.lyricCacheSizeBytes) || '0 MB'} · 离线音频 ${formatSize(this.totalDownloadsBytes()) || '0 MB'}`)
+                .fontSize(12)
+                .fontColor('#A8A2B3')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Text('清理歌词')
+              .fontSize(12)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .borderRadius(14)
+              .backgroundColor('#28FFFFFF')
+              .onClick(() => { this.clearLyricDiskCache() })
+          }
+          .width('100%')
+          .padding(14)
+          .borderRadius(16)
+          .backgroundColor('#16FFFFFF')
         }
         .padding({ left: 20, right: 20, top: 4, bottom: this.safeBottom + 24 })
         }
@@ -4017,6 +4658,94 @@ struct Index {
     .height('100%')
   }
 
+  @Builder
+  qualityPickerOverlay() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#99000000')
+        .onClick(() => { this.closeQualitySheet() })
+
+      Column({ space: 10 }) {
+        Column()
+          .width(36)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor('#44FFFFFF')
+          .margin({ top: 8 })
+
+        Row() {
+          Column({ space: 2 }) {
+            Text('选择播放音质')
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+            Text(this.isLocalPlayback ? `当前正在播放本地离线音频（${qualityLabel(this.actualQuality)}）` : `当前流媒体：${qualityLabel(this.actualQuality)}`)
+              .fontSize(12)
+              .fontColor('#9E98AA')
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(18)
+            .fontColor(['#B0AAB9'])
+            .onClick(() => { this.closeQualitySheet() })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 2, bottom: 4 })
+
+        Column({ space: 6 }) {
+          ForEach(QUALITY_OPTIONS, (opt: QualityOption) => {
+            Row({ space: 12 }) {
+              Column({ space: 2 }) {
+                Text(opt.label)
+                  .fontSize(15)
+                  .fontWeight(this.playQuality === opt.key ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.playQuality === opt.key ? this.palette.accent : '#FFFFFF')
+                Text(this.qualitySubtitle(opt.key))
+                  .fontSize(12)
+                  .fontColor('#9E98AA')
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              if (this.playQuality === opt.key) {
+                SymbolGlyph($r('sys.symbol.checkmark'))
+                  .fontSize(18)
+                  .fontColor([this.palette.accent])
+              }
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .borderRadius(14)
+            .backgroundColor(this.playQuality === opt.key ? '#24FFFFFF' : '#12FFFFFF')
+            .onClick(() => {
+              this.closeQualitySheet()
+              if (this.playQuality !== opt.key) {
+                this.setPlayQuality(opt.key)
+              }
+            })
+          }, (opt: QualityOption) => 'qpick-' + opt.key)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: this.safeBottom + 18 })
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: 440 })
+      .borderRadius({ topLeft: 26, topRight: 26 })
+      .clip(true)
+      .backgroundColor(this.palette.sheetTint)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: ThemeColorMode.DARK })
+      .border({ width: 0.9, color: '#38FFFFFF' })
+      .shadow({ radius: 34, color: '#AA000000', offsetY: -8 })
+      .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   // --- Root Shell ---
 
   @Builder
@@ -4038,8 +4767,6 @@ struct Index {
           this.playlistDetailView()
         } else if (this.activeTab === 0) {
           this.homeTab()
-        } else if (this.activeTab === 1) {
-          this.searchTab()
         } else {
           this.libraryTab()
         }
@@ -4118,6 +4845,10 @@ struct Index {
         this.playlistPickerOverlay()
       }
 
+      if (this.qualitySheetOpen) {
+        this.qualityPickerOverlay()
+      }
+
       if (this.statusBanner) {
         Text(this.statusBanner)
           .fontSize(13)
@@ -4137,7 +4868,16 @@ struct Index {
     .height('100%')
     .backgroundColor('#0B0A0E')
     .onAreaChange((_: Area, area: Area) => {
-      this.wide = Number(area.width) >= 720
+      const w = Number(area.width)
+      const h = Number(area.height)
+      const nextLandscape = w > h && h < 560
+      const changed = nextLandscape !== this.isLandscapePhone
+      this.isLandscapePhone = nextLandscape
+      this.wide = w >= 720 && h >= 560
+      if (changed) {
+        this.updateLyricClockState()
+        this.scheduleLyricCenterScroll(false, 120)
+      }
     })
   }
 }

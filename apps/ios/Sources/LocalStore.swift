@@ -175,4 +175,37 @@ final class LocalStore {
   func deleteDownload(_ item: DownloadedItem) {
     try? FileManager.default.removeItem(at: fileURL(for: item))
   }
+
+  private var lyricCacheDir: URL {
+    let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    let dir = base.appendingPathComponent("lyrics_cache", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  func readCachedLyrics(songId: Int64, pref: LyricSourcePref) -> ParsedLyrics? {
+    let url = lyricCacheDir.appendingPathComponent("\(songId)_\(pref.rawValue).json")
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return try? decoder.decode(ParsedLyrics.self, from: data)
+  }
+
+  func writeCachedLyrics(songId: Int64, pref: LyricSourcePref, parsed: ParsedLyrics) {
+    let url = lyricCacheDir.appendingPathComponent("\(songId)_\(pref.rawValue).json")
+    if let data = try? encoder.encode(parsed) {
+      try? data.write(to: url, options: .atomic)
+    }
+  }
+
+  func lyricCacheBytes() -> Int64 {
+    let urls = (try? FileManager.default.contentsOfDirectory(at: lyricCacheDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+    return urls.reduce(Int64(0)) { sum, url in
+      let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+      return sum + Int64(sz)
+    }
+  }
+
+  func clearLyricCache() {
+    let urls = (try? FileManager.default.contentsOfDirectory(at: lyricCacheDir, includingPropertiesForKeys: nil)) ?? []
+    for url in urls { try? FileManager.default.removeItem(at: url) }
+  }
 }

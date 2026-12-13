@@ -22,6 +22,15 @@ enum AudioQuality: String, CaseIterable, Codable {
     case .lossless, .hires: return 999_000
     }
   }
+
+  var subtitle: String {
+    switch self {
+    case .standard: return "128 kbps · 流畅省流"
+    case .exhigh: return "320 kbps · 极高立体声"
+    case .lossless: return "FLAC · CD 级无损"
+    case .hires: return "Hi-Res · 高解析度母带"
+    }
+  }
 }
 
 enum LyricSourcePref: String, CaseIterable, Codable {
@@ -131,13 +140,13 @@ struct DownloadedItem: Codable, Identifiable, Equatable {
   var id: Int64 { song.id }
 }
 
-struct LyricWord: Equatable, Hashable {
+struct LyricWord: Codable, Equatable, Hashable {
   let startMs: Int64
   let endMs: Int64
   let text: String
 }
 
-struct LyricLine: Identifiable, Equatable {
+struct LyricLine: Codable, Identifiable, Equatable {
   let id: String
   let timeMs: Int64
   let endMs: Int64
@@ -148,7 +157,7 @@ struct LyricLine: Identifiable, Equatable {
   let words: [LyricWord]
 }
 
-struct ParsedLyrics {
+struct ParsedLyrics: Codable {
   let lines: [LyricLine]
   let plain: String
   let synced: Bool
@@ -254,13 +263,19 @@ enum Catalog {
   ) async throws -> HttpBox {
     var request = URLRequest(url: url, timeoutInterval: timeout)
     request.httpMethod = method
-    request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
-    request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
-    let cookie = getSessionCookie()
-    if includeCookie && !cookie.isEmpty {
-      request.setValue("\(cookie); os=pc; appver=3.1.3.203419", forHTTPHeaderField: "Cookie")
-    } else if !includeCookie && method == "POST" {
-      request.setValue("os=pc; appver=3.1.3.203419", forHTTPHeaderField: "Cookie")
+    let host = (url.host ?? "").lowercased()
+    let isNetease = host.contains("music.163.com") || host.contains("music.126.net")
+    if isNetease {
+      request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+      request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
+      let cookie = getSessionCookie()
+      if includeCookie && !cookie.isEmpty {
+        request.setValue("\(cookie); os=pc; appver=3.1.3.203419", forHTTPHeaderField: "Cookie")
+      } else if !includeCookie && method == "POST" {
+        request.setValue("os=pc; appver=3.1.3.203419", forHTTPHeaderField: "Cookie")
+      }
+    } else {
+      request.setValue("youtiaomusic-ios/0.2.0", forHTTPHeaderField: "User-Agent")
     }
     if method == "POST" {
       request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -825,6 +840,7 @@ enum Catalog {
       var translation = ""
       var romanization = ""
       var words: [LyricWord] = []
+      var lastWordEndLoc: Int = -1
 
       for sm in regexMatches(#"<(?:\w+:)?span\b([^>]*)>(.*?)</(?:\w+:)?span>"#, in: inner) {
         let sAttrs = group(sm, 1, in: inner)
@@ -838,10 +854,17 @@ enum Catalog {
           let wBegin = attrValue(sAttrs, "begin")
           let wText = stripTags(sBody)
           if !wBegin.isEmpty && !wText.isEmpty {
+            if lastWordEndLoc >= 0 && sm.range.location > lastWordEndLoc,
+               let gapRange = Range(NSRange(location: lastWordEndLoc, length: sm.range.location - lastWordEndLoc), in: inner),
+               inner[gapRange].rangeOfCharacter(from: .whitespacesAndNewlines) != nil,
+               let last = words.last, !last.text.hasSuffix(" ") {
+              words[words.count - 1] = LyricWord(startMs: last.startMs, endMs: last.endMs, text: last.text + " ")
+            }
             let ws = parseTtmlTimestamp(wBegin)
             let wEnd = attrValue(sAttrs, "end")
             let we = wEnd.isEmpty ? ws + 300 : parseTtmlTimestamp(wEnd)
             words.append(LyricWord(startMs: ws, endMs: max(we, ws + 60), text: wText))
+            lastWordEndLoc = sm.range.location + sm.range.length
           }
         }
       }
@@ -929,31 +952,125 @@ enum Catalog {
     return best
   }
 
-  private static func fetchAmllTtml(id: Int64) async -> [LyricLine] {
-    if let url = URL(string: "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/\(id).ttml"),
-       let box = try? await fetchURL(url, includeCookie: false, timeout: 4.5),
+  private static func normalizeKey(_ text: String) -> String {
+    let noParen = text.lowercased().replacingOccurrences(of: #"[（(【\[][^）)\]】]*[）)\]】]"#, with: " ", options: .regularExpression)
+    return noParen.replacingOccurrences(of: #"[\s\-_/·.,!?'":;~`]+"#, with: "", options: .regularExpression)
+  }
+
+  private static func cleanTitle(_ text: String) -> String {
+    text.replacingOccurrences(of: #"[（(【\[][^）)\]】]*[）)\]】]"#, with: " ", options: .regularExpression)
+      .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private static func fetchAmllByFilename(_ filename: String) async -> [LyricLine] {
+    guard !filename.isEmpty, let enc = filename.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return [] }
+    if let url = URL(string: "https://api.amll.dev/v1/lyrics/get?filename=\(enc)"),
+       let box = try? await fetchURL(url, includeCookie: false, timeout: 6.0) {
+      if let raw = String(data: box.data, encoding: .utf8), raw.contains("<tt") {
+        let parsed = parseTtmlLyrics(raw)
+        if !parsed.isEmpty { return parsed }
+      }
+      if let json = (try? JSONSerialization.jsonObject(with: box.data)) as? [String: Any],
+         let data = json["data"] as? [String: Any],
+         let xml = data["lyrics"] as? String, xml.contains("<tt") {
+        let parsed = parseTtmlLyrics(xml)
+        if !parsed.isEmpty { return parsed }
+      }
+    }
+    if let url = URL(string: "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/raw-lyrics/\(enc)"),
+       let box = try? await fetchURL(url, includeCookie: false, timeout: 5.0),
        let xml = String(data: box.data, encoding: .utf8), xml.contains("<tt") {
       let parsed = parseTtmlLyrics(xml)
       if !parsed.isEmpty { return parsed }
     }
+    return []
+  }
+
+  private static func fetchAmllTtml(id: Int64, title: String = "", artists: String = "") async -> [LyricLine] {
     if let url = URL(string: "https://api.amll.dev/v1/lyrics/get?ncmMusicId=\(id)"),
+       let box = try? await fetchURL(url, includeCookie: false, timeout: 5.5) {
+      if let raw = String(data: box.data, encoding: .utf8), raw.contains("<tt") {
+        let parsed = parseTtmlLyrics(raw)
+        if !parsed.isEmpty { return parsed }
+      }
+      if let json = (try? JSONSerialization.jsonObject(with: box.data)) as? [String: Any],
+         let data = json["data"] as? [String: Any],
+         let xml = data["lyrics"] as? String, xml.contains("<tt") {
+        let parsed = parseTtmlLyrics(xml)
+        if !parsed.isEmpty { return parsed }
+      }
+    }
+    if let url = URL(string: "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/\(id).ttml"),
+       let box = try? await fetchURL(url, includeCookie: false, timeout: 5.0),
+       let xml = String(data: box.data, encoding: .utf8), xml.contains("<tt") {
+      let parsed = parseTtmlLyrics(xml)
+      if !parsed.isEmpty { return parsed }
+    }
+    let cleaned = cleanTitle(title)
+    if !cleaned.isEmpty,
+       let enc = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+       let url = URL(string: "https://api.amll.dev/v1/lyrics/search?musicName=\(enc)&pageSize=30&page=1"),
        let box = try? await fetchURL(url, includeCookie: false, timeout: 6.0),
-       let json = (try? JSONSerialization.jsonObject(with: box.data)) as? [String: Any],
-       let data = json["data"] as? [String: Any],
-       let xml = data["lyrics"] as? String, xml.contains("<tt") {
-      return parseTtmlLyrics(xml)
+       let root = (try? JSONSerialization.jsonObject(with: box.data)) as? [String: Any] {
+      let items = ((root["data"] as? [String: Any])?["items"] as? [[String: Any]])
+        ?? (root["items"] as? [[String: Any]])
+        ?? (root["data"] as? [[String: Any]])
+        ?? []
+      let targetTitle = normalizeKey(title)
+      let targetArtists = artists.components(separatedBy: CharacterSet(charactersIn: "/、,&"))
+        .map { normalizeKey($0) }.filter { !$0.isEmpty }
+      var bestFile = ""
+      var bestScore = -1
+      for item in items {
+        guard let fn = item["filename"] as? String, !fn.isEmpty else { continue }
+        var score = 0
+        if let ids = item["ncmMusicIds"] as? [Any], ids.contains(where: { "\(int64($0))" == "\(id)" || "\($0)" == "\(id)" }) {
+          score += 100
+        }
+        let names = (item["musicNames"] as? [String]) ?? []
+        var titleMatched = false
+        for n in names {
+          let nk = normalizeKey(n)
+          if nk == targetTitle && !targetTitle.isEmpty {
+            score += 20; titleMatched = true; break
+          } else if !nk.isEmpty && !targetTitle.isEmpty && (nk.contains(targetTitle) || targetTitle.contains(nk)) {
+            score += 8; titleMatched = true
+          }
+        }
+        if !titleMatched && score < 100 { continue }
+        let arts = (item["artistNames"] as? [String]) ?? []
+        if !targetArtists.isEmpty {
+          outer: for a in arts {
+            let ak = normalizeKey(a)
+            for ta in targetArtists {
+              if !ak.isEmpty && (ak.contains(ta) || ta.contains(ak)) {
+                score += 15; break outer
+              }
+            }
+          }
+        }
+        if score > bestScore {
+          bestScore = score
+          bestFile = fn
+        }
+      }
+      if !bestFile.isEmpty && bestScore >= 15 {
+        let found = await fetchAmllByFilename(bestFile)
+        if !found.isEmpty { return found }
+      }
     }
     return []
   }
 
-  static func fetchLyrics(id: Int64, sourcePref: LyricSourcePref = .auto) async -> ParsedLyrics {
+  static func fetchLyrics(id: Int64, sourcePref: LyricSourcePref = .auto, title: String = "", artists: String = "") async -> ParsedLyrics {
     let netease = (try? await fetchJSON("song/lyric", ["id": "\(id)", "lv": "-1", "tv": "-1", "rv": "-1"]))?.0 ?? [:]
     let rawMain = ((netease["lrc"] as? [String: Any])?["lyric"] as? String) ?? ""
     let trans = parseTimedLrc(((netease["tlyric"] as? [String: Any])?["lyric"] as? String) ?? "")
     let roman = parseTimedLrc(((netease["romalrc"] as? [String: Any])?["lyric"] as? String) ?? "")
 
     if sourcePref == .auto {
-      let amll = await fetchAmllTtml(id: id)
+      let amll = await fetchAmllTtml(id: id, title: title, artists: artists)
       if !amll.isEmpty {
         let enriched = alignExtras(alignExtras(amll, trans, isTranslation: true), roman, isTranslation: false)
         return ParsedLyrics(lines: enriched, plain: "", synced: true, source: "amll")

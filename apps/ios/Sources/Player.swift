@@ -71,6 +71,8 @@ final class Player: ObservableObject {
   @Published var expanded = false
   @Published var lyricsMode = false
   @Published var queueSheetOpen = false
+  @Published var qualitySheetOpen = false
+  @Published var lyricCacheBytes: Int64 = 0
   @Published var lyricSourcePref: LyricSourcePref = .auto
   @Published var activeLyricSource = "netease"
   @Published var showTranslation = true
@@ -117,6 +119,7 @@ final class Player: ObservableObject {
     likedSongs = prefs.localLikedSongs
     likedIds = Set(prefs.localLikedSongs.map(\.id))
     downloads = prefs.downloads
+    lyricCacheBytes = store.lyricCacheBytes()
     if !prefs.cookie.isEmpty {
       Catalog.setSessionCookie(prefs.cookie)
       Task { await restoreAccount() }
@@ -128,7 +131,7 @@ final class Player: ObservableObject {
   }
 
   private func setupAudioObservers() {
-    clock = audio.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) { [weak self] time in
+    clock = audio.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
       Task { @MainActor in
         guard let self else { return }
         if time.seconds.isFinite { self.elapsed = max(0, time.seconds) }
@@ -557,6 +560,26 @@ final class Player: ObservableObject {
     }
   }
 
+  func clearSearch() {
+    searchTask?.cancel()
+    query = ""
+    searching = false
+    searchMessage = ""
+    songResults = []
+    artistResults = []
+    playlistResults = []
+  }
+
+  func totalDownloadBytes() -> Int64 {
+    downloads.reduce(0) { $0 + $1.sizeBytes }
+  }
+
+  func clearLyricCache() {
+    store.clearLyricCache()
+    lyricCacheBytes = store.lyricCacheBytes()
+    showBanner("已清理歌词缓存")
+  }
+
   func runSearch(_ keyword: String? = nil) {
     let term = (keyword ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !term.isEmpty else { return }
@@ -691,7 +714,7 @@ final class Player: ObservableObject {
     lyricSourcePref = pref
     store.saveLyricSource(pref)
     showBanner("歌词来源：\(pref.label)")
-    if let song = selected { loadLyrics(for: song.id) }
+    if let song = selected { loadLyrics(for: song, forceRefresh: true) }
   }
 
   func toggleTranslation() {
@@ -753,17 +776,27 @@ final class Player: ObservableObject {
     updateNowPlayingInfo()
   }
 
-  private func loadLyrics(for songId: Int64) {
+  private func loadLyrics(for song: Song, forceRefresh: Bool = false) {
     lyricTask?.cancel()
+    if !forceRefresh, let cached = store.readCachedLyrics(songId: song.id, pref: lyricSourcePref) {
+      lyricLines = cached.lines
+      plainLyric = cached.plain
+      lyricsSynced = cached.synced
+      activeLyricSource = cached.source
+      lyricsLoading = false
+      return
+    }
     lyricsLoading = true
     lyricTask = Task {
-      let parsed = await Catalog.fetchLyrics(id: songId, sourcePref: lyricSourcePref)
+      let parsed = await Catalog.fetchLyrics(id: song.id, sourcePref: lyricSourcePref, title: song.name, artists: song.artists)
       guard !Task.isCancelled else { return }
       lyricLines = parsed.lines
       plainLyric = parsed.plain
       lyricsSynced = parsed.synced
       activeLyricSource = parsed.source
       lyricsLoading = false
+      store.writeCachedLyrics(songId: song.id, pref: lyricSourcePref, parsed: parsed)
+      lyricCacheBytes = store.lyricCacheBytes()
     }
   }
 
@@ -796,7 +829,7 @@ final class Player: ObservableObject {
     recentTracks = Array(([song] + recentTracks.filter { $0.id != song.id }).prefix(100))
     store.saveRecent(recentTracks)
 
-    loadLyrics(for: song.id)
+    loadLyrics(for: song)
     themeTask?.cancel()
     themeTask = Task {
       let nextPalette = await CoverThemeExtractor.extract(from: song.coverString)

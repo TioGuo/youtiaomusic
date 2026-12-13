@@ -76,6 +76,75 @@ class LocalStore(private val context: Context) {
     runCatching { File(path).delete() }
   }
 
+  private fun lyricCacheDir(): File = File(context.cacheDir, "lyrics_cache").apply { mkdirs() }
+
+  fun readCachedLyrics(songId: String, pref: LyricSourcePref): ParsedLyrics? = runCatching {
+    val file = File(lyricCacheDir(), "${songId}_${pref.key}.json")
+    if (!file.exists()) return null
+    val o = JSONObject(file.readText())
+    val arr = o.optJSONArray("lines") ?: JSONArray()
+    val lines = (0 until arr.length()).map { i ->
+      val lo = arr.getJSONObject(i)
+      val wArr = lo.optJSONArray("words") ?: JSONArray()
+      val words = (0 until wArr.length()).map { wi ->
+        val wo = wArr.getJSONObject(wi)
+        LyricWord(wo.optLong("s"), wo.optLong("e"), wo.optString("t"))
+      }
+      LyricLine(
+        timeMs = lo.optLong("timeMs"),
+        endMs = lo.optLong("endMs"),
+        text = lo.optString("text"),
+        translation = lo.optString("translation"),
+        romanization = lo.optString("romanization"),
+        agent = lo.optString("agent", "v1"),
+        words = words
+      )
+    }
+    ParsedLyrics(lines, o.optString("plain"), o.optBoolean("synced"), o.optString("source", "netease"))
+  }.getOrNull()
+
+  fun writeCachedLyrics(songId: String, pref: LyricSourcePref, parsed: ParsedLyrics) {
+    runCatching {
+      val file = File(lyricCacheDir(), "${songId}_${pref.key}.json")
+      val linesArr = JSONArray().apply {
+        parsed.lines.forEach { line ->
+          put(JSONObject().apply {
+            put("timeMs", line.timeMs)
+            put("endMs", line.endMs)
+            put("text", line.text)
+            put("translation", line.translation)
+            put("romanization", line.romanization)
+            put("agent", line.agent)
+            put("words", JSONArray().apply {
+              line.words.forEach { w ->
+                put(JSONObject().apply {
+                  put("s", w.startMs)
+                  put("e", w.endMs)
+                  put("t", w.text)
+                })
+              }
+            })
+          })
+        }
+      }
+      val root = JSONObject().apply {
+        put("lines", linesArr)
+        put("plain", parsed.plain)
+        put("synced", parsed.synced)
+        put("source", parsed.source)
+      }
+      file.writeText(root.toString())
+    }
+  }
+
+  fun lyricCacheBytes(): Long = runCatching {
+    lyricCacheDir().listFiles()?.sumOf { it.length() } ?: 0L
+  }.getOrDefault(0L)
+
+  fun clearLyricCache() {
+    runCatching { lyricCacheDir().listFiles()?.forEach { it.delete() } }
+  }
+
   private fun songToJson(s: Song): JSONObject = JSONObject().apply {
     put("id", s.id)
     put("title", s.title)

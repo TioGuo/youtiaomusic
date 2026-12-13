@@ -371,6 +371,21 @@ interface AmllApiResponse {
   data?: AmllApiData
 }
 
+interface AmllSearchItem {
+  filename?: string
+  musicNames?: string[]
+  artistNames?: string[]
+  ncmMusicIds?: string[]
+}
+
+interface AmllSearchData {
+  items?: AmllSearchItem[]
+}
+
+interface AmllSearchResponse {
+  data?: AmllSearchData
+}
+
 interface TimedEntry {
   timeMs: number
   text: string
@@ -484,16 +499,19 @@ async function requestFull(
 ): Promise<HttpResponseBox> {
   const task = http.createHttp()
   try {
+    const isNetease = fullUrl.includes('music.163.com') || fullUrl.includes('music.126.net')
     const headers: Record<string, string> = {
-      'Referer': 'https://music.163.com/',
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+    }
+    if (isNetease) {
+      headers['Referer'] = 'https://music.163.com/'
     }
     if (method === http.RequestMethod.POST) {
       headers['Content-Type'] = 'application/x-www-form-urlencoded'
     }
-    if (includeCookie && sessionCookie) {
+    if (isNetease && includeCookie && sessionCookie) {
       headers['Cookie'] = sessionCookie + '; os=pc; appver=3.1.3.203419'
-    } else if (!includeCookie && method === http.RequestMethod.POST) {
+    } else if (isNetease && !includeCookie && method === http.RequestMethod.POST) {
       headers['Cookie'] = 'os=pc; appver=3.1.3.203419'
     }
     const response = await task.request(fullUrl, {
@@ -1194,11 +1212,12 @@ function parseTtmlLyrics(xml: string): LyricLine[] {
       let romanization = ''
       const words: LyricWord[] = []
 
-      const spanPattern = /<(?:\w+:)?span\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?span>/gi
+      const spanPattern = /<(?:\w+:)?span\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?span>(\s*)/gi
       let spanMatch: RegExpExecArray | null = spanPattern.exec(inner)
       while (spanMatch !== null) {
         const sAttrs = spanMatch[1]
         const sBody = spanMatch[2]
+        const trailingSpace = spanMatch[3] && spanMatch[3].length > 0 ? ' ' : ''
         const role = attrValue(sAttrs, 'role').toLowerCase()
         if (role === 'x-translation') {
           translation = stripTags(sBody).trim()
@@ -1207,8 +1226,8 @@ function parseTtmlLyrics(xml: string): LyricLine[] {
         } else if (role !== 'x-bg') {
           const wBegin = attrValue(sAttrs, 'begin')
           const wEnd = attrValue(sAttrs, 'end')
-          const wText = stripTags(sBody)
-          if (wBegin && wText.length > 0) {
+          const wText = stripTags(sBody) + trailingSpace
+          if (wBegin && wText.trim().length > 0) {
             const ws = parseTtmlTimestamp(wBegin)
             const we = wEnd ? parseTtmlTimestamp(wEnd) : ws + 300
             words.push({ startMs: ws, endMs: Math.max(we, ws + 60), text: wText })
@@ -1246,29 +1265,125 @@ function parseTtmlLyrics(xml: string): LyricLine[] {
   return lines
 }
 
-async function fetchAmllTtml(id: number): Promise<LyricLine[]> {
+function normalizeMatchKey(raw: string): string {
+  return raw.toLowerCase().replace(/[\s\(\)（）\[\]【】·\-_'’"“”,.!?:;\/\\]+/g, '')
+}
+
+function cleanSongTitle(raw: string): string {
+  return raw.replace(/\s*[\(（][^\)）]*(?:feat\.|ft\.|live|ver\.|version|remaster|纯享|伴奏)[^\)）]*[\)）]\s*/gi, '').trim()
+}
+
+async function fetchAmllByFilename(filename: string): Promise<LyricLine[]> {
+  if (!filename) return []
+  try {
+    const apiBox = await requestFull(
+      `https://api.amll.dev/v1/lyrics/get?filename=${encodeURIComponent(filename)}`,
+      false,
+      8000
+    )
+    const json = JSON.parse(apiBox.body) as AmllApiResponse
+    const xml = json.data?.lyrics ?? ''
+    if (xml.includes('<tt')) {
+      const parsed = parseTtmlLyrics(xml)
+      if (parsed.length > 0) return parsed
+    }
+  } catch {
+    // Fallback to raw GitHub file.
+  }
   try {
     const raw = await requestFull(
-      `https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/${id}.ttml`,
+      `https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/raw-lyrics/${encodeURIComponent(filename)}`,
       false,
-      4500
+      7000
     )
     if (raw.body.includes('<tt')) {
       const parsed = parseTtmlLyrics(raw.body)
       if (parsed.length > 0) return parsed
     }
   } catch {
-    // Fall back to AMLL API endpoint.
+    // Ignore fallback miss.
   }
+  return []
+}
+
+async function fetchAmllTtml(id: number, title: string = '', artists: string = ''): Promise<LyricLine[]> {
+  // 1. Try AMLL API direct ncmMusicId lookup first (fast JSON API).
   try {
-    const apiBox = await requestFull(`https://api.amll.dev/v1/lyrics/get?ncmMusicId=${id}`, false, 6000)
+    const apiBox = await requestFull(`https://api.amll.dev/v1/lyrics/get?ncmMusicId=${id}`, false, 7000)
     const json = JSON.parse(apiBox.body) as AmllApiResponse
     const xml = json.data?.lyrics ?? ''
     if (xml.includes('<tt')) {
-      return parseTtmlLyrics(xml)
+      const parsed = parseTtmlLyrics(xml)
+      if (parsed.length > 0) return parsed
     }
   } catch {
-    // Ignore AMLL network miss.
+    // Continue to raw GitHub and title search.
+  }
+  // 2. Try raw GitHub ncm-lyrics/<id>.ttml.
+  try {
+    const raw = await requestFull(
+      `https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/${id}.ttml`,
+      false,
+      6000
+    )
+    if (raw.body.includes('<tt')) {
+      const parsed = parseTtmlLyrics(raw.body)
+      if (parsed.length > 0) return parsed
+    }
+  } catch {
+    // Continue to title + artist search.
+  }
+  // 3. Fallback: search AMLL by song title + artist (matches tracks without exact NCM ID mapping!).
+  const cleanTitle = cleanSongTitle(title)
+  if (!cleanTitle) return []
+  try {
+    const searchBox = await requestFull(
+      `https://api.amll.dev/v1/lyrics/search?musicName=${encodeURIComponent(cleanTitle)}&pageSize=30&page=1`,
+      false,
+      8000
+    )
+    const parsed = JSON.parse(searchBox.body) as AmllSearchResponse
+    const items = parsed.data?.items ?? []
+    const targetTitle = normalizeMatchKey(cleanTitle)
+    const artistTokens = artists.split(/[\/,&、]+/).map((s: string) => normalizeMatchKey(s)).filter((s: string) => s.length > 0)
+    let bestFile = ''
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      if (!it.filename) continue
+      const ids = it.ncmMusicIds ?? []
+      for (let j = 0; j < ids.length; j++) {
+        if (ids[j] === String(id)) return await fetchAmllByFilename(it.filename)
+      }
+      const names = it.musicNames ?? []
+      let titleHit = false
+      for (let j = 0; j < names.length; j++) {
+        if (normalizeMatchKey(cleanSongTitle(names[j])) === targetTitle) {
+          titleHit = true
+          break
+        }
+      }
+      if (!titleHit) continue
+      const itArtists = it.artistNames ?? []
+      let artistHit = artistTokens.length === 0
+      for (let j = 0; j < itArtists.length && !artistHit; j++) {
+        const ak = normalizeMatchKey(itArtists[j])
+        for (let k = 0; k < artistTokens.length; k++) {
+          if (ak && (ak.includes(artistTokens[k]) || artistTokens[k].includes(ak))) {
+            artistHit = true
+            break
+          }
+        }
+      }
+      if (artistHit) {
+        bestFile = it.filename
+        break
+      }
+    }
+    if (bestFile) {
+      return await fetchAmllByFilename(bestFile)
+    }
+  } catch {
+    // Ignore AMLL search miss.
   }
   return []
 }
@@ -1325,13 +1440,18 @@ function alignExtras(target: LyricLine[], extras: TimedEntry[], field: 'translat
   }
 }
 
-export async function fetchLyrics(id: number, sourcePref: LyricSourcePref = 'auto'): Promise<ParsedLyrics> {
+export async function fetchLyrics(
+  id: number,
+  sourcePref: LyricSourcePref = 'auto',
+  title: string = '',
+  artists: string = ''
+): Promise<ParsedLyrics> {
   const neteasePromise = requestApi(`song/lyric?lv=-1&tv=-1&rv=-1&id=${id}`)
     .then((raw: string) => JSON.parse(raw) as LyricResult)
     .catch((): LyricResult => ({}))
 
   if (sourcePref === 'auto') {
-    const amllLines = await fetchAmllTtml(id)
+    const amllLines = await fetchAmllTtml(id, title, artists)
     if (amllLines.length > 0) {
       const netease = await neteasePromise
       alignExtras(amllLines, parseTimedLrc(netease.tlyric?.lyric ?? ''), 'translation')
