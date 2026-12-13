@@ -2,6 +2,12 @@ name: Desktop internal builds
 
 on:
   workflow_dispatch:
+  push:
+    branches: [dev/v0.2.0-clients]
+    paths:
+      - 'src/**'
+      - 'package*.json'
+      - '.github/workflows/desktop-preview.yml'
   pull_request:
     paths:
       - 'src/**'
