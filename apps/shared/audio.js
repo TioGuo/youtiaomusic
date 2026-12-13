@@ -42,3 +42,47 @@ function analyze(rate) {
     answer = fp ? seconds + ':' + fp : 'silent'
   }).catch(() => { answer = 'error' })
 }
+
+// Score periodic attacks on a 5 ms energy envelope, then fold it into one beat.
+// Quiet intros and weak pulses get the normal equal-power crossfade.
+function beatGrid(samples) {
+  const frames = Math.min(4800, Math.floor(samples.length / 40))
+  if (frames < 1000) return null
+  const attacks = new Float32Array(frames)
+  let previous = 0
+  let energy = 0
+  for (let i = 0; i < frames; i++) {
+    let power = 0
+    for (let j = 0; j < 40; j++) power += samples[i * 40 + j] ** 2
+    const level = Math.sqrt(power)
+    attacks[i] = Math.max(0, level - previous)
+    previous = level
+    energy += attacks[i] ** 2
+  }
+  if (energy < 0.01) return null
+  let best = 0
+  let period = 0
+  for (let lag = 67; lag <= 166; lag++) {
+    let score = 0
+    for (let i = lag + 1; i < frames; i++) {
+      score += attacks[i] * (attacks[i - lag] + 0.5 * (attacks[i - lag - 1] + attacks[i - lag + 1]))
+    }
+    if (score > best) {
+      best = score
+      period = lag
+    }
+  }
+  if (best / energy < 0.24) return null
+  const folded = new Float32Array(period)
+  for (let i = 0; i < frames; i++) folded[i % period] += attacks[i]
+  const phase = folded.indexOf(Math.max(...folded))
+  return [period * 5, phase * 5]
+}
+
+function beats(rate) {
+  answer = ''
+  samplesAt8k(rate).then(samples => {
+    const grid = beatGrid(samples)
+    answer = grid ? grid.join(',') : 'none'
+  }).catch(() => { answer = 'none' })
+}

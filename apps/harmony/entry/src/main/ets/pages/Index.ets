@@ -1,3 +1,4 @@
+import { beatGrid, MixDeck } from '../AutoMix'
 import { audioScript, recognitionInput } from '../Recognition'
 import { matchAudio } from '../Catalog'
 import { common } from '@kit.AbilityKit'
@@ -339,6 +340,14 @@ struct Index {
   private lyricAnchorWall: number = 0
   private manualScrollUntil: number = 0
   private openLocalFd: number = -1
+  @State private autoMix: boolean = false
+  @State private mixing: boolean = false
+  private mixWeb: webview.WebviewController = new webview.WebviewController()
+  private mixId: number = 0
+  private mixTimer: number = -1
+  private mixAttempt: boolean = false
+  private mixSource: string = ''
+  private deck?: MixDeck
   private player?: media.AVPlayer
   private lyricScroller: ListScroller = new ListScroller()
   private playerPageSwiper: SwiperController = new SwiperController()
@@ -356,6 +365,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.cancelMix()
     this.recognitionId++
     this.searchId++
     this.playId++
@@ -390,6 +400,7 @@ struct Index {
       this.lyricSourcePref = prefs.lyricSource
       this.showTranslation = prefs.showTranslation
       this.showRomanization = prefs.showRomanization
+      this.autoMix = prefs.autoMix
       this.fadeSeconds = prefs.fadeSeconds
       this.themeMode = prefs.themeMode
       this.syncSystemBarTheme()
@@ -1773,6 +1784,8 @@ struct Index {
   }
 
   private setFadeSeconds(sec: number): void {
+    if (this.autoMix && sec === 0) return
+    this.cancelMix()
     this.fadeSeconds = sec
     this.store.saveString('fadeSeconds', String(sec)).catch(() => {})
     this.showBanner(sec > 0 ? `平滑淡入淡出：${sec} 秒` : '已关闭淡入淡出')
@@ -1786,6 +1799,7 @@ struct Index {
   }
 
   private setPlaybackSpeed(rate: number): void {
+    this.cancelMix()
     this.playbackSpeed = rate
     const p = this.player
     if (p && (p.state === 'prepared' || p.state === 'playing' || p.state === 'paused' || p.state === 'completed')) {
@@ -1797,11 +1811,11 @@ struct Index {
 
   private rampVolumeIn(player: media.AVPlayer): void {
     this.stopFadeTimer()
-    if (this.fadeSeconds <= 0) {
+    if (this.fadeWindow() <= 0) {
       try { player.setVolume(1.0) } catch {}
       return
     }
-    const totalMs = Math.min(this.fadeSeconds * 400, 1400)
+    const totalMs = Math.min(this.fadeWindow() * 400, 1400)
     const startWall = Date.now()
     try { player.setVolume(0.06) } catch {}
     this.fadeTimer = setInterval(() => {
@@ -1910,6 +1924,7 @@ struct Index {
   // --- Playback Engine ---
 
   private cyclePlayMode(): void {
+    this.cancelMix()
     if (this.heartbeatActive) {
       this.showBanner('心动模式下锁定列表循环')
       return
@@ -2165,7 +2180,125 @@ struct Index {
     })
   }
 
-  private async playAt(index: number, resumeSeekMs: number = 0): Promise<void> {
+  private fadeWindow(): number {
+    return this.autoMix && !this.fadeSeconds ? 4 : this.fadeSeconds
+  }
+
+  private cancelMix(): void {
+    this.mixId++
+    this.mixAttempt = false
+    this.mixing = false
+    if (this.mixTimer >= 0) clearInterval(this.mixTimer)
+    this.mixTimer = -1
+    const next = this.deck
+    this.deck = undefined
+    if (next) {
+      next.player.release().catch(() => {}).finally(() => { this.store.closeFd(next.fd) })
+    }
+    try { this.player?.setVolume(1) } catch {}
+  }
+
+  private async prepareMix(): Promise<void> {
+    this.mixAttempt = true
+    const token = ++this.mixId
+    const active = (): boolean => token === this.mixId
+    const index = this.nextIndex(1, true)
+    if (index < 0 || index === this.currentIndex) return
+    const song = this.queue[index]
+    if (song.dt > 0 && song.dt < 30000) return
+    const local = this.findDownload(song.id)
+    const stream = local ? null : await resolveStream(song.id, this.playQuality)
+    if (!active() || (!local && (!stream || stream.isTrial))) return
+    const player = await media.createAVPlayer()
+    if (!active()) {
+      await player.release()
+      return
+    }
+    const next = new MixDeck(index, song.id, player, local?.quality ?? stream?.quality ?? this.playQuality)
+    this.deck = next
+    if (local) {
+      const opened = this.store.openLocalFdUrl(local.filePath)
+      if (!opened) {
+        this.cancelMix()
+        this.mixAttempt = true
+        return
+      }
+      next.url = opened.url
+      next.fd = opened.fd
+    } else if (stream) {
+      next.url = stream.url
+    }
+    const abort = (): void => {
+      if (active()) {
+        this.cancelMix()
+        this.mixAttempt = true
+      }
+    }
+    player.on('error', abort)
+    player.on('stateChange', (state: media.AVPlayerState) => {
+      if (!active()) return
+      if (state === 'initialized') {
+        player.audioRendererInfo = { usage: audio.StreamUsage.STREAM_USAGE_MUSIC, rendererFlags: 0 }
+        player.prepare().catch(abort)
+      } else if (state === 'prepared') {
+        player.setVolume(0)
+        this.mixTimer = setInterval(() => { this.tickMix(next) }, 32)
+      } else if (state === 'paused' || state === 'completed') {
+        abort()
+      }
+    })
+    player.url = next.url
+    const a = await beatGrid(this.mixWeb, this.mixSource, active)
+    if (a.length !== 2 || !active()) return
+    const b = await beatGrid(this.mixWeb, local?.filePath ?? next.url, active)
+    if (b.length !== 2 || !active() || next.window > 0) return
+    const ratio = b[0] / a[0]
+    if (ratio >= 0.94 && ratio <= 1.06) {
+      next.rate = ratio
+      next.shift = (this.duration - this.fadeWindow() * 1000 - a[1] + b[1] / ratio) % a[0]
+    }
+  }
+
+  private tickMix(next: MixDeck): void {
+    const current = this.player
+    if (this.deck !== next) return
+    if (!current || current.state !== 'playing' || this.queue[next.index]?.id !== next.id ||
+      this.sleepMode === 'track' || this.playMode === 'repeat') {
+      this.cancelMix()
+      return
+    }
+    const left = this.duration - current.currentTime
+    if (left > this.fadeWindow() * 1000 + next.shift) return
+    const p = next.player
+    if (next.window === 0) {
+      if (left < 700) return
+      next.window = left
+      try { p.setPlaybackRate(this.playbackSpeed * next.rate) } catch {
+        try { p.setSpeed(this.speedToEnum(this.playbackSpeed)) } catch {}
+      }
+      p.play().catch(() => { if (this.deck === next) this.cancelMix() })
+      return
+    }
+    if (p.state !== 'playing') return
+    const phase = Math.max(0, Math.min(1, 1 - left / next.window)) * Math.PI / 2
+    this.mixing = phase > 0
+    try {
+      current.setVolume(Math.cos(phase))
+      p.setVolume(Math.sin(phase))
+    } catch { this.cancelMix(); return }
+    if (left <= 150) this.promoteMix(next)
+  }
+
+  private promoteMix(next: MixDeck): void {
+    this.deck = undefined
+    next.player.off('error')
+    next.player.off('stateChange')
+    this.playAt(next.index, next.player.currentTime, next)
+  }
+
+  private async playAt(index: number, resumeSeekMs: number = 0, promoted?: MixDeck): Promise<void> {
+    this.cancelMix()
+    this.stopFadeTimer()
     if (index < 0 || index >= this.queue.length) return
     const token = ++this.playId
     const song = this.queue[index]
@@ -2214,13 +2347,18 @@ struct Index {
     }
 
     try {
-      if (previous) await previous.release()
-      this.store.closeFd(prevFd)
+      if (previous) previous.release().catch(() => {}).finally(() => { this.store.closeFd(prevFd) })
+      else this.store.closeFd(prevFd)
 
       // Prefer local offline downloaded file when available!
       let streamUrl = ''
       const offline = this.findDownload(song.id)
-      if (offline !== null) {
+      if (promoted) {
+        streamUrl = promoted.url
+        this.openLocalFd = promoted.fd
+        this.actualQuality = promoted.quality
+        this.isLocalPlayback = promoted.fd >= 0
+      } else if (offline !== null) {
         const opened = this.store.openLocalFdUrl(offline.filePath)
         if (opened !== null) {
           this.openLocalFd = opened.fd
@@ -2243,7 +2381,8 @@ struct Index {
         this.isTrialStream = resolved.isTrial
       }
 
-      const player = await media.createAVPlayer()
+      this.mixSource = this.isLocalPlayback && offline ? offline.filePath : streamUrl
+      const player = promoted ? promoted.player : await media.createAVPlayer()
       if (token !== this.playId) {
         await player.release()
         return
@@ -2290,9 +2429,14 @@ struct Index {
         if (!this.seeking) {
           this.seekValue = time
         }
-        if (this.fadeSeconds > 0 && this.playing && this.fadeTimer < 0 && this.duration > this.fadeSeconds * 2000) {
+        if (this.autoMix && !this.mixAttempt && this.playing && this.queue.length > 1 && this.duration >= 30000 &&
+          this.duration - time < 26000 && this.duration - time > this.fadeWindow() * 1000 + 500 &&
+          this.sleepMode !== 'track' && this.playMode !== 'repeat' && !this.isTrialStream) {
+          this.prepareMix().catch(() => {})
+        }
+        if (!this.mixing && this.fadeWindow() > 0 && this.playing && this.fadeTimer < 0 && this.duration > this.fadeWindow() * 2000) {
           const remaining = this.duration - time
-          const windowMs = this.fadeSeconds * 1000
+          const windowMs = this.fadeWindow() * 1000
           if (remaining > 0 && remaining <= windowMs) {
             const vol = Math.max(0.04, Math.min(1.0, remaining / windowMs))
             try { player.setVolume(vol) } catch {}
@@ -2332,14 +2476,20 @@ struct Index {
           if (resumeSeekMs > 0) {
             player.seek(Math.floor(resumeSeekMs))
           }
-          if (this.fadeSeconds > 0) {
+          if (this.fadeWindow() > 0) {
             try { player.setVolume(0.06) } catch {}
           }
           player.play().then(() => {
             this.rampVolumeIn(player)
           }).catch(() => fail())
         }
+        if (state === 'paused' || state === 'stopped') this.cancelMix()
         if (state === 'completed') {
+          if (this.mixing && this.deck && this.deck.player.state === 'playing' && this.sleepMode !== 'track') {
+            this.promoteMix(this.deck)
+            return
+          }
+          this.cancelMix()
           if (this.sleepMode === 'track') {
             this.sleepMode = 'off'
             this.sleepRemainingSec = 0
@@ -2362,13 +2512,24 @@ struct Index {
           }
         }
       })
-      player.url = streamUrl
+      if (promoted) {
+        this.playing = true
+        this.duration = player.duration > 0 ? player.duration : this.duration
+        player.setVolume(1)
+        try { player.setSpeed(this.speedToEnum(this.playbackSpeed)) } catch {}
+        this.updateLyricClockState()
+        this.bgMedia.updateMetadata(song, this.duration).catch(() => {})
+        this.bgMedia.updatePlaybackState(true, resumeSeekMs).catch(() => {})
+      } else {
+        player.url = streamUrl
+      }
     } catch {
       fail()
     }
   }
 
   private pausePlayback(): void {
+    this.cancelMix()
     this.stopFadeTimer()
     const player = this.player
     if (player?.state === 'playing') {
@@ -2396,6 +2557,7 @@ struct Index {
   }
 
   private seekTo(ms: number): void {
+    this.cancelMix()
     const clamped = Math.max(0, Math.min(Math.floor(ms), Math.max(this.duration, 1)))
     this.elapsedMs = clamped
     this.syncSmoothClock(clamped, true)
@@ -4315,12 +4477,16 @@ struct Index {
 
           // Minimalist Slim Progress Bar
           Column({ space: 2 }) {
+            if (this.mixing) {
+              Text('AutoMix').fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.accent())
+            }
             Slider({
               value: this.seeking ? this.seekValue : this.elapsedMs,
               min: 0,
               max: Math.max(this.duration, 1),
               style: SliderStyle.OutSet
             })
+              .shadow({ radius: this.mixing ? 10 : 0, color: this.accent() })
               .trackColor(this.tc('#26FFFFFF'))
               .selectedColor(this.tc('#FFFFFF'))
               .blockColor(this.tc('#FFFFFF'))
@@ -4817,12 +4983,16 @@ struct Index {
 
           // Progress Slider
           Column({ space: 4 }) {
+            if (this.mixing) {
+              Text('AutoMix').fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.accent())
+            }
             Slider({
               value: this.seeking ? this.seekValue : this.elapsedMs,
               min: 0,
               max: Math.max(this.duration, 1),
               style: SliderStyle.OutSet
             })
+              .shadow({ radius: this.mixing ? 10 : 0, color: this.accent() })
               .trackColor(this.tc('#30FFFFFF'))
               .selectedColor(this.accent())
               .blockColor(this.tc('#FFFFFF'))
@@ -5404,18 +5574,28 @@ struct Index {
 
           // Smooth Fade Section
           Column({ space: 8 }) {
+            Row() {
+              Text('AutoMix 智能衔接').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.tc('#EAE6F2'))
+              Blank()
+              Toggle({ type: ToggleType.Switch, isOn: this.autoMix }).selectedColor(this.accent())
+                .onChange((enabled: boolean) => {
+                  this.cancelMix()
+                  this.autoMix = enabled
+                  this.store.saveString('autoMix', enabled ? '1' : '0').catch(() => {})
+                })
+            }.width('100%')
             Text('平滑淡入淡出').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.tc('#EAE6F2')).width('100%')
             Row({ space: 6 }) {
               ForEach(FADE_OPTIONS, (opt: FadeOption) => {
                 Text(opt.label)
                   .fontSize(12)
-                  .fontWeight(this.fadeSeconds === opt.sec ? FontWeight.Bold : FontWeight.Medium)
-                  .fontColor(this.fadeSeconds === opt.sec ? this.tc('#141018') : this.tc('#E8E4F0'))
+                  .fontWeight(this.fadeWindow() === opt.sec ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.fadeWindow() === opt.sec ? this.tc('#141018') : this.tc('#E8E4F0'))
                   .layoutWeight(1)
                   .height(34)
                   .textAlign(TextAlign.Center)
                   .borderRadius(12)
-                  .backgroundColor(this.fadeSeconds === opt.sec ? this.accent() : this.tc('#20FFFFFF'))
+                  .backgroundColor(this.fadeWindow() === opt.sec ? this.accent() : this.tc('#20FFFFFF'))
                   .onClick(() => { this.setFadeSeconds(opt.sec) })
               }, (opt: FadeOption) => 'fd-' + opt.sec)
             }
@@ -5918,6 +6098,10 @@ struct Index {
         this.qualityPickerOverlay()
       }
 
+      if (this.autoMix) {
+        Web({ src: $rawfile('fingerprint.html'), controller: this.mixWeb })
+          .javaScriptAccess(true).width(1).height(1).opacity(0)
+      }
       if (this.statusBanner) {
         Text(this.statusBanner)
           .fontSize(13)

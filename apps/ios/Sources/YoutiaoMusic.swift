@@ -1379,6 +1379,9 @@ struct NowPlayingStage: View {
         }
 
         VStack(spacing: 2) {
+          if model.mixing {
+            Text("AutoMix").font(.caption.bold()).foregroundStyle(model.palette.accent)
+          }
           Slider(
             value: Binding(get: { dragging ? dragValue : model.elapsed }, set: { dragValue = $0 }),
             in: 0...max(1, model.duration),
@@ -1387,6 +1390,7 @@ struct NowPlayingStage: View {
               if !editing { model.seek(dragValue) }
             }
           )
+          .shadow(color: model.palette.accent, radius: model.mixing ? 9 : 0)
           .tint(Color.adaptiveInk)
           HStack {
             Text(Catalog.formatTime(dragging ? dragValue : model.elapsed)).font(.caption2).foregroundStyle(Color(hex: 0x9E98AA))
@@ -1616,6 +1620,9 @@ struct NowPlayingStage: View {
         .tabViewStyle(.page(indexDisplayMode: .never))
 
         VStack(spacing: 4) {
+          if model.mixing {
+            Text("AutoMix").font(.caption.bold()).foregroundStyle(model.palette.accent)
+          }
           Slider(
             value: Binding(
               get: { dragging ? dragValue : model.elapsed },
@@ -1627,6 +1634,7 @@ struct NowPlayingStage: View {
               if !editing { model.seek(dragValue) }
             }
           )
+          .shadow(color: model.palette.accent, radius: model.mixing ? 9 : 0)
           .tint(model.palette.accent)
           HStack {
             Text(Catalog.formatTime(dragging ? dragValue : model.elapsed)).font(.caption2).foregroundStyle(.secondary)
@@ -1936,8 +1944,9 @@ struct SettingsSheet: View {
           Toggle("显示罗马音", isOn: Binding(get: { model.showRomanization }, set: { _ in model.toggleRomanization() }))
         }
         Section("播放体验") {
-          Picker("平滑淡入淡出", selection: Binding(get: { model.fadeSeconds }, set: { model.setFadeSeconds($0) })) {
-            Text("关闭").tag(0)
+          Toggle("AutoMix 智能衔接", isOn: $model.autoMix)
+          Picker("平滑淡入淡出", selection: Binding(get: { model.fadeWindow }, set: { model.setFadeSeconds($0) })) {
+            if !model.autoMix { Text("关闭").tag(0) }
             Text("2 秒").tag(2)
             Text("4 秒").tag(4)
             Text("6 秒").tag(6)

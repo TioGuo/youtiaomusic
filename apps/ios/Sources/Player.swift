@@ -111,7 +111,80 @@ final class Player: ObservableObject {
     }
   }
 
-  private let audio = AVPlayer()
+  private var audio = AVPlayer()
+  @Published var autoMix = UserDefaults.standard.bool(forKey: "yt_autoMix") {
+    didSet {
+      UserDefaults.standard.set(autoMix, forKey: "yt_autoMix")
+      cancelMix()
+    }
+  }
+  @Published private(set) var mixing = false
+  var fadeWindow: Int { autoMix && fadeSeconds == 0 ? 4 : fadeSeconds }
+  private var deck: MixDeck?
+  private var mixTask: Task<Void, Never>?
+
+  private func cancelMix() {
+    mixTask?.cancel()
+    mixTask = nil
+    deck?.player.pause()
+    deck = nil
+    mixing = false
+    audio.volume = 1
+  }
+
+  private func tickMix() -> Bool {
+    let left = duration - elapsed
+    let window = Double(fadeWindow)
+    guard autoMix, left <= 26, duration >= 30, !isTrialStream, playMode != .repeatOne,
+          queue.count > 1, sleepMode != "track", audio.timeControlStatus == .playing,
+          let source = (audio.currentItem?.asset as? AVURLAsset)?.url else {
+      if mixTask != nil { cancelMix() }
+      return false
+    }
+    if mixTask == nil && left > window + 0.5 {
+      let index = nextIndex(step: 1, automatic: true)
+      guard queue.indices.contains(index) else { return false }
+      let song = queue[index]
+      guard song.durationMs == 0 || song.durationMs >= 30000 else { return false }
+      mixTask = Task {
+        let next: MixDeck
+        if let local = findDownload(song.id), let url = downloadFileURL(for: song.id) {
+          next = MixDeck(index: index, id: song.id, url: url, quality: local.quality)
+        } else {
+          guard let stream = await Catalog.resolveStream(id: song.id, quality: playQuality),
+                !stream.isTrial, !Task.isCancelled else { return }
+          next = MixDeck(index: index, id: song.id, url: stream.url, quality: stream.quality)
+        }
+        guard !Task.isCancelled else { return }
+        deck = next
+        guard let a = await MixDeck.grid(source), !Task.isCancelled,
+              let b = await MixDeck.grid(next.url), !Task.isCancelled, next.window == 0 else { return }
+        let ratio = b[0] / a[0]
+        if (0.94...1.06).contains(ratio) {
+          next.rate = Float(ratio)
+          next.shift = (duration - window - a[1] + b[1] / ratio).truncatingRemainder(dividingBy: a[0])
+        }
+      }
+    }
+    guard let next = deck else { return false }
+    guard queue.indices.contains(next.index), queue[next.index].id == next.id else { cancelMix(); return false }
+    guard left <= window + next.shift, next.player.status == .readyToPlay else { return false }
+    if next.window == 0 {
+      guard left > 0.7 else { return false }
+      next.window = left
+      next.player.playImmediately(atRate: playbackSpeed * next.rate)
+    }
+    let phase = max(0, min(1, 1 - left / next.window)) * Double.pi / 2
+    mixing = next.player.timeControlStatus == .playing && phase > 0
+    audio.volume = Float(cos(phase))
+    next.player.volume = Float(sin(phase))
+    if left <= 0.12 && mixing {
+      deck = nil
+      playAt(next.index, resumeSeconds: next.player.currentTime().seconds, promoted: next)
+    }
+    return true
+  }
+
   private var loadingTask: Task<Void, Never>?
   private var lyricTask: Task<Void, Never>?
   private var themeTask: Task<Void, Never>?
@@ -161,22 +234,24 @@ final class Player: ObservableObject {
       Task { await restoreAccount() }
     }
 
+    observePlayer()
     setupAudioObservers()
     setupRemoteCommands()
     Task { await loadHome() }
   }
 
-  private func setupAudioObservers() {
+  private func observePlayer() {
+    let observedPlayer = audio
     clock = audio.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
       Task { @MainActor in
-        guard let self else { return }
+        guard let self, self.audio === observedPlayer else { return }
         if time.seconds.isFinite { self.elapsed = max(0, time.seconds) }
         if let len = self.audio.currentItem?.duration.seconds, len.isFinite, len > 0 {
           self.duration = len
         }
-        if self.fadeSeconds > 0 && self.playing && self.fadeTask == nil && self.duration > Double(self.fadeSeconds * 2) {
+        if !self.tickMix() && self.fadeWindow > 0 && self.playing && self.fadeTask == nil && self.duration > Double(self.fadeWindow * 2) {
           let remaining = self.duration - self.elapsed
-          let window = Double(self.fadeSeconds)
+          let window = Double(self.fadeWindow)
           if remaining > 0 && remaining <= window {
             self.audio.volume = Float(max(0.04, min(1.0, remaining / window)))
           }
@@ -187,11 +262,16 @@ final class Player: ObservableObject {
     statusObs = audio.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
       Task { @MainActor in
         guard let self else { return }
+        guard self.audio === observedPlayer else { return }
         self.playing = self.audio.timeControlStatus != .paused
+        if !self.playing && self.deck != nil { self.cancelMix() }
         self.updateNowPlayingInfo()
       }
     }
 
+  }
+
+  private func setupAudioObservers() {
     interruptionObserver = NotificationCenter.default.addObserver(
       forName: AVAudioSession.interruptionNotification,
       object: AVAudioSession.sharedInstance(),
@@ -731,12 +811,15 @@ final class Player: ObservableObject {
   }
 
   func setFadeSeconds(_ sec: Int) {
+    if autoMix && sec == 0 { return }
+    cancelMix()
     fadeSeconds = sec
     store.saveFadeSeconds(sec)
     showBanner(sec > 0 ? "平滑淡入淡出：\(sec) 秒" : "已关闭淡入淡出")
   }
 
   func setPlaybackSpeed(_ rate: Float) {
+    cancelMix()
     playbackSpeed = rate
     if playing { audio.rate = rate }
     showBanner("播放倍速：\(rate)x")
@@ -752,15 +835,15 @@ final class Player: ObservableObject {
   private func rampVolumeIn() {
     fadeTask?.cancel()
     fadeTask = nil
-    guard fadeSeconds > 0 else {
+    guard fadeWindow > 0 else {
       audio.volume = 1.0
       return
     }
-    let total = min(Double(fadeSeconds) * 0.4, 1.4)
+    let total = min(Double(fadeWindow) * 0.4, 1.4)
     audio.volume = 0.06
     let start = Date()
     fadeTask = Task {
-      while !Task.isCancelled && self.playing {
+      while !Task.isCancelled && self.audio.rate > 0 {
         let ratio = min(1.0, Date().timeIntervalSince(start) / total)
         self.audio.volume = Float(0.06 + 0.94 * ratio)
         if ratio >= 1.0 { break }
@@ -961,6 +1044,7 @@ final class Player: ObservableObject {
   }
 
   func cyclePlayMode() {
+    cancelMix()
     if heartbeatActive {
       showBanner("心动模式下锁定列表循环")
       return
@@ -1051,6 +1135,7 @@ final class Player: ObservableObject {
   }
 
   func seek(_ seconds: Double) {
+    cancelMix()
     let clamped = min(max(0, seconds), max(1, duration))
     audio.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
     elapsed = clamped
@@ -1097,7 +1182,10 @@ final class Player: ObservableObject {
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
   }
 
-  func playAt(_ index: Int, resumeSeconds: Double = 0) {
+  func playAt(_ index: Int, resumeSeconds: Double = 0, promoted: MixDeck? = nil) {
+    cancelMix()
+    fadeTask?.cancel()
+    fadeTask = nil
     guard queue.indices.contains(index) else { return }
     currentIndex = index
     let song = queue[index]
@@ -1129,11 +1217,25 @@ final class Player: ObservableObject {
     loadingTask?.cancel()
     if let endedObserver { NotificationCenter.default.removeObserver(endedObserver) }
     itemFailObs = nil
-    audio.replaceCurrentItem(with: nil)
+    if let promoted {
+      if let clock { audio.removeTimeObserver(clock) }
+      statusObs = nil
+      audio.pause()
+      audio = promoted.player
+      audio.volume = 1
+      audio.rate = playbackSpeed
+      observePlayer()
+    } else {
+      audio.replaceCurrentItem(with: nil)
+    }
 
     loadingTask = Task {
       let streamURL: URL
-      if let offline = findDownload(song.id) {
+      if let promoted {
+        streamURL = promoted.url
+        actualQuality = promoted.quality
+        isLocalPlayback = streamURL.isFileURL
+      } else if let offline = findDownload(song.id) {
         let localURL = store.fileURL(for: offline)
         if FileManager.default.fileExists(atPath: localURL.path) {
           streamURL = localURL
@@ -1178,7 +1280,7 @@ final class Player: ObservableObject {
         // Continue playback attempt even if simulator audio session complains.
       }
 
-      let item = AVPlayerItem(url: streamURL)
+      let item = promoted?.player.currentItem ?? AVPlayerItem(url: streamURL)
       endedObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
         Task { @MainActor in
           guard let self, self.audio.currentItem === item else { return }
@@ -1217,11 +1319,15 @@ final class Player: ObservableObject {
           }
         }
       }
+      if promoted != nil {
+        updateNowPlayingInfo()
+        return
+      }
       audio.replaceCurrentItem(with: item)
       if resumeSeconds > 0 {
         await audio.seek(to: CMTime(seconds: resumeSeconds, preferredTimescale: 600))
       }
-      audio.volume = fadeSeconds > 0 ? 0.06 : 1.0
+      audio.volume = fadeWindow > 0 ? 0.06 : 1.0
       audio.play()
       if playbackSpeed != 1.0 { audio.rate = playbackSpeed }
       rampVolumeIn()

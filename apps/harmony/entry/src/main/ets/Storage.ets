@@ -24,6 +24,7 @@ export interface UserPrefs {
   downloads: DownloadedItem[]
   lastQueue: Song[]
   lastQueueIndex: number
+  autoMix: boolean
   fadeSeconds: number
   themeMode: ThemeMode
 }
@@ -43,6 +44,7 @@ export function defaultUserPrefs(): UserPrefs {
     downloads: [],
     lastQueue: [],
     lastQueueIndex: -1,
+    autoMix: false,
     fadeSeconds: 2,
     themeMode: 'system'
   }
@@ -120,6 +122,7 @@ export class LocalStore {
         downloads: downloads,
         lastQueue: lastQueue,
         lastQueueIndex: lastQueueIndex,
+        autoMix: (await this.pref.get('autoMix', '0')) === '1',
         fadeSeconds: fadeSeconds,
         themeMode: themeMode
       }

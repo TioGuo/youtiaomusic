@@ -34,3 +34,12 @@ test('mobile fingerprint accepts 48 kHz PCM in chunks and rejects silence', asyn
   }
   assert.match(await identify(), /^8:[a-zA-Z0-9+/]+=*$/)
 })
+
+test('AutoMix finds the phase of a 120 BPM click track and skips short or silent clips', () => {
+  const context = engine()
+  const samples = new Float32Array(80000)
+  assert.equal(context.beatGrid(samples), null)
+  for (let i = 1000; i < samples.length; i += 4000) samples[i] = 1
+  assert.deepEqual(Array.from(context.beatGrid(samples)), [500, 125])
+  assert.equal(context.beatGrid(samples.slice(0, 2000)), null)
+})

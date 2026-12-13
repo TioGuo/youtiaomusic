@@ -60,6 +60,10 @@ class LocalStore(private val context: Context) {
   fun saveLastQueue(songs: List<Song>, index: Int) {
     prefs.edit().putString("lastQueue", encodeSongs(songs)).putInt("lastQueueIndex", index).apply()
   }
+  var autoMix: Boolean
+    get() = prefs.getBoolean("autoMix", false)
+    set(value) { prefs.edit().putBoolean("autoMix", value).apply() }
+
   fun saveFadeSeconds(sec: Int) { prefs.edit().putInt("fadeSeconds", sec).apply() }
   fun saveThemeMode(mode: String) { prefs.edit().putString("themeMode", mode).apply() }
 

@@ -49,6 +49,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -197,6 +198,107 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   // Sleep timer, fade, speed & theme
   var sleepMode by mutableStateOf("off")
   var sleepRemainingSec by mutableIntStateOf(0)
+  var autoMix by mutableStateOf(store.autoMix)
+    private set
+  var mixing by mutableStateOf(false)
+    private set
+  private var sourceUri: Uri? = null
+  private var deck: MixDeck? = null
+  private var mixTask: Job? = null
+  val fadeWindow get() = if (autoMix && fadeSeconds == 0) 4 else fadeSeconds
+
+  fun enableAutoMix(enabled: Boolean) {
+    cancelMix()
+    store.autoMix = enabled
+    autoMix = enabled
+  }
+
+  private fun cancelMix() {
+    mixTask?.cancel()
+    mixTask = null
+    deck?.player?.release()
+    deck = null
+    mixing = false
+    controller?.volume = 1f
+  }
+
+  private fun tickMix(ctrl: MediaController): Boolean {
+    if (!autoMix || !playing || isTrialStream || sleepMode == "track" ||
+      playMode == PlayMode.REPEAT || queue.size < 2 || durationMs < 30000 || playJob?.isActive == true) {
+      if (mixTask != null) cancelMix()
+      return false
+    }
+    val left = durationMs - elapsedMs
+    if (left > 26000L) {
+      if (deck != null) cancelMix()
+      return false
+    }
+    val window = fadeWindow * 1000L
+    val source = sourceUri ?: return false
+    if (mixTask == null && left > window + 500) {
+      val index = nextIndex(1, true)
+      val song = queue.getOrNull(index) ?: return false
+      if (song.durationMs in 1L..29999L) return false
+      mixTask = viewModelScope.launch {
+        val local = findDownload(song.id)?.takeIf { File(it.filePath).exists() }
+        val stream = if (local == null) runCatching { Catalog.resolveStream(song.id, playQuality) }.getOrNull() else null
+        ensureActive()
+        if (local == null && (stream == null || stream.isTrial)) return@launch
+        val uri = local?.let { Uri.fromFile(File(it.filePath)) } ?: Uri.parse(stream!!.url)
+        val app = getApplication<Application>()
+        val next = MixDeck(index, song, uri, local?.quality ?: stream!!.quality, app)
+        deck = next
+        val a = beatGrid(app, source) ?: return@launch
+        ensureActive()
+        val b = beatGrid(app, uri) ?: return@launch
+        ensureActive()
+        val ratio = b[0].toFloat() / a[0]
+        if (ratio in 0.94f..1.06f && next.windowMs == 0L) {
+          next.rate = ratio
+          next.shiftMs = (durationMs - window - a[1] + (b[1] / ratio).toLong()) % a[0]
+        }
+      }
+    }
+    val next = deck ?: return false
+    val p = next.player
+    if (queue.getOrNull(next.index)?.id != next.song.id || p.playerError != null || (next.windowMs > 0 && !p.playWhenReady)) {
+      cancelMix()
+      return false
+    }
+    if (left > window + next.shiftMs || p.playbackState != Player.STATE_READY) return false
+    if (next.windowMs == 0L) {
+      if (left < 700) return false
+      next.windowMs = left
+      p.setPlaybackSpeed(playbackSpeed * next.rate)
+      p.play()
+    }
+    val phase = (1.0 - left.toDouble() / next.windowMs).coerceIn(0.0, 1.0) * PI / 2
+    mixing = p.isPlaying && phase > 0
+    ctrl.volume = kotlin.math.cos(phase).toFloat()
+    p.volume = sin(phase).toFloat()
+    if (left <= 120 && mixing) promoteMix()
+    return true
+  }
+
+  private fun promoteMix(): Boolean {
+    val next = deck ?: return false
+    if (!mixing || !next.player.isPlaying || queue.getOrNull(next.index)?.id != next.song.id) return false
+    val service = PlaybackService.current ?: return false
+    deck = null
+    mixing = false
+    mixTask?.cancel()
+    mixTask = null
+    next.player.volume = 1f
+    next.player.setPlaybackSpeed(playbackSpeed)
+    if (!service.promote(next.player)) {
+      next.player.release()
+      return false
+    }
+    sourceUri = next.uri
+    playAt(next.index, next.player.currentPosition, next.quality)
+    return true
+  }
+
   var fadeSeconds by mutableIntStateOf(2)
   var playbackSpeed by mutableFloatStateOf(1f)
   var themeMode by mutableStateOf("system")
@@ -258,26 +360,29 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
           playing = ctrl.isPlaying
           elapsedMs = ctrl.currentPosition.coerceAtLeast(0L)
           if (ctrl.duration > 0L) durationMs = ctrl.duration
-          if (fadeSeconds > 0 && playing && fadeJob?.isActive != true && durationMs > fadeSeconds * 2000L) {
+          if (!tickMix(ctrl) && fadeWindow > 0 && playing && fadeJob?.isActive != true && durationMs > fadeWindow * 2000L) {
             val remaining = durationMs - elapsedMs
-            val windowMs = fadeSeconds * 1000L
+            val windowMs = fadeWindow * 1000L
             if (remaining in 1L..windowMs) {
               ctrl.volume = (remaining.toFloat() / windowMs).coerceIn(0.04f, 1f)
             }
           }
         }
-        delay(if (playing && lyricsSynced && (expanded || lyricsMode)) 16L else 220L)
+        delay(if (deck != null || playing && lyricsSynced && (expanded || lyricsMode)) 16L else 220L)
       }
     }
   }
 
   override fun onCleared() {
+    cancelMix()
     controller?.removeListener(this)
     MediaController.releaseFuture(connection)
   }
 
   override fun onPlaybackStateChanged(playbackState: Int) {
     if (playbackState == Player.STATE_ENDED) {
+      if (sleepMode != "track" && promoteMix()) return
+      cancelMix()
       if (sleepMode == "track") {
         sleepMode = "off"
         sleepRemainingSec = 0
@@ -296,6 +401,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   override fun onIsPlayingChanged(isPlaying: Boolean) {
+    if (!isPlaying && controller?.playbackState != Player.STATE_ENDED && deck != null) cancelMix()
     playing = isPlaying
     if (isPlaying) consecutiveFailures = 0
   }
@@ -837,12 +943,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   fun updateFadeSeconds(sec: Int) {
+    if (autoMix && sec == 0) return
+    cancelMix()
     fadeSeconds = sec
     store.saveFadeSeconds(sec)
     showBanner(if (sec > 0) "平滑淡入淡出：$sec 秒" else "已关闭淡入淡出")
   }
 
   fun updatePlaybackSpeed(rate: Float) {
+    cancelMix()
     playbackSpeed = rate
     controller?.setPlaybackSpeed(rate)
     showBanner("播放倍速：${rate}x")
@@ -861,15 +970,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   private fun rampVolumeIn(ctrl: MediaController) {
     fadeJob?.cancel()
-    if (fadeSeconds <= 0) {
+    if (fadeWindow <= 0) {
       ctrl.volume = 1f
       return
     }
-    val totalMs = (fadeSeconds * 400L).coerceAtMost(1400L)
+    val totalMs = (fadeWindow * 400L).coerceAtMost(1400L)
     ctrl.volume = 0.06f
     fadeJob = viewModelScope.launch {
       val start = System.currentTimeMillis()
-      while (isActive && ctrl.isPlaying) {
+      while (isActive && ctrl.playWhenReady) {
         val ratio = ((System.currentTimeMillis() - start).toFloat() / totalMs).coerceIn(0f, 1f)
         ctrl.volume = 0.06f + 0.94f * ratio
         if (ratio >= 1f) break
@@ -1072,6 +1181,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   fun cyclePlayMode() {
+    cancelMix()
     if (heartbeatActive) {
       showBanner("心动模式下锁定列表循环")
       return
@@ -1172,7 +1282,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
   }
 
-  fun playAt(index: Int, resumeMs: Long = 0L) {
+  fun playAt(index: Int, resumeMs: Long = 0L, promoted: AudioQuality? = null) {
+    if (promoted == null) {
+      cancelMix()
+      sourceUri = null
+    }
     val song = queue.getOrNull(index) ?: return
     currentIndex = index
     currentSong = song
@@ -1191,6 +1305,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
 
     playJob?.cancel()
+    if (promoted != null) {
+      actualQuality = promoted
+      isLocalPlayback = sourceUri?.scheme == "file"
+      return
+    }
     playJob = viewModelScope.launch {
       val ctrl = controller
       if (ctrl == null) {
@@ -1234,9 +1353,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         .setUri(uri)
         .setMediaMetadata(meta.build())
         .build()
+      sourceUri = uri
       ctrl.setMediaItem(item, resumeMs)
       ctrl.setPlaybackSpeed(playbackSpeed)
-      if (fadeSeconds > 0) ctrl.volume = 0.06f else ctrl.volume = 1f
+      if (fadeWindow > 0) ctrl.volume = 0.06f else ctrl.volume = 1f
       ctrl.prepare()
       ctrl.play()
       rampVolumeIn(ctrl)
@@ -1255,6 +1375,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   fun seekTo(ms: Long) {
+    cancelMix()
     val clamped = ms.coerceIn(0L, durationMs.coerceAtLeast(1L))
     elapsedMs = clamped
     controller?.seekTo(clamped)
@@ -2708,7 +2829,9 @@ private fun LandscapeNowPlayingContent(
       }
 
       Column {
+        if (model.mixing) Text("AutoMix", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Slider(
+          modifier = if (model.mixing) Modifier.shadow(12.dp, CircleShape, false, accent, accent) else Modifier,
           value = shownPos.coerceIn(0f, model.durationMs.coerceAtLeast(1L).toFloat()),
           onValueChange = { dragging = true; dragPos = it },
           valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
@@ -2998,7 +3121,9 @@ private fun NowPlayingStage(
         val shownPos = if (dragging) dragPos else model.elapsedMs.toFloat()
 
         Column {
+          if (model.mixing) Text("AutoMix", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
           Slider(
+            modifier = if (model.mixing) Modifier.shadow(12.dp, CircleShape, false, accent, accent) else Modifier,
             value = shownPos.coerceIn(0f, model.durationMs.coerceAtLeast(1L).toFloat()),
             onValueChange = { dragging = true; dragPos = it },
             valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
@@ -3349,10 +3474,14 @@ private fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
         }
       }
 
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("AutoMix 智能衔接", color = tc(Color.White), modifier = Modifier.weight(1f))
+        Switch(checked = model.autoMix, onCheckedChange = model::enableAutoMix)
+      }
       Text("平滑淡入淡出", color = tc(Color(0xFFEAE6F2)), fontWeight = FontWeight.Bold, fontSize = 14.sp)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(0 to "关闭", 2 to "2秒", 4 to "4秒", 6 to "6秒").forEach { (sec, label) ->
-          val active = model.fadeSeconds == sec
+          val active = model.fadeWindow == sec
           Box(
             Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (active) accent else tc(Color(0x20FFFFFF))).clickable { model.updateFadeSeconds(sec) }.padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
