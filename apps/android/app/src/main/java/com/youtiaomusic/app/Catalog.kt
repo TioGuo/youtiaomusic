@@ -271,6 +271,25 @@ object Catalog {
     else -> ""
   }
 
+  suspend fun matchAudio(key: String): List<Song> = withContext(Dispatchers.IO) {
+    val fp = java.net.URLEncoder.encode(key.substringAfter(':'), "UTF-8")
+    val url = "https://interface.music.163.com/api/music/audio/match?sessionId=0123456789abcdef" +
+      "&algorithmCode=shazam_v2&duration=${key.substringBefore(':')}&rawdata=$fp&times=1&decrypt=1"
+    val conn = java.net.URL(url).openConnection() as javax.net.ssl.HttpsURLConnection
+    try {
+      conn.connectTimeout = 8000
+      conn.readTimeout = 12000
+      val body = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+      val rows = body.getJSONObject("data").optJSONArray("result") ?: JSONArray()
+      (0 until rows.length()).mapNotNull {
+        val row = rows.getJSONObject(it)
+        parseSong(row.optJSONObject("song") ?: row)
+      }.distinctBy { it.id }
+    } finally {
+      conn.disconnect()
+    }
+  }
+
   private fun parseSong(obj: JSONObject, fallbackCover: String? = null): Song? {
     val id = obj.optLong("id", 0L)
     if (id <= 0L) return null

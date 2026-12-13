@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev/v0.2.0-clients]
-    paths: ['apps/ios/**', '.github/workflows/ios-preview.yml']
+    paths: ['apps/shared/**', 'scripts/mobile-audio.mjs', 'apps/ios/**', '.github/workflows/ios-preview.yml']
 
 permissions:
   contents: read
@@ -14,6 +14,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/mobile-audio.mjs
       - name: Generate Xcode project
         working-directory: apps/ios
         run: |

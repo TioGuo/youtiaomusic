@@ -1,3 +1,5 @@
+import { audioScript, recognitionInput } from '../Recognition'
+import { matchAudio } from '../Catalog'
 import { common } from '@kit.AbilityKit'
 import { audio } from '@kit.AudioKit'
 import { media } from '@kit.MediaKit'
@@ -354,6 +356,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.recognitionId++
     this.searchId++
     this.playId++
     this.playlistReqId++
@@ -1098,6 +1101,47 @@ struct Index {
       this.artistLoading = false
       this.artistError = ''
     })
+  }
+
+  private recognitionId: number = 0
+  private fingerprint: webview.WebviewController = new webview.WebviewController()
+  @State private recognizeOpen: boolean = false
+  @State private recognizeBusy: boolean = false
+  @State private recognizeText: string = ''
+
+  private async identify(source: string): Promise<void> {
+    const context = AppStorage.get<common.UIAbilityContext>('abilityContext')
+    if (!context || this.recognizeBusy) return
+    const token = ++this.recognitionId
+    const active = (): boolean => token === this.recognitionId
+    this.recognizeBusy = true
+    this.recognizeText = source === '????' ? '??????' : '??? ? 8 ?'
+    try {
+      const bytes = await recognitionInput(context, source, active)
+      if (!active()) return
+      this.recognizeText = '?????'
+      const key = await audioScript(this.fingerprint, bytes, source === '????' ? 0 : 48000, 'analyze', active)
+      if (!active()) return
+      if (!key.includes(':')) {
+        this.recognizeText = key === 'silent' ? '??????????' : '??????'
+        return
+      }
+      const matches = await matchAudio(key)
+      if (!active()) return
+      if (!matches.length) {
+        this.recognizeText = '?????????????'
+        return
+      }
+      this.clearSearch()
+      this.query = '????'
+      this.searchKind = 'tracks'
+      this.songResults = matches
+      this.recognizeOpen = false
+    } catch {
+      if (active()) this.recognizeText = '?????????????????'
+    } finally {
+      this.recognizeBusy = false
+    }
   }
 
   // --- Search ---
@@ -2639,6 +2683,12 @@ struct Index {
               .onSubmit(() => {
                 this.runSearch()
               })
+            Text('??').fontColor(this.accent()).fontSize(14).fontWeight(FontWeight.Bold)
+              .onClick(() => {
+                this.recognizeText = ''
+                this.recognizeOpen = !this.recognizeOpen
+                if (!this.recognizeOpen) this.recognitionId++
+              })
             if (this.query.length > 0) {
               SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
                 .fontSize(17)
@@ -2651,6 +2701,25 @@ struct Index {
           .padding({ left: 14, right: 14 })
           .borderRadius(21)
           .backgroundColor(this.tc('#16FFFFFF'))
+          if (this.recognizeOpen) {
+            Column({ space: 12 }) {
+              Text(this.recognizeText || '??????????????????????')
+                .fontColor(this.tc('#B6B1C5')).fontSize(12)
+              Row({ space: 12 }) {
+                if (!this.recognizeBusy) {
+                  ForEach(['????', '???', '????'], (source: string) => {
+                    Text(source).fontSize(14).fontColor(this.accent()).onClick(() => { this.identify(source) })
+                  })
+                }
+                Text('??').fontSize(14).fontColor(this.tc('#B6B1C5')).onClick(() => {
+                  this.recognitionId++
+                  this.recognizeOpen = false
+                })
+              }
+              Web({ src: $rawfile('fingerprint.html'), controller: this.fingerprint })
+                .javaScriptAccess(true).width(1).height(1).opacity(0)
+            }.padding({ top: 14 })
+          }
         }
         .width('100%')
         .padding({ left: 20, right: 20 })

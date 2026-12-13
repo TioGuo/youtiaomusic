@@ -949,6 +949,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     showBanner("已清理歌词缓存")
   }
 
+  fun showMatches(songs: List<Song>) {
+    clearSearch()
+    searchKind = SearchKind.TRACKS
+    query = "????"
+    songResults = songs
+  }
+
   fun runSearch(keyword: String? = null) {
     val term = (keyword ?: query).trim()
     if (term.isEmpty()) return
@@ -1582,6 +1589,7 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
             modifier = Modifier.fillMaxWidth()
           )
         }
+        RecognitionButton(model, accent)
         if (model.query.isNotEmpty()) {
           Icon(Icons.Rounded.Cancel, null, tint = tc(Color(0xFF8E889C)), modifier = Modifier.size(18.dp).clickable { model.clearSearch() })
         }

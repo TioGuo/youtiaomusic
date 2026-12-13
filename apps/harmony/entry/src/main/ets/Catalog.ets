@@ -1561,3 +1561,26 @@ export function activeLyricIndex(lines: LyricLine[], elapsedMs: number): number 
   }
   return result
 }
+
+interface MatchRow extends RawTrack {
+  song?: RawTrack
+}
+interface MatchData {
+  result?: MatchRow[]
+}
+interface MatchBody {
+  data: MatchData
+}
+
+export async function matchAudio(key: string): Promise<Song[]> {
+  const parts = key.split(':')
+  const url = 'https://interface.music.163.com/api/music/audio/match?sessionId=0123456789abcdef' +
+    '&algorithmCode=shazam_v2&duration=' + parts[0] + '&rawdata=' + encodeURIComponent(parts[1]) + '&times=1&decrypt=1'
+  const body = JSON.parse((await requestFull(url, false)).body) as MatchBody
+  const matches: Song[] = []
+  for (const row of body.data.result ?? []) {
+    const song = normalizeTrack(row.song ?? row)
+    if (song && !matches.some((s: Song) => s.id === song.id)) matches.push(song)
+  }
+  return matches
+}

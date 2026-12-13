@@ -12,6 +12,12 @@ targets:
     type: application
     platform: iOS
     sources: [Sources]
+    dependencies:
+      - target: MusicCapture
+    entitlements:
+      path: Generated/Music.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.youtiaomusic.app]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.youtiaomusic.app
@@ -23,6 +29,29 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
+        NSMicrophoneUsageDescription: ????????????????????????????
         UIBackgroundModes: [audio]
         CFBundleDisplayName: 油条音乐
         UILaunchScreen: {}
+
+  MusicCapture:
+    type: app-extension
+    platform: iOS
+    sources: [Capture]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.youtiaomusic.app.capture
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: Generated/Capture.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.youtiaomusic.app]
+    info:
+      path: Generated/Capture.plist
+      properties:
+        CFBundleDisplayName: ??????
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer

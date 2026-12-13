@@ -321,6 +321,21 @@ enum Catalog {
     return 0
   }
 
+  static func matchAudio(_ key: String) async throws -> [Song] {
+    let parts = key.split(separator: ":", maxSplits: 1)
+    guard parts.count == 2,
+          let fp = String(parts[1]).addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+          let url = URL(string: "https://interface.music.163.com/api/music/audio/match?sessionId=0123456789abcdef&algorithmCode=shazam_v2&duration=\(parts[0])&rawdata=\(fp)&times=1&decrypt=1")
+    else { throw URLError(.badURL) }
+    let (bytes, _) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 15))
+    guard let body = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+          let data = body["data"] as? [String: Any] else { throw URLError(.badServerResponse) }
+    var seen = Set<Int64>()
+    return (data["result"] as? [[String: Any]] ?? []).compactMap { row in
+      parseSong(row["song"] as? [String: Any] ?? row)
+    }.filter { seen.insert($0.id).inserted }
+  }
+
   private static func parseSong(_ raw: [String: Any], fallbackCover: String? = nil) -> Song? {
     let id = int64(raw["id"])
     guard id > 0 else { return nil }

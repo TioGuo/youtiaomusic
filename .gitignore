@@ -19,3 +19,6 @@ apps/**/*.p7b
 apps/**/*.cer
 apps/**/*.jks
 apps/**/*.keystore
+
+apps/**/fingerprint.html
+apps/harmony/entry/.cxx/

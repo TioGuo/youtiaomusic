@@ -247,6 +247,7 @@ struct HomeTab: View {
                 model.searchMessage = ""
               }
             }
+          RecognitionButton(model: model)
           if !model.query.isEmpty {
             Button { model.clearSearch() } label: {
               Image(systemName: "xmark.circle.fill").foregroundStyle(Color(hex: 0x8E889C))

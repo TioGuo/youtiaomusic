@@ -10,6 +10,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "mobile:audio": "node scripts/mobile-audio.mjs",
     "dev": "electron-vite dev",
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/*.test.ts",

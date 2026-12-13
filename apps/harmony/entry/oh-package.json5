@@ -1,5 +1,5 @@
 {
   "name": "entry",
   "version": "0.2.0-alpha.1",
-  "dependencies": {}
+  "dependencies": { "libcapture.so": "file:./src/main/cpp/types/libcapture" }
 }
