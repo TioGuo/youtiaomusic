@@ -2649,19 +2649,9 @@ struct Index {
         .width('100%')
         .height('100%')
         .linearGradient({
-          angle: 170,
-          colors: [[this.palette.glowTop, 0], [this.palette.glowMid, 0.48], ['#0A090E', 1]]
+          angle: 180,
+          colors: [[this.palette.glowTop, 0], [this.palette.glowMid, 0.52], ['#0E0C13', 1]]
         })
-
-      if (this.song) {
-        Image(mediaUrl(this.song.al.picUrl, 240))
-          .width('100%')
-          .height('60%')
-          .objectFit(ImageFit.Cover)
-          .opacity(0.24)
-          .blur(64)
-          .position({ x: 0, y: 0 })
-      }
 
       Column({ space: 12 }) {
         // Top Bar
