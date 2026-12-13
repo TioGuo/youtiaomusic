@@ -580,7 +580,7 @@ struct PlaylistDetailView: View {
                 HStack(spacing: 2) {
                   TrackRow(song: song, index: idx, list: visibleTracks, showIndex: true, model: model)
                   if detail.id == -103, let exportUrl = model.downloadFileURL(for: song.id) {
-                    ShareLink(item: exportUrl) {
+                    ShareLink(item: SongExport(song: song, url: exportUrl), preview: SharePreview(song.name)) {
                       Image(systemName: "square.and.arrow.up")
                         .foregroundStyle(model.palette.accent)
                         .frame(width: 30, height: 36)

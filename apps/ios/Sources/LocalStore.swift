@@ -227,8 +227,9 @@ final class LocalStore {
     let ext = lower.contains(".flac") ? "flac" : (lower.contains(".m4a") ? "m4a" : "mp3")
     let fileName = "\(song.id).\(ext)"
     let dest = downloadsDir.appendingPathComponent(fileName)
-    try data.write(to: dest, options: .atomic)
-    return DownloadedItem(song: song, fileName: fileName, quality: quality, sizeBytes: Int64(data.count))
+    let tagged = await AudioTagger.embed(raw: data, ext: ext, song: song)
+    try tagged.write(to: dest, options: .atomic)
+    return DownloadedItem(song: song, fileName: fileName, quality: quality, sizeBytes: Int64(tagged.count))
   }
 
   func deleteDownload(_ item: DownloadedItem) {

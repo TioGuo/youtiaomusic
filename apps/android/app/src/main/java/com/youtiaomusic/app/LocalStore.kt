@@ -79,7 +79,7 @@ class LocalStore(private val context: Context) {
         conn.setRequestProperty("Referer", "https://music.163.com/")
         if (conn.responseCode != 200) throw IllegalStateException("HTTP ${conn.responseCode}")
         conn.inputStream.use { input ->
-          outFile.outputStream().use { output -> input.copyTo(output) }
+          outFile.outputStream().use { output -> AudioTagger.copyTagged(input, output, ext, song) }
         }
       } finally {
         conn.disconnect()
@@ -108,7 +108,7 @@ class LocalStore(private val context: Context) {
     }
     val resolver = context.contentResolver
     val uri = resolver.insert(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return false
-    resolver.openOutputStream(uri)?.use { out -> src.inputStream().use { it.copyTo(out) } } ?: return false
+    resolver.openOutputStream(uri)?.use { out -> src.inputStream().use { AudioTagger.copyTagged(it, out, ext, item.song) } } ?: return false
     true
   }.getOrDefault(false)
 

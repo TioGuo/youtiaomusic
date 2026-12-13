@@ -1,3 +1,4 @@
+import { embedAudioMetadata } from './AudioTagger'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { fileIo, picker } from '@kit.CoreFileKit'
@@ -180,12 +181,13 @@ export class LocalStore {
         header: { 'Referer': 'https://music.163.com/' },
         connectTimeout: 10000,
         readTimeout: 60000,
+        maxLimit: 100 * 1024 * 1024,
         expectDataType: http.HttpDataType.ARRAY_BUFFER
       })
       if (response.responseCode !== 200) {
         throw new Error('下载音频流失败')
       }
-      const buffer = response.result as ArrayBuffer
+      const buffer = await embedAudioMetadata(response.result as ArrayBuffer, ext, song)
       const file = fileIo.openSync(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC)
       try {
         fileIo.writeSync(file.fd, buffer)
@@ -226,7 +228,14 @@ export class LocalStore {
     const src = fileIo.openSync(item.filePath, fileIo.OpenMode.READ_ONLY)
     const dst = fileIo.openSync(uris[0], fileIo.OpenMode.WRITE_ONLY)
     try {
-      fileIo.copyFileSync(src.fd, dst.fd)
+      if (ext === 'm4a') {
+        fileIo.copyFileSync(src.fd, dst.fd)
+      } else {
+        const bytes = new ArrayBuffer(fileIo.statSync(src.fd).size)
+        if (await fileIo.read(src.fd, bytes) !== bytes.byteLength) return false
+        const tagged = await embedAudioMetadata(bytes, ext, item.song)
+        if (await fileIo.write(dst.fd, tagged) !== tagged.byteLength) return false
+      }
       return true
     } finally {
       try { fileIo.closeSync(src.fd) } catch {}
