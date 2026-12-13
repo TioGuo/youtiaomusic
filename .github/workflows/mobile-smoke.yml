@@ -1,0 +1,97 @@
+name: Mobile launch checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev/v0.2.0-clients]
+    paths: ['.github/workflows/mobile-smoke.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-24.04
+          - platform: ios
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the build of the latest mobile sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          workflow="$PLATFORM-preview.yml"
+          sha=$(git log -1 --format=%H -- "apps/$PLATFORM" apps/shared scripts/mobile-audio.mjs ".github/workflows/$workflow")
+          run=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$sha" --jq ".workflow_runs | map(select(.path == \".github/workflows/$workflow\")) | .[0].id")
+          test -n "$run"
+          echo "Testing $PLATFORM at $sha from run $run"
+          for i in {1..60}; do
+            result=$(gh run view "$run" --json conclusion --jq .conclusion)
+            if [ "$result" = success ]; then break; fi
+            if [ -n "$result" ]; then exit 1; fi
+            sleep 10
+          done
+          test "$result" = success
+          gh run download "$run" -p "$PLATFORM-*-$sha" -D build
+      - name: Install and launch on an iPhone simulator
+        if: matrix.platform == 'ios'
+        run: |
+          ditto -x -k "$(find build -name simulator.zip -print -quit)" simulator
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" simulator/YoutiaoMusic.app
+          pid=$(xcrun simctl launch "$device" com.youtiaomusic.app | awk '{print $NF}')
+          sleep 10
+          kill -0 "$pid"
+          xcrun simctl io "$device" screenshot home.png
+      - name: Install and launch on an Android emulator
+        if: matrix.platform == 'android'
+        run: |
+          image="system-images;android-35;google_apis;x86_64"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo chmod 660 /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sdkmanager "emulator" "$image"
+          echo no | avdmanager create avd -n music -k "$image" --device pixel_6
+          emulator -avd music -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 180 adb wait-for-device || { tail -80 emulator.log; exit 1; }
+          timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell input keyevent 82
+          adb install "$(find build -name '*.apk' -print -quit)"
+          adb shell am start -W -n com.youtiaomusic.app/.MainActivity
+          sleep 10
+          adb shell pidof com.youtiaomusic.app || { adb logcat -d -b crash; exit 1; }
+          adb exec-out screencap -p > home.png
+          adb shell uiautomator dump /sdcard/home.xml
+          adb pull /sdcard/home.xml
+          python3 - <<'PY'
+          import re, subprocess, xml.etree.ElementTree as ET
+          node = ET.parse("home.xml").find(".//node[@text='识曲']")
+          x,y,r,b = map(int, re.findall(r'\d+', node.attrib['bounds']))
+          subprocess.run(['adb','shell','input','tap',str((x+r)//2),str((y+b)//2)],check=True)
+          PY
+          sleep 2
+          adb exec-out screencap -p > recognition.png
+          adb shell uiautomator dump /sdcard/recognition.xml
+          adb pull /sdcard/recognition.xml
+          for label in 系统声音 麦克风 本地文件; do grep -q "$label" recognition.xml; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.platform }}-launch
+          path: '*.png'
+          retention-days: 7
