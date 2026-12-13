@@ -656,7 +656,13 @@ struct Index {
     try {
       const detail = await fetchPlaylistDetail(summary.id)
       if (token !== this.playlistReqId) return
-      this.activePlaylist = detail
+      this.activePlaylist = {
+        id: detail.id,
+        name: detail.name || summary.name,
+        cover: detail.cover || summary.cover,
+        description: detail.description || (detail.tracks.length > 0 ? `${detail.tracks.length} 首歌曲` : summary.subtitle),
+        tracks: detail.tracks
+      }
       if (detail.tracks.length === 0) {
         this.playlistError = '该歌单暂无可展示的曲目'
       }
@@ -1749,6 +1755,7 @@ struct Index {
       }
       .padding({ bottom: this.bottomListPadding() })
     }
+    .align(Alignment.Top)
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
@@ -1758,7 +1765,7 @@ struct Index {
   // --- Playlist Detail View ---
 
   @Builder
-  playlistDetailView(detail: PlaylistDetail) {
+  playlistDetailView() {
     Scroll() {
       Column({ space: 16 }) {
         Row({ space: 12 }) {
@@ -1776,7 +1783,7 @@ struct Index {
           .border({ width: 0.8, color: '#34FFFFFF' })
           .onClick(() => { this.closePlaylist() })
 
-          Text(detail.name)
+          Text(this.activePlaylist?.name ?? '')
             .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor('#FFFFFF')
@@ -1788,7 +1795,7 @@ struct Index {
         .padding({ left: 16, right: 16, top: this.safeTop + 10 })
 
         Column({ space: 12 }) {
-          Image(detail.cover)
+          Image(this.activePlaylist?.cover ?? '')
             .width(190)
             .height(190)
             .borderRadius(18)
@@ -1796,7 +1803,7 @@ struct Index {
             .backgroundColor('#221E2A')
             .shadow({ radius: 32, color: '#80000000', offsetY: 14 })
 
-          Text(detail.name)
+          Text(this.activePlaylist?.name ?? '')
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor('#FFFFFF')
@@ -1804,8 +1811,8 @@ struct Index {
             .maxLines(2)
             .padding({ left: 20, right: 20 })
 
-          if (detail.description) {
-            Text(detail.description)
+          if ((this.activePlaylist?.description ?? '').length > 0) {
+            Text(this.activePlaylist?.description ?? '')
               .fontSize(13)
               .fontColor('#B0AAB9')
               .textAlign(TextAlign.Center)
@@ -1823,7 +1830,7 @@ struct Index {
             .padding({ left: 22, right: 22 })
             .borderRadius(21)
             .backgroundColor(this.palette.accent)
-            .onClick(() => { this.playFromList(detail.tracks, 0, false) })
+            .onClick(() => { this.playFromList(this.activePlaylist?.tracks ?? [], 0, false) })
 
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.shuffle')).fontSize(16).fontColor(['#FFFFFF'])
@@ -1835,7 +1842,7 @@ struct Index {
             .backgroundColor('#B8231E2C')
             .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
             .border({ width: 0.8, color: '#34FFFFFF' })
-            .onClick(() => { this.playFromList(detail.tracks, 0, true) })
+            .onClick(() => { this.playFromList(this.activePlaylist?.tracks ?? [], 0, true) })
           }
           .padding({ top: 4 })
         }
@@ -1853,15 +1860,17 @@ struct Index {
           Text(this.playlistError).fontSize(14).fontColor('#C8C2D2').padding({ top: 32 })
         } else {
           Column({ space: 2 }) {
-            ForEach(detail.tracks, (song: Song, idx: number) => {
-              this.trackRow(song, idx, detail.tracks, true)
-            }, (song: Song) => 'pl-' + detail.id + '-' + song.id)
+            ForEach(this.activePlaylist?.tracks ?? [], (song: Song, idx: number) => {
+              this.trackRow(song, idx, this.activePlaylist?.tracks ?? [], true)
+            }, (song: Song) => 'pl-' + (this.activePlaylist?.id ?? 0) + '-' + song.id)
           }
           .padding({ left: 8, right: 8 })
         }
       }
+      .width('100%')
       .padding({ bottom: this.bottomListPadding() })
     }
+    .align(Alignment.Top)
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
@@ -1871,7 +1880,7 @@ struct Index {
   // --- Artist Detail View ---
 
   @Builder
-  artistDetailView(detail: ArtistDetail) {
+  artistDetailView() {
     Scroll() {
       Column({ space: 16 }) {
         Row({ space: 12 }) {
@@ -1887,7 +1896,7 @@ struct Index {
           .border({ width: 0.8, color: '#34FFFFFF' })
           .onClick(() => { this.closeArtist() })
 
-          Text(detail.name)
+          Text(this.activeArtist?.name ?? '')
             .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor('#FFFFFF')
@@ -1898,7 +1907,7 @@ struct Index {
         .padding({ left: 16, right: 16, top: this.safeTop + 10 })
 
         Column({ space: 12 }) {
-          Image(detail.cover)
+          Image(this.activeArtist?.cover ?? '')
             .width(140)
             .height(140)
             .borderRadius(70)
@@ -1906,13 +1915,13 @@ struct Index {
             .backgroundColor('#221E2A')
             .shadow({ radius: 28, color: '#80000000', offsetY: 10 })
 
-          Text(detail.name)
+          Text(this.activeArtist?.name ?? '')
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor('#FFFFFF')
 
-          if (detail.description) {
-            Text(detail.description)
+          if ((this.activeArtist?.description ?? '').length > 0) {
+            Text(this.activeArtist?.description ?? '')
               .fontSize(12)
               .fontColor('#B0AAB9')
               .maxLines(3)
@@ -1930,7 +1939,7 @@ struct Index {
             .padding({ left: 22, right: 22 })
             .borderRadius(21)
             .backgroundColor(this.palette.accent)
-            .onClick(() => { this.playFromList(detail.songs, 0, false) })
+            .onClick(() => { this.playFromList(this.activeArtist?.songs ?? [], 0, false) })
 
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.shuffle')).fontSize(16).fontColor(['#FFFFFF'])
@@ -1942,7 +1951,7 @@ struct Index {
             .backgroundColor('#B8231E2C')
             .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
             .border({ width: 0.8, color: '#34FFFFFF' })
-            .onClick(() => { this.playFromList(detail.songs, 0, true) })
+            .onClick(() => { this.playFromList(this.activeArtist?.songs ?? [], 0, true) })
           }
         }
         .width('100%')
@@ -1959,15 +1968,17 @@ struct Index {
           Text(this.artistError).fontSize(14).fontColor('#C8C2D2').padding({ top: 32 })
         } else {
           Column({ space: 2 }) {
-            ForEach(detail.songs, (song: Song, idx: number) => {
-              this.trackRow(song, idx, detail.songs, true)
-            }, (song: Song) => 'art-' + detail.id + '-' + song.id)
+            ForEach(this.activeArtist?.songs ?? [], (song: Song, idx: number) => {
+              this.trackRow(song, idx, this.activeArtist?.songs ?? [], true)
+            }, (song: Song) => 'art-' + (this.activeArtist?.id ?? 0) + '-' + song.id)
           }
           .padding({ left: 8, right: 8 })
         }
       }
+      .width('100%')
       .padding({ bottom: this.bottomListPadding() })
     }
+    .align(Alignment.Top)
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
@@ -2240,6 +2251,7 @@ struct Index {
           }
           .padding({ bottom: this.bottomListPadding() })
         }
+        .align(Alignment.Top)
         .layoutWeight(1)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
@@ -2562,8 +2574,10 @@ struct Index {
           .padding({ top: 12, bottom: 12 })
         }
       }
+      .width('100%')
       .padding({ bottom: this.bottomListPadding() })
     }
+    .align(Alignment.Top)
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
@@ -3110,6 +3124,7 @@ struct Index {
                     .width('100%')
                     .padding({ left: 24, right: 24, top: 24, bottom: 48 })
                 }
+                .align(Alignment.Top)
                 .layoutWeight(1)
                 .width('100%')
                 .scrollBar(BarState.Off)
@@ -3667,6 +3682,7 @@ struct Index {
         }
         .padding({ left: 20, right: 20, top: 4, bottom: this.safeBottom + 24 })
         }
+        .align(Alignment.Top)
         .scrollBar(BarState.Off)
       }
       .width('100%')
@@ -3699,9 +3715,9 @@ struct Index {
 
       Column() {
         if (this.activeArtist !== null) {
-          this.artistDetailView(this.activeArtist)
+          this.artistDetailView()
         } else if (this.activePlaylist !== null) {
-          this.playlistDetailView(this.activePlaylist)
+          this.playlistDetailView()
         } else if (this.activeTab === 0) {
           this.homeTab()
         } else if (this.activeTab === 1) {

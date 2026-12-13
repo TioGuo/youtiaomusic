@@ -542,23 +542,63 @@ enum Catalog {
     }
   }
 
+  private static func fetchSongsByIds(_ ids: [Int64]) async -> [Song] {
+    var result: [Song] = []
+    let capped = Array(ids.prefix(600))
+    var start = 0
+    while start < capped.count {
+      let end = min(start + 200, capped.count)
+      let jsonList = "[" + capped[start..<end].map { "{\"id\":\($0)}" }.joined(separator: ",") + "]"
+      let encoded = jsonList.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? jsonList
+      if let (json, _) = try? await fetchJSON("v3/song/detail", [:], includeCookie: true, method: "POST", formBody: "c=\(encoded)"),
+         let songs = json["songs"] as? [[String: Any]] {
+        result.append(contentsOf: songs.compactMap { parseSong($0) })
+      }
+      start = end
+    }
+    return result
+  }
+
   static func fetchPlaylistDetail(id: Int64) async throws -> PlaylistDetail {
     var body: [String: Any]?
-    if let (v6, _) = try? await fetchJSON("v6/playlist/detail", ["id": "\(id)"]) {
+    if let (v6, _) = try? await fetchJSON("v6/playlist/detail", ["id": "\(id)", "n": "100000", "s": "8"]) {
       body = v6["playlist"] as? [String: Any]
     }
-    if body == nil || ((body?["tracks"] as? [[String: Any]])?.isEmpty ?? true) {
+    let hasInitial = body != nil && (
+      !((body?["tracks"] as? [[String: Any]])?.isEmpty ?? true) ||
+      !((body?["trackIds"] as? [[String: Any]])?.isEmpty ?? true)
+    )
+    if !hasInitial {
       if let (fb, _) = try? await fetchJSON("playlist/detail", ["id": "\(id)"]) {
         body = (fb["result"] as? [String: Any]) ?? (fb["playlist"] as? [String: Any]) ?? body
       }
     }
     let rawTracks = (body?["tracks"] as? [[String: Any]]) ?? []
+    var byId: [Int64: Song] = [:]
+    let initialTracks = rawTracks.compactMap { parseSong($0) }
+    for s in initialTracks { byId[s.id] = s }
+
+    let rawTrackIds = (body?["trackIds"] as? [[String: Any]]) ?? []
+    var finalTracks = initialTracks
+    if rawTrackIds.count > initialTracks.count {
+      let orderedIds = rawTrackIds.prefix(600).compactMap { item -> Int64? in
+        let tid = int64(item["id"])
+        return tid > 0 ? tid : nil
+      }
+      let missing = orderedIds.filter { byId[$0] == nil }
+      if !missing.isEmpty {
+        let fetched = await fetchSongsByIds(missing)
+        for s in fetched { byId[s.id] = s }
+      }
+      let merged = orderedIds.compactMap { byId[$0] }
+      if merged.count > initialTracks.count { finalTracks = merged }
+    }
     return PlaylistDetail(
       id: int64(body?["id"]) > 0 ? int64(body?["id"]) : id,
       name: (body?["name"] as? String) ?? "精选歌单",
       cover: media(body?["coverImgUrl"] as? String, size: 500),
       description: ((body?["description"] as? String) ?? "").replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces),
-      tracks: rawTracks.compactMap { parseSong($0) }
+      tracks: finalTracks
     )
   }
 

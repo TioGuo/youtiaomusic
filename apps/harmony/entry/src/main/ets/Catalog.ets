@@ -259,12 +259,21 @@ interface NewSongResult {
   result?: RawNewSongItem[]
 }
 
+interface RawTrackId {
+  id?: number
+}
+
 interface RawPlaylistBody {
   id?: number
   name?: string
   coverImgUrl?: string
   description?: string
   tracks?: RawTrack[]
+  trackIds?: RawTrackId[]
+}
+
+interface SongDetailResult {
+  songs?: RawTrack[]
 }
 
 interface PlaylistDetailV6Result {
@@ -871,23 +880,90 @@ export async function fetchNewSongs(limit: number = 12): Promise<Song[]> {
   return songs
 }
 
+async function fetchSongsByIds(ids: number[]): Promise<Song[]> {
+  const result: Song[] = []
+  const limit = Math.min(ids.length, 600)
+  for (let start = 0; start < limit; start += 200) {
+    const end = Math.min(start + 200, limit)
+    const parts: string[] = []
+    for (let i = start; i < end; i++) {
+      parts.push(`{"id":${ids[i]}}`)
+    }
+    const payload = 'c=' + encodeURIComponent('[' + parts.join(',') + ']')
+    try {
+      const box = await requestFull(
+        'https://music.163.com/api/v3/song/detail',
+        true,
+        14000,
+        http.RequestMethod.POST,
+        payload
+      )
+      const parsed = JSON.parse(box.body) as SongDetailResult
+      const rawSongs = parsed.songs ?? []
+      for (let i = 0; i < rawSongs.length; i++) {
+        const normalized = normalizeTrack(rawSongs[i])
+        if (normalized) result.push(normalized)
+      }
+    } catch {
+      // Skip failed batch and keep already-loaded tracks.
+    }
+  }
+  return result
+}
+
 export async function fetchPlaylistDetail(id: number): Promise<PlaylistDetail> {
   let body: RawPlaylistBody | undefined = undefined
   try {
-    const v6 = JSON.parse(await requestApi('v6/playlist/detail?id=' + id)) as PlaylistDetailV6Result
+    const v6 = JSON.parse(await requestApi('v6/playlist/detail?id=' + id + '&n=100000&s=8')) as PlaylistDetailV6Result
     body = v6.playlist
   } catch {
     body = undefined
   }
-  if (!body || !body.tracks || body.tracks.length === 0) {
+  if (!body || ((body.tracks?.length ?? 0) === 0 && (body.trackIds?.length ?? 0) === 0)) {
     const fallback = JSON.parse(await requestApi('playlist/detail?id=' + id)) as PlaylistDetailV6Result
     body = fallback.result ?? fallback.playlist ?? body
   }
   const rawTracks = body?.tracks ?? []
+  const byId = new Map<number, Song>()
   const tracks: Song[] = []
   for (let i = 0; i < rawTracks.length; i++) {
     const normalized = normalizeTrack(rawTracks[i])
-    if (normalized) tracks.push(normalized)
+    if (normalized) {
+      tracks.push(normalized)
+      byId.set(normalized.id, normalized)
+    }
+  }
+  const rawIds = body?.trackIds ?? []
+  if (rawIds.length > tracks.length) {
+    const orderedIds: number[] = []
+    const missingIds: number[] = []
+    const maxCount = Math.min(rawIds.length, 600)
+    for (let i = 0; i < maxCount; i++) {
+      const tid = rawIds[i].id ?? 0
+      if (tid <= 0) continue
+      orderedIds.push(tid)
+      if (!byId.has(tid)) missingIds.push(tid)
+    }
+    if (missingIds.length > 0) {
+      const fetched = await fetchSongsByIds(missingIds)
+      for (let i = 0; i < fetched.length; i++) {
+        byId.set(fetched[i].id, fetched[i])
+      }
+    }
+    const merged: Song[] = []
+    for (let i = 0; i < orderedIds.length; i++) {
+      const item = byId.get(orderedIds[i])
+      if (item) merged.push(item)
+    }
+    if (merged.length > tracks.length) {
+      return {
+        id: body?.id ?? id,
+        name: body?.name ?? '精选歌单',
+        cover: mediaUrl(body?.coverImgUrl ?? '', 500),
+        description: (body?.description ?? '').replace(/\s+/g, ' ').trim(),
+        tracks: merged
+      }
+    }
   }
   return {
     id: body?.id ?? id,

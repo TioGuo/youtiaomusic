@@ -489,20 +489,63 @@ object Catalog {
     }
   }
 
+  private suspend fun fetchSongsByIds(ids: List<Long>): List<Song> {
+    val result = mutableListOf<Song>()
+    val capped = ids.take(600)
+    for (chunk in capped.chunked(200)) {
+      val jsonList = chunk.joinToString(",", prefix = "[", postfix = "]") { "{\"id\":$it}" }
+      val box = runCatching {
+        fetchFull(
+          "https://music.163.com/api/v3/song/detail",
+          withCookie = true,
+          timeoutMs = 14000,
+          method = "POST",
+          formBody = "c=${encode(jsonList)}"
+        )
+      }.getOrNull() ?: continue
+      val arr = runCatching { JSONObject(box.body).optJSONArray("songs") }.getOrNull() ?: continue
+      for (i in 0 until arr.length()) {
+        arr.optJSONObject(i)?.let { parseSong(it) }?.let { result.add(it) }
+      }
+    }
+    return result
+  }
+
   suspend fun fetchPlaylistDetail(id: Long): PlaylistDetail {
-    var body = runCatching { fetchApi("v6/playlist/detail?id=$id").optJSONObject("playlist") }.getOrNull()
-    if (body == null || (body.optJSONArray("tracks")?.length() ?: 0) == 0) {
+    var body = runCatching { fetchApi("v6/playlist/detail?id=$id&n=100000&s=8").optJSONObject("playlist") }.getOrNull()
+    val hasInitial = body != null && ((body.optJSONArray("tracks")?.length() ?: 0) > 0 || (body.optJSONArray("trackIds")?.length() ?: 0) > 0)
+    if (!hasInitial) {
       val fallback = fetchApi("playlist/detail?id=$id")
       body = fallback.optJSONObject("result") ?: fallback.optJSONObject("playlist") ?: body
     }
     val arr = body?.optJSONArray("tracks") ?: JSONArray()
-    val tracks = (0 until arr.length()).mapNotNull { parseSong(arr.getJSONObject(it)) }
+    val byId = LinkedHashMap<Long, Song>()
+    val initialTracks = mutableListOf<Song>()
+    for (i in 0 until arr.length()) {
+      val song = arr.optJSONObject(i)?.let { parseSong(it) } ?: continue
+      initialTracks.add(song)
+      byId[song.id] = song
+    }
+    val rawIds = body?.optJSONArray("trackIds")
+    val finalTracks = if (rawIds != null && rawIds.length() > initialTracks.size) {
+      val orderedIds = (0 until rawIds.length().coerceAtMost(600)).mapNotNull { idx ->
+        rawIds.optJSONObject(idx)?.optLong("id", 0L)?.takeIf { it > 0L }
+      }
+      val missing = orderedIds.filter { !byId.containsKey(it) }
+      if (missing.isNotEmpty()) {
+        for (song in fetchSongsByIds(missing)) byId[song.id] = song
+      }
+      val merged = orderedIds.mapNotNull { byId[it] }
+      if (merged.size > initialTracks.size) merged else initialTracks
+    } else {
+      initialTracks
+    }
     return PlaylistDetail(
       id = body?.optLong("id", id) ?: id,
       name = body?.optString("name").orEmpty().ifBlank { "精选歌单" },
       cover = media(body?.optString("coverImgUrl"), 500),
       description = body?.optString("description").orEmpty().replace(Regex("\\s+"), " ").trim(),
-      tracks = tracks
+      tracks = finalTracks
     )
   }
 
