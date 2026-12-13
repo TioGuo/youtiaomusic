@@ -21,6 +21,13 @@ function writeSession<Result>(write: () => Promise<Result>): Promise<Result> {
 
 const sessionPath = () => join(app.getPath('userData'), 'netease-session.bin')
 
+async function canStoreSession() {
+  if (!await safeStorage.isAsyncEncryptionAvailable()) return false
+  if (process.platform !== 'linux') return true
+  const backend = safeStorage.getSelectedStorageBackend()
+  return backend !== 'basic_text' && backend !== 'unknown'
+}
+
 function parseStoredSession(raw: string): { cookie?: string; account: Account | null } {
   const trimmed = raw.trim()
   if (!trimmed) return { account: null }
@@ -46,7 +53,7 @@ function parseStoredSession(raw: string): { cookie?: string; account: Account | 
 }
 
 async function saveStoredSession(nextCookie: string, nextAccount: Account, isValid: () => boolean): Promise<boolean> {
-  if (!await safeStorage.isAsyncEncryptionAvailable()) return false
+  if (!await canStoreSession()) return false
   const encrypted = await safeStorage.encryptStringAsync(JSON.stringify({ cookie: nextCookie, account: nextAccount }))
   const target = sessionPath()
   const pending = target + '.' + randomUUID() + '.tmp'
@@ -111,7 +118,7 @@ export async function session(): Promise<Account | null> {
   if (!cookie) {
     let encrypted: Buffer
     try {
-      if (!await safeStorage.isAsyncEncryptionAvailable()) return null
+      if (!await canStoreSession()) return null
       encrypted = await readFile(sessionPath())
     } catch {
       return null
@@ -186,8 +193,10 @@ export async function checkLogin(id: string): Promise<LoginCheck> {
     login = null
     throw new Error('暂时无法读取登录账号，请刷新二维码。')
   }
-  if (!await safeStorage.isAsyncEncryptionAvailable()) {
-    throw new Error('本机加密存储暂不可用，请重试。')
+  if (!await canStoreSession()) {
+    throw new Error(process.platform === 'linux'
+      ? '请启用并解锁系统密钥环后重新登录。'
+      : '本机加密存储暂不可用，请重试。')
   }
   const saved = await saveStoredSession(nextCookie, nextAccount, () => login === issued)
   if (!saved) return { status: 'expired' }
