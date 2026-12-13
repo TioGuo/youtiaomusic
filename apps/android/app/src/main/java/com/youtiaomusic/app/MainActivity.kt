@@ -513,7 +513,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     showBanner("播放方式：${playMode.label}")
   }
 
-  fun setPlayQuality(quality: AudioQuality) {
+  fun updatePlayQuality(quality: AudioQuality) {
     playQuality = quality
     store.savePlayQuality(quality)
     showBanner("默认播放音质：${quality.label}")
@@ -522,7 +522,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
   }
 
-  fun setDownloadQuality(quality: AudioQuality) {
+  fun updateDownloadQuality(quality: AudioQuality) {
     downloadQuality = quality
     store.saveDownloadQuality(quality)
     showBanner("默认下载音质：${quality.label}")
@@ -1663,7 +1663,7 @@ private fun NowPlayingStage(
                   .background(Color(0x24FFFFFF))
                   .clickable {
                     val opts = AudioQuality.entries
-                    model.setPlayQuality(opts[(opts.indexOf(model.playQuality) + 1) % opts.size])
+                    model.updatePlayQuality(opts[(opts.indexOf(model.playQuality) + 1) % opts.size])
                   }
                   .padding(horizontal = 10.dp, vertical = 4.dp)
               ) {
@@ -1970,7 +1970,7 @@ private fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
         AudioQuality.entries.forEach { q ->
           val active = model.playQuality == q
           Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.setPlayQuality(q) }.padding(vertical = 8.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.updatePlayQuality(q) }.padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
           ) {
             Text(q.label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -1983,7 +1983,7 @@ private fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
         AudioQuality.entries.forEach { q ->
           val active = model.downloadQuality == q
           Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.setDownloadQuality(q) }.padding(vertical = 8.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else Color(0x20FFFFFF)).clickable { model.updateDownloadQuality(q) }.padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
           ) {
             Text(q.label, color = if (active) Color(0xFF141018) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
