@@ -102,6 +102,44 @@ test('a prepared mix can be scheduled again after a seek or buffering interrupti
   engine.cancel()
 })
 
+test('AutoMix indicator covers only the audible overlap, even when the next stream is buffering', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { engine, context, audio } = fixture()
+  const changes: boolean[] = []
+  assert.ok(engine.schedule(mix, () => true, value => changes.push(value)))
+  t.mock.timers.tick(40)
+  assert.deepEqual(changes, [])
+  context.currentTime = 11
+  t.mock.timers.tick(40)
+  Object.assign(audio, { readyState: 2 })
+  context.currentTime = 18.9
+  t.mock.timers.tick(80)
+  assert.deepEqual(changes, [true])
+  context.currentTime = 19
+  t.mock.timers.tick(80)
+  assert.equal(engine.active, true)
+  assert.deepEqual(changes, [true, false])
+  engine.cancel()
+  assert.equal(changes.length, 2)
+})
+
+test('a rejected transition stays dark and cancelling a live mix clears the indicator', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { engine, context } = fixture()
+  const changes: boolean[] = []
+  const report = (value: boolean) => changes.push(value)
+  assert.ok(engine.schedule(mix, () => false, report))
+  context.currentTime = 11
+  t.mock.timers.tick(40)
+  assert.deepEqual(changes, [])
+  assert.ok(engine.schedule(mix, () => true, report))
+  context.currentTime = 12
+  t.mock.timers.tick(40)
+  assert.deepEqual(changes, [true])
+  engine.cancel()
+  assert.deepEqual(changes, [true, false])
+})
+
 test('the muted stream converges without overshooting on one-second background ticks', t => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const { engine, audio, context } = fixture()

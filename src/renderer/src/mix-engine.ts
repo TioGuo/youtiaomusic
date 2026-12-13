@@ -74,7 +74,7 @@ export class MixEngine {
     void this.context.close()
   }
 
-  schedule(mix: PreparedMix, advance: (seconds: number) => boolean) {
+  schedule(mix: PreparedMix, advance: (seconds: number) => boolean, onOverlap?: (mixing: boolean) => void) {
     const { audio, context, media } = this
     const { plan } = mix
     const delay = plan.outStartSec - audio.currentTime
@@ -101,6 +101,13 @@ export class MixEngine {
     incoming.source.start(start, plan.inStartSec)
 
     let releasing = false
+    // Scheduling starts early and the stream can keep catching up after the overlap.
+    let mixing = false
+    const setMixing = (value: boolean) => {
+      if (mixing === value) return
+      mixing = value
+      onOverlap?.(value)
+    }
     const position = () => plan.inStartSec + context.currentTime - start
     const timer = setInterval(() => {
       const now = context.currentTime
@@ -111,8 +118,10 @@ export class MixEngine {
       if (!this.clock) {
         this.clock = position
         if (!advance(position())) this.cancel()
+        else if (this.active && now < end) setMixing(true)
         return
       }
+      if (now >= end) setMixing(false)
       if (releasing || audio.paused || audio.seeking || audio.readyState < 3) return
       // The muted network stream can start late. Chase the sample clock before handing it back.
       const drift = position() - audio.currentTime
@@ -137,6 +146,7 @@ export class MixEngine {
     this.cleanup = () => {
       this.cleanup = undefined
       this.clock = undefined
+      setMixing(false)
       clearInterval(timer)
       incoming.source.onended = null
       incoming.source.stop()

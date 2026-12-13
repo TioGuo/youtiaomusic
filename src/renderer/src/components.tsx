@@ -277,7 +277,10 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songAc
       {!lyricsOpen
         ? <NowPlaying player={player} toggleLyrics={toggleLyrics} openArtist={openArtist}>{songActions}</NowPlaying>
         : player.selected && <div className="song-actions lyrics-song-actions">{songActions}</div>}
-      <div className="transport">
+      <div className={'transport' + (player.mixing ? ' is-mixing' : '')}>
+        {player.mixing && <span className="automix-indicator" role="status">
+          <AudioLines size={12} aria-hidden="true" /> AutoMix
+        </span>}
         <div className="transport-buttons">
           <button type="button"
             className={'icon-button playback-mode-toggle' + (player.heartbeat || player.mode !== 'sequential' ? ' is-active' : '')}

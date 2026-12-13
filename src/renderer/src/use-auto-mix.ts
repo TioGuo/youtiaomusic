@@ -23,6 +23,7 @@ interface Options {
 
 export function useAutoMix({ enabled, audio, current, next, duration, nextDuration, fade, accountId, advance }: Options) {
   const [message, setMessage] = useState('')
+  const [mixing, setMixing] = useState(false)
   const engine = useRef<MixEngine | null>(null)
   const onAdvance = useRef(advance)
   onAdvance.current = advance
@@ -61,7 +62,7 @@ export function useAutoMix({ enabled, audio, current, next, duration, nextDurati
       setMessage((mix.ai ? 'Beat This! · ' : '本地分析 · ') + labels[mix.plan.kind])
       timer = setInterval(() => {
         if (audio.currentSrc !== current.url || audio.paused || mixer.active) return
-        mixer.schedule(mix, seconds => !signal.aborted && onAdvance.current(next, seconds))
+        mixer.schedule(mix, seconds => !signal.aborted && onAdvance.current(next, seconds), setMixing)
       }, 200)
     }
     void prepare().catch(() => {
@@ -75,5 +76,5 @@ export function useAutoMix({ enabled, audio, current, next, duration, nextDurati
     }
   }, [audio, enabled, current, next, duration, nextDuration, fade, accountId])
 
-  return { engine, mixMessage: message }
+  return { engine, mixing, mixMessage: message }
 }

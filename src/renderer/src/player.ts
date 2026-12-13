@@ -510,7 +510,7 @@ export function usePlayer(accountId?: string) {
   const canPrevious = adjacentTrack(queue, activeMode, order, -1) >= 0
 
   const { takePreloaded, nextStream } = useStreamPreload(upNext?.id, status === 'playing', quality, accountId, autoMix)
-  const { engine, mixMessage } = useAutoMix({
+  const { engine, mixing, mixMessage } = useAutoMix({
     enabled: autoMix, audio, current: currentStream.current, duration, accountId,
     next: autoNext && autoNext.id !== selected?.id ? nextStream : null,
     nextDuration: (autoNext?.durationMs ?? 0) / 1000,
@@ -591,6 +591,7 @@ export function usePlayer(accountId?: string) {
       setAutoMixState(value)
       try { localStorage.setItem('youtiao-auto-mix', String(value)) } catch { /* Session only. */ }
     },
+    mixing,
     mixMessage,
     fadeEnabled,
     fadeSeconds,
