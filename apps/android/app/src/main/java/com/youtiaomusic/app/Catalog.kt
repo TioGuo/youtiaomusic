@@ -559,14 +559,13 @@ object Catalog {
 
   private suspend fun fetchSongsByIds(ids: List<Long>): List<Song> {
     val result = mutableListOf<Song>()
-    val capped = ids.take(600)
-    for (chunk in capped.chunked(200)) {
+    for (chunk in ids.chunked(400)) {
       val jsonList = chunk.joinToString(",", prefix = "[", postfix = "]") { "{\"id\":$it}" }
       val box = runCatching {
         fetchFull(
           "https://music.163.com/api/v3/song/detail",
           withCookie = true,
-          timeoutMs = 14000,
+          timeoutMs = 15000,
           method = "POST",
           formBody = "c=${encode(jsonList)}"
         )
@@ -596,7 +595,7 @@ object Catalog {
     }
     val rawIds = body?.optJSONArray("trackIds")
     val finalTracks = if (rawIds != null && rawIds.length() > initialTracks.size) {
-      val orderedIds = (0 until rawIds.length().coerceAtMost(600)).mapNotNull { idx ->
+      val orderedIds = (0 until rawIds.length()).mapNotNull { idx ->
         rawIds.optJSONObject(idx)?.optLong("id", 0L)?.takeIf { it > 0L }
       }
       val missing = orderedIds.filter { !byId.containsKey(it.toString()) }

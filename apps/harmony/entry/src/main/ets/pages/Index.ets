@@ -1528,14 +1528,17 @@ struct Index {
               .fontSize(17)
               .fontColor([this.palette.accent])
           }
-          .width(24)
+          .width(36)
           .alignItems(HorizontalAlign.Center)
         } else {
           Text(String(index + 1))
-            .fontSize(14)
+            .fontSize(12)
+            .minFontSize(10)
+            .maxFontSize(12)
+            .maxLines(1)
             .fontWeight(FontWeight.Medium)
             .fontColor('#8A8694')
-            .width(24)
+            .width(36)
             .textAlign(TextAlign.Center)
         }
       }

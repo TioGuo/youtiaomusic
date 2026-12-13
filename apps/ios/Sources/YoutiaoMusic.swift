@@ -802,9 +802,9 @@ struct TrackRow: View {
         HStack(spacing: 10) {
           if showIndex {
             if active {
-              Image(systemName: "waveform").foregroundStyle(model.palette.accent).frame(width: 22)
+              Image(systemName: "waveform").foregroundStyle(model.palette.accent).frame(width: 34)
             } else {
-              Text("\(index + 1)").font(.caption).foregroundStyle(.secondary).frame(width: 22)
+              Text("\(index + 1)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8).frame(width: 34)
             }
           }
           CoverImage(url: song.cover, size: 48, radius: 10)

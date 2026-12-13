@@ -969,9 +969,8 @@ export async function fetchNewSongs(limit: number = 12): Promise<Song[]> {
 
 async function fetchSongsByIds(ids: number[]): Promise<Song[]> {
   const result: Song[] = []
-  const limit = Math.min(ids.length, 600)
-  for (let start = 0; start < limit; start += 200) {
-    const end = Math.min(start + 200, limit)
+  for (let start = 0; start < ids.length; start += 400) {
+    const end = Math.min(start + 400, ids.length)
     const parts: string[] = []
     for (let i = start; i < end; i++) {
       parts.push(`{"id":${ids[i]}}`)
@@ -981,7 +980,7 @@ async function fetchSongsByIds(ids: number[]): Promise<Song[]> {
       const box = await requestFull(
         'https://music.163.com/api/v3/song/detail',
         true,
-        14000,
+        15000,
         http.RequestMethod.POST,
         payload
       )
@@ -1024,8 +1023,7 @@ export async function fetchPlaylistDetail(id: number): Promise<PlaylistDetail> {
   if (rawIds.length > tracks.length) {
     const orderedIds: number[] = []
     const missingIds: number[] = []
-    const maxCount = Math.min(rawIds.length, 600)
-    for (let i = 0; i < maxCount; i++) {
+    for (let i = 0; i < rawIds.length; i++) {
       const tid = rawIds[i].id ?? 0
       if (tid <= 0) continue
       orderedIds.push(tid)

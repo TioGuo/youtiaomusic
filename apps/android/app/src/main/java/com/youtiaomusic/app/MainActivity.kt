@@ -1656,8 +1656,8 @@ private fun TrackRow(song: Song, index: Int, list: List<Song>, showIndex: Boolea
     horizontalArrangement = Arrangement.spacedBy(10.dp)
   ) {
     if (showIndex) {
-      if (active) Icon(Icons.Rounded.GraphicEq, null, tint = accent, modifier = Modifier.width(24.dp))
-      else Text("${index + 1}", color = Color(0xFF8A8694), fontSize = 13.sp, modifier = Modifier.width(24.dp), textAlign = TextAlign.Center)
+      if (active) Icon(Icons.Rounded.GraphicEq, null, tint = accent, modifier = Modifier.width(36.dp))
+      else Text("${index + 1}", color = Color(0xFF8A8694), fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.width(36.dp), textAlign = TextAlign.Center)
     }
     AsyncImage(song.cover, null, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF221E28)), contentScale = ContentScale.Crop)
     Column(Modifier.weight(1f)) {

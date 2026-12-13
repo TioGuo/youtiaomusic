@@ -610,11 +610,10 @@ enum Catalog {
 
   private static func fetchSongsByIds(_ ids: [Int64]) async -> [Song] {
     var result: [Song] = []
-    let capped = Array(ids.prefix(600))
     var start = 0
-    while start < capped.count {
-      let end = min(start + 200, capped.count)
-      let jsonList = "[" + capped[start..<end].map { "{\"id\":\($0)}" }.joined(separator: ",") + "]"
+    while start < ids.count {
+      let end = min(start + 400, ids.count)
+      let jsonList = "[" + ids[start..<end].map { "{\"id\":\($0)}" }.joined(separator: ",") + "]"
       let encoded = jsonList.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? jsonList
       if let (json, _) = try? await fetchJSON("v3/song/detail", [:], includeCookie: true, method: "POST", formBody: "c=\(encoded)"),
          let songs = json["songs"] as? [[String: Any]] {
@@ -647,7 +646,7 @@ enum Catalog {
     let rawTrackIds = (body?["trackIds"] as? [[String: Any]]) ?? []
     var finalTracks = initialTracks
     if rawTrackIds.count > initialTracks.count {
-      let orderedIds = rawTrackIds.prefix(600).compactMap { item -> Int64? in
+      let orderedIds = rawTrackIds.compactMap { item -> Int64? in
         let tid = int64(item["id"])
         return tid > 0 ? tid : nil
       }

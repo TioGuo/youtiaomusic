@@ -16,7 +16,7 @@
         "name": "EntryAbility",
         "srcEntry": "./ets/EntryAbility.ets",
         "label": "$string:app_name",
-        "icon": "$media:icon",
+        "icon": "$media:layered_image",
         "startWindowIcon": "$media:icon",
         "startWindowBackground": "$color:background",
         "backgroundModes": [
