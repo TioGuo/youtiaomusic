@@ -108,6 +108,15 @@ struct MainBrowser: View {
         }
       }
 
+      LinearGradient(
+        colors: [Color.clear, Color(hex: 0x0B0A0E).opacity(0.82), Color(hex: 0x0B0A0E).opacity(0.96)],
+        startPoint: .top,
+        endPoint: .bottom
+      )
+      .frame(height: (!wide && model.selected != nil) ? 196 : 124)
+      .allowsHitTesting(false)
+      .ignoresSafeArea(edges: .bottom)
+
       VStack(spacing: 10) {
         if !wide && model.selected != nil {
           FloatingMiniPlayer(model: model)
@@ -877,8 +886,9 @@ struct FloatingMiniPlayer: View {
         .padding(.horizontal, 14)
       }
       .frame(height: 62)
+      .background(Color(hex: 0x16121C).opacity(0.76), in: RoundedRectangle(cornerRadius: 20))
       .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-      .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+      .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.24), lineWidth: 0.9))
     }
   }
 }
@@ -925,8 +935,9 @@ struct FloatingGlassDock: View {
     }
     .padding(6)
     .frame(height: 62)
+    .background(Color(hex: 0x14111B).opacity(0.82), in: Capsule())
     .background(.ultraThinMaterial, in: Capsule())
-    .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.9))
+    .overlay(Capsule().stroke(Color.white.opacity(0.26), lineWidth: 0.9))
   }
 }
 

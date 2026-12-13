@@ -48,7 +48,6 @@ import {
 } from '../Catalog'
 import { BackgroundMediaController } from '../BackgroundMedia'
 import { CoverPalette, DEFAULT_PALETTE, extractCoverPalette } from '../CoverTheme'
-import { LiquidGlassModifier } from '../GlassModifier'
 import { LocalStore } from '../Storage'
 
 type PlayMode = 'sequential' | 'loop' | 'repeat' | 'shuffle'
@@ -1137,9 +1136,12 @@ struct Index {
     return picks
   }
 
+  private tabPillWidth(): number {
+    return Math.max(0, (this.dockWidth - 12) / TABS.length)
+  }
+
   private tabPillOffset(): number {
-    const innerWidth = Math.max(0, this.dockWidth - 12)
-    return (innerWidth / 3) * this.activeTab
+    return this.tabPillWidth() * this.activeTab
   }
 
   private bottomListPadding(): number {
@@ -1358,7 +1360,9 @@ struct Index {
           .height(38)
           .borderRadius(19)
           .justifyContent(FlexAlign.Center)
-          .attributeModifier(new LiquidGlassModifier('#44262030', this.palette.lightColor, '#2EFFFFFF', 24, true, true))
+          .backgroundColor('#B3221D2C')
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+          .border({ width: 0.8, color: '#30FFFFFF' })
           .onClick(() => {
             if (this.account) {
               this.settingsOpen = true
@@ -1377,7 +1381,9 @@ struct Index {
           .height(38)
           .borderRadius(19)
           .justifyContent(FlexAlign.Center)
-          .attributeModifier(new LiquidGlassModifier('#44262030', this.palette.lightColor, '#2EFFFFFF', 24, true, true))
+          .backgroundColor('#B3221D2C')
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+          .border({ width: 0.8, color: '#30FFFFFF' })
           .onClick(() => {
             this.settingsOpen = true
           })
@@ -1450,7 +1456,10 @@ struct Index {
             .height(66)
             .padding({ left: 10, right: 10 })
             .borderRadius(16)
-            .attributeModifier(new LiquidGlassModifier(this.palette.glassTint, this.palette.lightColor, '#30FFFFFF', 28, true, true))
+            .backgroundColor(this.palette.glassTint)
+            .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK, adaptiveColor: AdaptiveColor.AVERAGE })
+            .border({ width: 0.9, color: '#36FFFFFF' })
+            .shadow({ radius: 18, color: '#55000000', offsetY: 6 })
             .onClick(() => {
               if (this.account) {
                 this.openDailyPlaylist()
@@ -1601,7 +1610,9 @@ struct Index {
           .height(38)
           .borderRadius(19)
           .justifyContent(FlexAlign.Center)
-          .attributeModifier(new LiquidGlassModifier('#4A1C1924', this.palette.lightColor, '#30FFFFFF', 26, true, true))
+          .backgroundColor('#BF1C1924')
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+          .border({ width: 0.8, color: '#34FFFFFF' })
           .onClick(() => { this.closePlaylist() })
 
           Text(detail.name)
@@ -1660,7 +1671,9 @@ struct Index {
             .height(42)
             .padding({ left: 20, right: 20 })
             .borderRadius(21)
-            .attributeModifier(new LiquidGlassModifier('#4A231E2C', this.palette.lightColor, '#30FFFFFF', 24, true, true))
+            .backgroundColor('#B8231E2C')
+            .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+            .border({ width: 0.8, color: '#34FFFFFF' })
             .onClick(() => { this.playFromList(detail.tracks, 0, true) })
           }
           .padding({ top: 4 })
@@ -1708,7 +1721,9 @@ struct Index {
           .height(38)
           .borderRadius(19)
           .justifyContent(FlexAlign.Center)
-          .attributeModifier(new LiquidGlassModifier('#4A1C1924', this.palette.lightColor, '#30FFFFFF', 26, true, true))
+          .backgroundColor('#BF1C1924')
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+          .border({ width: 0.8, color: '#34FFFFFF' })
           .onClick(() => { this.closeArtist() })
 
           Text(detail.name)
@@ -1763,7 +1778,9 @@ struct Index {
             .height(42)
             .padding({ left: 18, right: 18 })
             .borderRadius(21)
-            .attributeModifier(new LiquidGlassModifier('#4A231E2C', this.palette.lightColor, '#30FFFFFF', 24, true, true))
+            .backgroundColor('#B8231E2C')
+            .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+            .border({ width: 0.8, color: '#34FFFFFF' })
             .onClick(() => { this.playFromList(detail.songs, 0, true) })
           }
         }
@@ -1857,7 +1874,9 @@ struct Index {
         .height(50)
         .padding({ left: 14, right: 8 })
         .borderRadius(25)
-        .attributeModifier(new LiquidGlassModifier('#4F241F2D', this.palette.lightColor, '#2EFFFFFF', 26, true, true))
+        .backgroundColor('#C4211D2B')
+        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+        .border({ width: 0.9, color: '#34FFFFFF' })
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
@@ -2376,7 +2395,10 @@ struct Index {
       .height(62)
       .borderRadius(20)
       .clip(true)
-      .attributeModifier(new LiquidGlassModifier(this.palette.glassTint, this.palette.lightColor, '#3EFFFFFF', 40, true, true))
+      .backgroundColor(this.palette.glassTint)
+      .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK, adaptiveColor: AdaptiveColor.AVERAGE })
+      .border({ width: 0.9, color: '#40FFFFFF' })
+      .shadow({ radius: 24, color: '#80000000', offsetY: 8 })
       .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 20 })))
     }
   }
@@ -2385,12 +2407,12 @@ struct Index {
   floatingGlassDock() {
     Stack({ alignContent: Alignment.Start }) {
       Row()
-        .width(`${100 / TABS.length}%`)
+        .width(this.tabPillWidth())
         .height(50)
         .borderRadius(25)
-        .backgroundColor('#28FFFFFF')
-        .border({ width: 0.8, color: '#38FFFFFF' })
-        .shadow({ radius: 14, color: this.palette.lightColor, offsetY: 2 })
+        .backgroundColor('#2BFFFFFF')
+        .border({ width: 0.8, color: '#3CFFFFFF' })
+        .shadow({ radius: 12, color: this.palette.lightColor, offsetY: 2 })
         .translate({ x: this.tabPillOffset() })
 
       Row() {
@@ -2422,7 +2444,10 @@ struct Index {
     .padding({ left: 6, right: 6 })
     .borderRadius(31)
     .clip(true)
-    .attributeModifier(new LiquidGlassModifier(this.palette.dockTint, this.palette.lightColor, '#3CFFFFFF', 44, true, true))
+    .backgroundColor(this.palette.dockTint)
+    .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK, adaptiveColor: AdaptiveColor.AVERAGE })
+    .border({ width: 0.9, color: '#3EFFFFFF' })
+    .shadow({ radius: 28, color: '#99000000', offsetY: 10 })
     .onAreaChange((_: Area, area: Area) => {
       const measured = Number(area.width)
       if (measured > 0) this.dockWidth = measured
@@ -2515,7 +2540,9 @@ struct Index {
             .height(38)
             .borderRadius(19)
             .justifyContent(FlexAlign.Center)
-            .attributeModifier(new LiquidGlassModifier('#421E1A28', this.palette.lightColor, '#30FFFFFF', 24, true, true))
+            .backgroundColor('#A61E1A28')
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+          .border({ width: 0.8, color: '#32FFFFFF' })
             .onClick(() => { this.setExpanded(false) })
           } else {
             Row().width(38).height(38)
@@ -2544,7 +2571,9 @@ struct Index {
           }
           .padding(4)
           .borderRadius(20)
-          .attributeModifier(new LiquidGlassModifier('#451F1A28', this.palette.lightColor, '#32FFFFFF', 28, true, true))
+          .backgroundColor('#B31F1A28')
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+          .border({ width: 0.8, color: '#34FFFFFF' })
 
           Blank()
 
@@ -2555,7 +2584,9 @@ struct Index {
           .height(38)
           .borderRadius(19)
           .justifyContent(FlexAlign.Center)
-          .attributeModifier(new LiquidGlassModifier('#421E1A28', this.palette.lightColor, '#30FFFFFF', 24, true, true))
+          .backgroundColor('#A61E1A28')
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+          .border({ width: 0.8, color: '#32FFFFFF' })
           .onClick(() => { this.openQueueSheet() })
         }
         .width('100%')
@@ -2638,7 +2669,9 @@ struct Index {
                 .height(40)
                 .borderRadius(20)
                 .justifyContent(FlexAlign.Center)
-                .attributeModifier(new LiquidGlassModifier('#38221D2B', this.palette.lightColor, '#2AFFFFFF', 22, true, true))
+                .backgroundColor('#99221D2B')
+                .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+                .border({ width: 0.8, color: '#2EFFFFFF' })
                 .onClick(() => {
                   if (this.song) this.downloadSongNow(this.song)
                 })
@@ -2654,7 +2687,9 @@ struct Index {
                 .height(40)
                 .borderRadius(20)
                 .justifyContent(FlexAlign.Center)
-                .attributeModifier(new LiquidGlassModifier('#38221D2B', this.palette.lightColor, '#2AFFFFFF', 22, true, true))
+                .backgroundColor('#99221D2B')
+                .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+                .border({ width: 0.8, color: '#2EFFFFFF' })
                 .onClick(() => {
                   if (this.song) this.toggleLike(this.song)
                 })
@@ -2713,7 +2748,9 @@ struct Index {
                 .padding({ left: 16, right: 16, top: 10, bottom: 10 })
                 .borderRadius(16)
                 .alignItems(HorizontalAlign.Start)
-                .attributeModifier(new LiquidGlassModifier('#3D201B29', this.palette.lightColor, '#28FFFFFF', 24, true, true))
+                .backgroundColor('#B31E1928')
+                .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+                .border({ width: 0.8, color: '#2EFFFFFF' })
                 .onClick(() => { this.setLyricsMode(true) })
               }
               .width('100%')
@@ -2953,7 +2990,7 @@ struct Index {
         Column()
           .width('100%')
           .height('100%')
-          .backgroundColor('#75000000')
+          .backgroundColor('#BF000000')
           .onClick(() => { this.closeQueueSheet() })
 
         Column({ space: 12 }) {
@@ -2996,7 +3033,10 @@ struct Index {
         .height('62%')
         .borderRadius({ topLeft: 28, topRight: 28 })
         .clip(true)
-        .attributeModifier(new LiquidGlassModifier(this.palette.dockTint, this.palette.lightColor, '#3EFFFFFF', 46, false, false))
+        .backgroundColor(this.palette.sheetTint)
+        .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: ThemeColorMode.DARK })
+        .border({ width: 0.9, color: '#38FFFFFF' })
+        .shadow({ radius: 34, color: '#AA000000', offsetY: -8 })
         .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
       }
     }
@@ -3012,7 +3052,7 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#88000000')
+        .backgroundColor('#C4000000')
         .onClick(() => { this.closeQrSheet() })
 
       Column({ space: 18 }) {
@@ -3065,7 +3105,10 @@ struct Index {
       .padding(24)
       .borderRadius(28)
       .clip(true)
-      .attributeModifier(new LiquidGlassModifier(this.palette.dockTint, this.palette.lightColor, '#40FFFFFF', 46, false, false))
+      .backgroundColor(this.palette.sheetTint)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: ThemeColorMode.DARK })
+      .border({ width: 0.9, color: '#3CFFFFFF' })
+      .shadow({ radius: 36, color: '#AA000000', offsetY: 12 })
     }
     .width('100%')
     .height('100%')
@@ -3079,21 +3122,24 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#80000000')
+        .backgroundColor('#C4000000')
         .onClick(() => { this.settingsOpen = false })
 
-      Scroll() {
-        Column({ space: 18 }) {
-          Row() {
-            Text('设置与账号')
-              .fontSize(20)
-              .fontWeight(FontWeight.Bold)
-              .fontColor('#FFFFFF')
-              .layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor(['#D8D2E2'])
-              .onClick(() => { this.settingsOpen = false })
-          }
-          .width('100%')
+      Column() {
+        Row() {
+          Text('设置与账号')
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor(['#D8D2E2'])
+            .onClick(() => { this.settingsOpen = false })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 20, bottom: 12 })
+
+        Scroll() {
+          Column({ space: 18 }) {
 
           // Account box
           Row({ space: 12 }) {
@@ -3231,13 +3277,18 @@ struct Index {
             .width('100%')
           }
         }
-        .padding({ left: 20, right: 20, top: 20, bottom: this.safeBottom + 24 })
+        .padding({ left: 20, right: 20, top: 4, bottom: this.safeBottom + 24 })
+        }
+        .scrollBar(BarState.Off)
       }
       .width('100%')
-      .constraintSize({ maxHeight: '76%' })
+      .constraintSize({ maxHeight: '78%' })
       .borderRadius({ topLeft: 28, topRight: 28 })
       .clip(true)
-      .attributeModifier(new LiquidGlassModifier(this.palette.dockTint, this.palette.lightColor, '#40FFFFFF', 46, false, false))
+      .backgroundColor(this.palette.sheetTint)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: ThemeColorMode.DARK })
+      .border({ width: 0.9, color: '#38FFFFFF' })
+      .shadow({ radius: 36, color: '#AA000000', offsetY: -8 })
       .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
     }
     .width('100%')
@@ -3273,6 +3324,16 @@ struct Index {
       }
       .width('100%')
       .height('100%')
+
+      // Soft dark bottom scrim so cards scrolling behind the floating glass dock never clash
+      Column()
+        .width('100%')
+        .height((!this.wide && this.song !== null ? 196 : 126) + this.safeBottom)
+        .linearGradient({
+          angle: 180,
+          colors: [['#000B0A0E', 0], ['#CC0B0A0E', 0.58], ['#F50B0A0E', 1]]
+        })
+        .hitTestBehavior(HitTestMode.None)
 
       Column({ space: 10 }) {
         if (!this.wide && this.song !== null) {
@@ -3335,7 +3396,10 @@ struct Index {
           .padding({ left: 16, right: 16, top: 9, bottom: 9 })
           .borderRadius(20)
           .margin({ top: this.safeTop + 10 })
-          .attributeModifier(new LiquidGlassModifier('#7A1A1522', this.palette.lightColor, '#3CFFFFFF', 30, false, true))
+          .backgroundColor('#DF181520')
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+          .border({ width: 0.9, color: '#3CFFFFFF' })
+          .shadow({ radius: 18, color: '#80000000', offsetY: 6 })
           .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -12 })))
       }
     }

@@ -767,6 +767,14 @@ private fun MainBrowser(
       else -> LibraryTab(model, accent, bottomPad)
     }
 
+    Box(
+      Modifier
+        .align(Alignment.BottomCenter)
+        .fillMaxWidth()
+        .height(if (!wide && model.currentSong != null) 204.dp else 132.dp)
+        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC0B0A0E), Color(0xF50B0A0E))))
+    )
+
     Column(
       Modifier
         .align(Alignment.BottomCenter)

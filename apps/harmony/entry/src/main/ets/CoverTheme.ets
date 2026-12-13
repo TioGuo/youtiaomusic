@@ -9,6 +9,7 @@ export interface CoverPalette {
   glowMid: string
   glassTint: string
   dockTint: string
+  sheetTint: string
   lightColor: string
 }
 
@@ -16,8 +17,9 @@ export const DEFAULT_PALETTE: CoverPalette = {
   accent: '#FF9EAD',
   glowTop: '#4A2438',
   glowMid: '#21121C',
-  glassTint: '#5A2C1D28',
-  dockTint: '#7A1A151D',
+  glassTint: '#CC231A26',
+  dockTint: '#D817131D',
+  sheetTint: '#EB16121C',
   lightColor: '#66FF9EAD'
 }
 
@@ -45,12 +47,10 @@ function buildPaletteFromRgb(red: number, green: number, blue: number): CoverPal
   const minC = Math.min(red, green, blue)
   const spread = maxC - minC
 
-  // Keep monochrome or very dim covers refined with warm rose-plum highlights.
   if (spread < 18 && maxC < 52) {
     return DEFAULT_PALETTE
   }
 
-  // Boost saturation and luminance gently for high-contrast dark glass accent.
   const avg = (red + green + blue) / 3
   const satBoost = spread < 40 ? 1.35 : 1.2
   let ar = avg + (red - avg) * satBoost
@@ -67,7 +67,6 @@ function buildPaletteFromRgb(red: number, green: number, blue: number): CoverPal
   ag = ag * 0.82 + 255 * 0.18
   ab = ab * 0.82 + 255 * 0.18
 
-  // Deep atmospheric tones for background aurora & liquid glass tint.
   const topScale = 0.42
   const midScale = 0.2
   const gr = red * topScale + 16
@@ -82,8 +81,9 @@ function buildPaletteFromRgb(red: number, green: number, blue: number): CoverPal
     accent: rgbHex(ar, ag, ab),
     glowTop: rgbHex(gr, gg, gb),
     glowMid: rgbHex(mr, mg, mb),
-    glassTint: argbHex(102, gr * 0.85, gg * 0.85, gb * 0.85),
-    dockTint: argbHex(132, mr * 0.9, mg * 0.9, mb * 0.9),
+    glassTint: argbHex(206, gr * 0.65, gg * 0.65, gb * 0.65),
+    dockTint: argbHex(218, mr * 0.8, mg * 0.8, mb * 0.8),
+    sheetTint: argbHex(238, mr * 0.72, mg * 0.72, mb * 0.72),
     lightColor: argbHex(110, ar, ag, ab)
   }
 }
