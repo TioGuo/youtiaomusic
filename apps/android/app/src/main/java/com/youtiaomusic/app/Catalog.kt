@@ -519,7 +519,7 @@ object Catalog {
       body = fallback.optJSONObject("result") ?: fallback.optJSONObject("playlist") ?: body
     }
     val arr = body?.optJSONArray("tracks") ?: JSONArray()
-    val byId = LinkedHashMap<Long, Song>()
+    val byId = LinkedHashMap<String, Song>()
     val initialTracks = mutableListOf<Song>()
     for (i in 0 until arr.length()) {
       val song = arr.optJSONObject(i)?.let { parseSong(it) } ?: continue
@@ -531,11 +531,11 @@ object Catalog {
       val orderedIds = (0 until rawIds.length().coerceAtMost(600)).mapNotNull { idx ->
         rawIds.optJSONObject(idx)?.optLong("id", 0L)?.takeIf { it > 0L }
       }
-      val missing = orderedIds.filter { !byId.containsKey(it) }
+      val missing = orderedIds.filter { !byId.containsKey(it.toString()) }
       if (missing.isNotEmpty()) {
         for (song in fetchSongsByIds(missing)) byId[song.id] = song
       }
-      val merged = orderedIds.mapNotNull { byId[it] }
+      val merged = orderedIds.mapNotNull { byId[it.toString()] }
       if (merged.size > initialTracks.size) merged else initialTracks
     } else {
       initialTracks
