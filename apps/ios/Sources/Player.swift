@@ -415,14 +415,18 @@ final class Player: ObservableObject {
     }
   }
 
+  func openVirtualPlaylist(id: Int64, name: String, description: String, tracks: [Song]) {
+    activeArtist = nil
+    playlistLoading = false
+    activePlaylist = PlaylistDetail(id: id, name: name, cover: tracks.first?.cover, description: description, tracks: tracks)
+  }
+
   func openDailyPlaylist() {
     guard !dailySongs.isEmpty else {
       showBanner("暂无每日推荐")
       return
     }
-    activeArtist = nil
-    playlistLoading = false
-    activePlaylist = PlaylistDetail(id: -100, name: "每日歌曲推荐", cover: dailySongs.first?.cover, description: "根据你的音乐口味每日更新", tracks: dailySongs)
+    openVirtualPlaylist(id: -100, name: "每日歌曲推荐", description: "根据你的音乐口味每日更新", tracks: dailySongs)
   }
 
   func openArtist(id: Int64, fallbackName: String = "艺人主页", fallbackCover: URL? = nil) {

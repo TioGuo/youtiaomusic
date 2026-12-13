@@ -671,25 +671,52 @@ struct Index {
     }
   }
 
+  private likedPlaylistSummary(): PlaylistSummary | null {
+    for (let i = 0; i < this.userPlaylists.length; i++) {
+      if (this.userPlaylists[i].group === 'liked') return this.userPlaylists[i]
+    }
+    return null
+  }
+
+  private createdPlaylists(): PlaylistSummary[] {
+    const out: PlaylistSummary[] = []
+    for (let i = 0; i < this.userPlaylists.length; i++) {
+      if (this.userPlaylists[i].group === 'created') out.push(this.userPlaylists[i])
+    }
+    return out
+  }
+
+  private savedPlaylists(): PlaylistSummary[] {
+    const out: PlaylistSummary[] = []
+    for (let i = 0; i < this.userPlaylists.length; i++) {
+      if (this.userPlaylists[i].group === 'saved') out.push(this.userPlaylists[i])
+    }
+    return out
+  }
+
+  private openVirtualPlaylist(id: number, name: string, description: string, tracks: Song[]): void {
+    this.activeArtist = null
+    this.playlistLoading = false
+    this.playlistError = tracks.length === 0 ? '这里还没有歌曲' : ''
+    this.getUIContext().animateTo({
+      curve: curves.interpolatingSpring(0, 1, 240, 26)
+    }, () => {
+      this.activePlaylist = {
+        id: id,
+        name: name,
+        cover: tracks.length > 0 ? mediaUrl(tracks[0].al.picUrl, 500) : '',
+        description: description,
+        tracks: tracks
+      }
+    })
+  }
+
   private openDailyPlaylist(): void {
     if (this.dailySongs.length === 0) {
       this.showBanner('暂无每日推荐歌曲')
       return
     }
-    this.activeArtist = null
-    this.playlistLoading = false
-    this.playlistError = ''
-    this.getUIContext().animateTo({
-      curve: curves.interpolatingSpring(0, 1, 240, 26)
-    }, () => {
-      this.activePlaylist = {
-        id: -100,
-        name: '每日歌曲推荐',
-        cover: mediaUrl(this.dailySongs[0].al.picUrl, 500),
-        description: '根据你的音乐口味每日更新',
-        tracks: this.dailySongs
-      }
-    })
+    this.openVirtualPlaylist(-100, '每日歌曲推荐', '根据你的音乐口味每日更新', this.dailySongs)
   }
 
   private closePlaylist(): void {
@@ -2234,212 +2261,313 @@ struct Index {
       .onClick(() => { this.switchSearchKind(kind) })
   }
 
-  // --- Library Tab ---
+  // --- Library Tab (Desktop & Spotify Playlist-Style Layout) ---
+
+  @Builder
+  libraryPlaylistRow(pl: PlaylistSummary) {
+    Row({ space: 12 }) {
+      Image(pl.cover)
+        .width(56)
+        .height(56)
+        .borderRadius(12)
+        .objectFit(ImageFit.Cover)
+        .backgroundColor('#231F2B')
+      Column({ space: 3 }) {
+        Text(pl.name)
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(pl.subtitle)
+          .fontSize(12)
+          .fontColor('#9B95A6')
+          .maxLines(1)
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(18).fontColor(['#8A8497'])
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .borderRadius(16)
+    .backgroundColor('#16FFFFFF')
+    .border({ width: 0.6, color: '#1AFFFFFF' })
+    .onClick(() => { this.openPlaylist(pl) })
+  }
 
   @Builder
   libraryTab() {
-    Column({ space: 14 }) {
-      Row() {
-        Text('音乐库')
-          .fontSize(28)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#FFFFFF')
+    Scroll() {
+      Column({ space: 18 }) {
+        // Header with User Avatar + Title
+        Row({ space: 12 }) {
+          if (this.account && this.account.avatar) {
+            Image(this.account.avatar)
+              .width(38)
+              .height(38)
+              .borderRadius(19)
+              .objectFit(ImageFit.Cover)
+              .onClick(() => { this.settingsOpen = true })
+          } else {
+            Image($r('app.media.icon'))
+              .width(36)
+              .height(36)
+              .borderRadius(10)
+              .onClick(() => { this.openQrSheet() })
+          }
+
+          Column({ space: 2 }) {
+            Text('音乐库')
+              .fontSize(26)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+            Text(this.account ? `${this.account.nickname} · ${this.userPlaylists.length} 个歌单` : '点击登录同步个人歌单与红心')
+              .fontSize(12)
+              .fontColor('#A8A2B3')
+          }
+          .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
 
-        if (!this.account) {
-          Text('扫码登录')
-            .fontSize(13)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.palette.accent)
-            .onClick(() => { this.openQrSheet() })
+          if (!this.account) {
+            Text('登录')
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#141018')
+              .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+              .borderRadius(16)
+              .backgroundColor(this.palette.accent)
+              .onClick(() => { this.openQrSheet() })
+          }
         }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: this.safeTop + 12 })
+        .width('100%')
+        .padding({ left: 16, right: 16, top: this.safeTop + 12 })
 
-      Scroll() {
-        Row({ space: 8 }) {
-          this.libraryChip(`队列 (${this.queue.length})`, 0)
-          this.libraryChip(`歌单 (${this.userPlaylists.length})`, 1)
-          this.libraryChip(`红心 (${this.likedSongs.length})`, 2)
-          this.libraryChip(`最近 (${this.recentTracks.length})`, 3)
-          this.libraryChip(`下载 (${this.downloads.length})`, 4)
+        // Pinned Core Collections (Matching Desktop Sidebar!)
+        Column({ space: 10 }) {
+          // 1. 我喜欢的音乐 + 一键心动模式
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              if (this.likedPlaylistSummary() !== null && this.likedPlaylistSummary()!.cover) {
+                Image(this.likedPlaylistSummary()!.cover)
+                  .width(58)
+                  .height(58)
+                  .borderRadius(14)
+                  .objectFit(ImageFit.Cover)
+                Column()
+                  .width(58)
+                  .height(58)
+                  .borderRadius(14)
+                  .backgroundColor('#55000000')
+              } else {
+                Column()
+                  .width(58)
+                  .height(58)
+                  .borderRadius(14)
+                  .linearGradient({
+                    angle: 135,
+                    colors: [[this.palette.accent, 0], ['#6E2D4C', 1]]
+                  })
+              }
+              SymbolGlyph($r('sys.symbol.heart_fill')).fontSize(24).fontColor(['#FFFFFF'])
+            }
+
+            Column({ space: 3 }) {
+              Text('我喜欢的音乐')
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+              Text(
+                this.likedPlaylistSummary() !== null
+                  ? this.likedPlaylistSummary()!.subtitle
+                  : `${this.likedSongs.length} 首本机红心`
+              )
+                .fontSize(12)
+                .fontColor('#B8B2C4')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.waveform_path_ecg_heart'))
+                .fontSize(16)
+                .fontColor([this.heartbeatActive ? '#141018' : this.palette.accent])
+              Text('心动')
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.heartbeatActive ? '#141018' : '#FFFFFF')
+            }
+            .padding({ left: 11, right: 11, top: 7, bottom: 7 })
+            .borderRadius(16)
+            .backgroundColor(this.heartbeatActive ? this.palette.accent : '#26FFFFFF')
+            .onClick(() => { this.startHeartbeatMode() })
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .borderRadius(18)
+          .backgroundColor(this.palette.glassTint)
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
+          .border({ width: 0.8, color: '#30FFFFFF' })
+          .onClick(() => {
+            const cloudLiked = this.likedPlaylistSummary()
+            if (cloudLiked !== null) {
+              this.openPlaylist(cloudLiked)
+            } else {
+              this.openVirtualPlaylist(-101, '我喜欢的音乐', '本机收藏的红心歌曲', this.likedSongs)
+            }
+          })
+
+          // 2. 最近播放
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              if (this.recentTracks.length > 0) {
+                Image(mediaUrl(this.recentTracks[0].al.picUrl, 160))
+                  .width(54)
+                  .height(54)
+                  .borderRadius(12)
+                  .objectFit(ImageFit.Cover)
+                Column().width(54).height(54).borderRadius(12).backgroundColor('#48000000')
+              } else {
+                Column().width(54).height(54).borderRadius(12).backgroundColor('#242030')
+              }
+              SymbolGlyph($r('sys.symbol.worldclock_fill_1')).fontSize(22).fontColor([this.palette.accent])
+            }
+            Column({ space: 3 }) {
+              Text('最近播放').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+              Text(`${this.recentTracks.length} 首歌曲 · 本机最近记录`).fontSize(12).fontColor('#9B95A6')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(18).fontColor(['#8A8497'])
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor('#16FFFFFF')
+          .onClick(() => {
+            this.openVirtualPlaylist(-102, '最近播放', '按最近播放时间排序（最多保留 100 首）', this.recentTracks)
+          })
+
+          // 3. 离线下载
+          Row({ space: 12 }) {
+            Column() {
+              SymbolGlyph($r('sys.symbol.download')).fontSize(22).fontColor(['#5EDB99'])
+            }
+            .width(54)
+            .height(54)
+            .borderRadius(12)
+            .backgroundColor('#1D362B')
+            .justifyContent(FlexAlign.Center)
+
+            Column({ space: 3 }) {
+              Text('离线下载').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+              Text(`${this.downloads.length} 首已保存到本机`).fontSize(12).fontColor('#9B95A6')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(18).fontColor(['#8A8497'])
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor('#16FFFFFF')
+          .onClick(() => {
+            const dlSongs: Song[] = []
+            for (let i = 0; i < this.downloads.length; i++) dlSongs.push(this.downloads[i].song)
+            this.openVirtualPlaylist(-103, '离线下载', '已下载到本机的离线曲目', dlSongs)
+          })
+
+          // 4. 当前播放队列
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              if (this.song !== null) {
+                Image(mediaUrl(this.song.al.picUrl, 160))
+                  .width(54)
+                  .height(54)
+                  .borderRadius(12)
+                  .objectFit(ImageFit.Cover)
+                Column().width(54).height(54).borderRadius(12).backgroundColor('#48000000')
+              } else {
+                Column().width(54).height(54).borderRadius(12).backgroundColor('#242030')
+              }
+              SymbolGlyph($r('sys.symbol.list_bullet')).fontSize(22).fontColor(['#FFFFFF'])
+            }
+            Column({ space: 3 }) {
+              Text('当前播放队列').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+              Text(this.queue.length > 0 ? `${this.queue.length} 首待播曲目` : '队列为空').fontSize(12).fontColor('#9B95A6')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(18).fontColor(['#8A8497'])
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor('#16FFFFFF')
+          .onClick(() => {
+            this.openVirtualPlaylist(-104, '当前播放队列', '点按任意曲目立即切歌', this.queue)
+          })
         }
+        .width('100%')
         .padding({ left: 16, right: 16 })
-      }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
 
-      if (this.librarySegment === 0) {
-        if (this.queue.length === 0) {
-          this.emptyHint('播放队列为空', '去首页或搜索页点一首歌开始听吧')
-        } else {
-          List({ space: 2 }) {
-            ForEach(this.queue, (song: Song, idx: number) => {
-              ListItem() {
-                this.trackRow(song, idx, this.queue, true)
-              }
-            }, (song: Song, idx: number) => 'q-' + idx + '-' + song.id)
+        // Created Playlists Section
+        if (this.createdPlaylists().length > 0) {
+          Column({ space: 10 }) {
+            Text(`创建的歌单 (${this.createdPlaylists().length})`)
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .width('100%')
+            ForEach(this.createdPlaylists(), (pl: PlaylistSummary) => {
+              this.libraryPlaylistRow(pl)
+            }, (pl: PlaylistSummary) => 'cpl-' + pl.id)
           }
-          .layoutWeight(1)
-          .padding({ left: 8, right: 8, bottom: this.bottomListPadding() })
-          .scrollBar(BarState.Off)
+          .width('100%')
+          .padding({ left: 16, right: 16 })
         }
-      } else if (this.librarySegment === 1) {
+
+        // Saved Playlists Section
+        if (this.savedPlaylists().length > 0) {
+          Column({ space: 10 }) {
+            Text(`收藏的歌单 (${this.savedPlaylists().length})`)
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .width('100%')
+            ForEach(this.savedPlaylists(), (pl: PlaylistSummary) => {
+              this.libraryPlaylistRow(pl)
+            }, (pl: PlaylistSummary) => 'spl-' + pl.id)
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16 })
+        }
+
         if (!this.account) {
-          this.emptyHint('登录网易云查看个人歌单', '点击右上角「扫码登录」即可同步收藏与自建歌单')
-        } else if (this.userPlaylists.length === 0) {
-          this.emptyHint('暂无个人歌单', '稍后下拉或重新登录刷新')
-        } else {
-          List({ space: 6 }) {
-            ForEach(this.userPlaylists, (pl: PlaylistSummary) => {
-              ListItem() {
-                Row({ space: 12 }) {
-                  Image(pl.cover)
-                    .width(54)
-                    .height(54)
-                    .borderRadius(12)
-                    .objectFit(ImageFit.Cover)
-                    .backgroundColor('#231F2B')
-                  Column({ space: 3 }) {
-                    Text(pl.name)
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor('#FFFFFF')
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(pl.subtitle).fontSize(12).fontColor('#9B95A6')
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-                  SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(18).fontColor(['#8A8497'])
-                }
-                .width('100%')
-                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                .borderRadius(14)
-                .backgroundColor('#14FFFFFF')
-                .onClick(() => { this.openPlaylist(pl) })
-              }
-            }, (pl: PlaylistSummary) => 'upl-' + pl.id)
+          Column({ space: 10 }) {
+            Text('登录网易云音乐同步个人歌单')
+              .fontSize(14)
+              .fontColor('#C6C0D2')
+            Button('立即登录')
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#141018')
+              .backgroundColor(this.palette.accent)
+              .borderRadius(20)
+              .padding({ left: 24, right: 24, top: 8, bottom: 8 })
+              .onClick(() => { this.openQrSheet() })
           }
-          .layoutWeight(1)
-          .padding({ left: 12, right: 12, bottom: this.bottomListPadding() })
-          .scrollBar(BarState.Off)
-        }
-      } else if (this.librarySegment === 2) {
-        if (this.likedSongs.length === 0) {
-          this.emptyHint('还没有喜欢的歌曲', '点击歌曲右侧爱心收藏，登录后自动同步网易云')
-        } else {
-          List({ space: 2 }) {
-            ForEach(this.likedSongs, (song: Song, idx: number) => {
-              ListItem() {
-                this.trackRow(song, idx, this.likedSongs, false)
-              }
-            }, (song: Song) => 'like-' + song.id)
-          }
-          .layoutWeight(1)
-          .padding({ left: 8, right: 8, bottom: this.bottomListPadding() })
-          .scrollBar(BarState.Off)
-        }
-      } else if (this.librarySegment === 3) {
-        if (this.recentTracks.length === 0) {
-          this.emptyHint('还没有播放记录', '你听过的最近 100 首歌会保存在本机')
-        } else {
-          List({ space: 2 }) {
-            ForEach(this.recentTracks, (song: Song, idx: number) => {
-              ListItem() {
-                this.trackRow(song, idx, this.recentTracks, false)
-              }
-            }, (song: Song) => 'rec-' + song.id)
-          }
-          .layoutWeight(1)
-          .padding({ left: 8, right: 8, bottom: this.bottomListPadding() })
-          .scrollBar(BarState.Off)
-        }
-      } else {
-        if (this.downloads.length === 0) {
-          this.emptyHint('还没有离线下载', '在全屏播放页点下载按钮即可离线保存')
-        } else {
-          List({ space: 6 }) {
-            ForEach(this.downloads, (item: DownloadedItem, idx: number) => {
-              ListItem() {
-                Row({ space: 12 }) {
-                  Image(mediaUrl(item.song.al.picUrl, 160))
-                    .width(50)
-                    .height(50)
-                    .borderRadius(10)
-                    .objectFit(ImageFit.Cover)
-                  Column({ space: 3 }) {
-                    Text(item.song.name)
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.song?.id === item.song.id ? this.palette.accent : '#FFFFFF')
-                      .maxLines(1)
-                    Text(`${artistText(item.song)} · ${qualityLabel(item.quality)} ${formatSize(item.sizeBytes)}`)
-                      .fontSize(12)
-                      .fontColor('#9B95A6')
-                      .maxLines(1)
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-
-                  Column() {
-                    SymbolGlyph($r('sys.symbol.trash')).fontSize(18).fontColor(['#B88B98'])
-                  }
-                  .width(36)
-                  .height(36)
-                  .justifyContent(FlexAlign.Center)
-                  .onClick(() => { this.deleteDownload(item) })
-                }
-                .width('100%')
-                .padding({ left: 10, right: 8, top: 7, bottom: 7 })
-                .borderRadius(14)
-                .backgroundColor('#14FFFFFF')
-                .onClick(() => {
-                  const songs: Song[] = []
-                  for (let i = 0; i < this.downloads.length; i++) songs.push(this.downloads[i].song)
-                  this.playFromList(songs, idx, false)
-                })
-              }
-            }, (item: DownloadedItem) => 'dl-' + item.song.id)
-          }
-          .layoutWeight(1)
-          .padding({ left: 10, right: 10, bottom: this.bottomListPadding() })
-          .scrollBar(BarState.Off)
+          .width('100%')
+          .padding({ top: 12, bottom: 12 })
         }
       }
+      .padding({ bottom: this.bottomListPadding() })
     }
     .width('100%')
     .height('100%')
-  }
-
-  @Builder
-  libraryChip(label: string, idx: number) {
-    Text(label)
-      .fontSize(13)
-      .fontWeight(this.librarySegment === idx ? FontWeight.Bold : FontWeight.Medium)
-      .fontColor(this.librarySegment === idx ? '#141018' : '#ECE8F3')
-      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-      .borderRadius(20)
-      .backgroundColor(this.librarySegment === idx ? this.palette.accent : '#20FFFFFF')
-      .onClick(() => {
-        this.getUIContext().animateTo({ curve: curves.interpolatingSpring(0, 1, 260, 26) }, () => {
-          this.librarySegment = idx
-        })
-      })
-  }
-
-  @Builder
-  emptyHint(title: string, subtitle: string) {
-    Column({ space: 10 }) {
-      SymbolGlyph($r('sys.symbol.music_note_list')).fontSize(42).fontColor(['#55FFFFFF'])
-      Text(title).fontSize(17).fontWeight(FontWeight.Bold).fontColor('#EAE6F2')
-      Text(subtitle).fontSize(13).fontColor('#9A94A6').textAlign(TextAlign.Center).padding({ left: 28, right: 28 })
-    }
-    .width('100%')
-    .layoutWeight(1)
-    .justifyContent(FlexAlign.Center)
-    .padding({ bottom: 120 })
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
   }
 
   // --- Floating Mini-Player & Glass Dock ---
@@ -2455,7 +2583,6 @@ struct Index {
             .borderRadius(10)
             .objectFit(ImageFit.Cover)
             .backgroundColor('#25202E')
-            .geometryTransition('player-cover')
             .shadow({ radius: 10, color: '#55000000', offsetY: 3 })
 
           Column({ space: 2 }) {
