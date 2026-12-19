@@ -31,6 +31,7 @@ async function readUpTo(fd: number, limit: number): Promise<ArrayBuffer> {
 
 export async function audioScript(controller: webview.WebviewController, data: ArrayBuffer, rate: number,
   command: string, active: () => boolean): Promise<string> {
+  if (data.byteLength <= 0) throw new Error('没有采集到声音')
   let ready = false
   for (let i = 0; i < 120 && active(); i++) {
     try {
@@ -46,12 +47,16 @@ export async function audioScript(controller: webview.WebviewController, data: A
   }
   if (!ready) throw new Error('音频引擎未就绪')
   const encoder = new util.Base64Helper()
+  const chunkBytes = 32768
   await controller.runJavaScript('chunks = []; answer = ""')
-  for (let offset = 0; offset < data.byteLength; offset += 192000) {
+  for (let offset = 0; offset < data.byteLength; offset += chunkBytes) {
     if (!active()) throw new Error('已取消')
-    const b64 = encoder.encodeToStringSync(new Uint8Array(data, offset, Math.min(192000, data.byteLength - offset)))
+    const len = Math.min(chunkBytes, data.byteLength - offset)
+    const b64 = encoder.encodeToStringSync(new Uint8Array(data, offset, len))
     await controller.runJavaScript("appendAudio('" + b64 + "')")
+    await wait(0)
   }
+  if (!active()) throw new Error('已取消')
   await controller.runJavaScript(command + '(' + rate + ')')
   for (let i = 0; i < 200 && active(); i++) {
     await wait(80)
@@ -70,10 +75,10 @@ export async function recognitionInput(context: common.UIAbilityContext, source:
     if (!files.length) throw new Error('未选择文件')
     const file = await fileIo.open(files[0], fileIo.OpenMode.READ_ONLY)
     try {
-      const size = Math.min(fileIo.statSync(file.fd).size, 12 * 1024 * 1024)
+      const size = Math.min(fileIo.statSync(file.fd).size, 6 * 1024 * 1024)
       return await readUpTo(file.fd, size)
     } finally {
-      fileIo.closeSync(file.fd)
+      try { fileIo.closeSync(file.fd) } catch {}
     }
   }
   if (source === '系统声音') {
@@ -89,7 +94,7 @@ export async function recognitionInput(context: common.UIAbilityContext, source:
     } finally {
       bytes = capture.stop()
     }
-    if (state !== 1) throw new Error('未授权或未采集到系统声音')
+    if (state !== 1 || bytes.byteLength < 48000 * 2 * 2) throw new Error('未授权或未采集到系统声音')
     return bytes
   }
   const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(context, ['ohos.permission.MICROPHONE'])
@@ -105,17 +110,27 @@ export async function recognitionInput(context: common.UIAbilityContext, source:
   })
   const pcm = new Uint8Array(12 * 48000 * 2)
   let pos = 0
+  let accepting = true
+  const onData = (buffer: ArrayBuffer): void => {
+    if (!accepting || pos >= pcm.length || buffer.byteLength <= 0) return
+    const n = Math.min(buffer.byteLength, pcm.length - pos)
+    if (n <= 0) return
+    pcm.set(new Uint8Array(buffer, 0, n), pos)
+    pos += n
+  }
   try {
-    mic.on('readData', (buffer: ArrayBuffer) => {
-      const n = Math.min(buffer.byteLength, pcm.length - pos)
-      pcm.set(new Uint8Array(buffer, 0, n), pos)
-      pos += n
-    })
+    mic.on('readData', onData)
     await mic.start()
     for (let i = 0; i < 160 && pos < pcm.length && active(); i++) await wait(100)
-    await mic.stop()
+    accepting = false
+    try { mic.off('readData') } catch {}
+    try {
+      if (mic.state === audio.AudioState.STATE_RUNNING) await mic.stop()
+    } catch {}
     return pcm.buffer.slice(0, pos) as ArrayBuffer
   } finally {
-    await mic.release()
+    accepting = false
+    try { mic.off('readData') } catch {}
+    try { await mic.release() } catch {}
   }
 }

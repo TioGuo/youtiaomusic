@@ -162,8 +162,6 @@ export struct HomeTabView {
                 }
                 Text('取消').fontSize(14).fontColor(this.colors.textSecondary).onClick(() => { this.onCancelRecognize() })
               }
-              Web({ src: $rawfile('fingerprint.html'), controller: this.fingerprintController })
-                .javaScriptAccess(true).width(1).height(1).opacity(0)
             }.padding({ top: 14 })
           }
         }

@@ -3185,9 +3185,12 @@ struct Index {
         this.qualityPickerOverlay()
       }
 
+      Web({ src: $rawfile('fingerprint.html'), controller: this.fingerprint })
+        .javaScriptAccess(true).width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)
+
       if (this.autoMix) {
         Web({ src: $rawfile('fingerprint.html'), controller: this.mixWeb })
-          .javaScriptAccess(true).width(1).height(1).opacity(0)
+          .javaScriptAccess(true).width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)
       }
       if (this.statusBanner) {
         Text(this.statusBanner)
