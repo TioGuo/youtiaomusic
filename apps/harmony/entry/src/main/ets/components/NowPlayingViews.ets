@@ -14,12 +14,35 @@ import { DARK_THEME_COLORS, ThemeColors } from '../ThemeTokens'
 import { PlayMode, SongListDataSource } from '../UiModels'
 import { TrackRowView } from './TrackComponents'
 
+function clampUnit(value: number): number {
+  if (value <= 0) return 0
+  if (value >= 1) return 1
+  return value
+}
+
 function computeWordProgress(smoothElapsedMs: number, word: LyricWord): number {
   const dur = Math.max(word.endMs - word.startMs, 140)
-  const raw = (smoothElapsedMs - word.startMs) / dur
-  if (raw <= 0) return 0
-  if (raw >= 1) return 1
-  return raw
+  return clampUnit((smoothElapsedMs - word.startMs) / dur)
+}
+
+interface InterludeWindow {
+  startMs: number
+  endMs: number
+}
+
+function postInterludeWindow(line: LyricLine, nextLineTimeMs: number): InterludeWindow | null {
+  if (nextLineTimeMs <= line.timeMs) return null
+  const hasRealEnd = line.words.length > 0 || (line.endMs > line.timeMs && line.endMs < nextLineTimeMs - 300)
+  let singEndMs: number
+  if (hasRealEnd) {
+    const lastWordEnd = line.words.length > 0 ? line.words[line.words.length - 1].endMs : line.endMs
+    singEndMs = Math.max(line.endMs, lastWordEnd)
+  } else {
+    singEndMs = line.timeMs + Math.min(5200, Math.max(2200, line.text.length * 250))
+  }
+  const gapMs = nextLineTimeMs - singEndMs
+  if (gapMs < 4000) return null
+  return { startMs: singEndMs + 200, endMs: nextLineTimeMs - 140 }
 }
 
 @Component
@@ -27,6 +50,7 @@ export struct LyricRowView {
   @Prop line: LyricLine = { timeMs: 0, endMs: 0, text: '', translation: '', romanization: '', agent: 'v1', words: [] }
   @Prop index: number = 0
   @Prop activeIndex: number = -1
+  @Prop nextLineTimeMs: number = -1
   @Prop smoothElapsedMs: number = 0
   @Prop isLandscapePhone: boolean = false
   @Prop showTranslation: boolean = true
@@ -39,8 +63,74 @@ export struct LyricRowView {
     return computeWordProgress(this.smoothElapsedMs, word)
   }
 
+  private introProgress(): number {
+    if (this.index !== 0 || this.activeIndex !== -1 || this.line.timeMs < 4500) return -1
+    const startMs = 300
+    const endMs = this.line.timeMs - 140
+    if (this.smoothElapsedMs < startMs || this.smoothElapsedMs >= endMs) return -1
+    return clampUnit((this.smoothElapsedMs - startMs) / Math.max(endMs - startMs, 1))
+  }
+
+  private postProgress(): number {
+    if (this.index !== this.activeIndex || this.nextLineTimeMs <= 0) return -1
+    const win = postInterludeWindow(this.line, this.nextLineTimeMs)
+    if (!win) return -1
+    if (this.smoothElapsedMs < win.startMs || this.smoothElapsedMs >= win.endMs) return -1
+    return clampUnit((this.smoothElapsedMs - win.startMs) / Math.max(win.endMs - win.startMs, 1))
+  }
+
+  private dotFill(progress: number, dotIndex: number): number {
+    return clampUnit((progress - dotIndex / 3) * 3)
+  }
+
+  private dotFadeEnvelope(progress: number): number {
+    if (progress < 0) return 0
+    const fadeIn = clampUnit(progress / 0.08)
+    const fadeOut = progress > 0.90 ? clampUnit((1 - progress) / 0.10) : 1
+    return fadeIn * fadeOut
+  }
+
+  @Builder
+  private interludeDots(progress: number) {
+    Row({ space: 9 }) {
+      ForEach([0, 1, 2], (dotIdx: number) => {
+        Column()
+          .width(this.isLandscapePhone ? 8 : 9)
+          .height(this.isLandscapePhone ? 8 : 9)
+          .borderRadius(5)
+          .backgroundColor(this.colors.textPrimary)
+          .opacity(0.24 + 0.76 * this.dotFill(progress, dotIdx))
+          .scale({
+            x: 0.84 + 0.22 * this.dotFill(progress, dotIdx) + 0.06 * Math.sin(this.smoothElapsedMs / 360 - dotIdx * 0.85),
+            y: 0.84 + 0.22 * this.dotFill(progress, dotIdx) + 0.06 * Math.sin(this.smoothElapsedMs / 360 - dotIdx * 0.85)
+          })
+          .shadow(
+            this.dotFill(progress, dotIdx) > 0.12
+              ? { radius: 8 * this.dotFill(progress, dotIdx), color: this.accent, offsetX: 0, offsetY: 0 }
+              : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
+          )
+      }, (dotIdx: number) => 'dot-' + dotIdx)
+    }
+    .width('100%')
+    .justifyContent(this.line.agent === 'v2' ? FlexAlign.End : FlexAlign.Start)
+    .alignItems(VerticalAlign.Center)
+    .height(progress >= 0 ? 34 : 0)
+    .opacity(this.dotFadeEnvelope(progress))
+    .scale({
+      x: progress >= 0 ? 1 : 0.72,
+      y: progress >= 0 ? 1 : 0.72,
+      centerX: this.line.agent === 'v2' ? '100%' : '0%'
+    })
+    .clip(true)
+    .animation({ curve: curves.interpolatingSpring(0, 1, 140, 22) })
+  }
+
   build() {
     Column({ space: 5 }) {
+      if (this.index === 0 && this.line.timeMs >= 4500) {
+        this.interludeDots(this.introProgress())
+      }
+
       if (this.index === this.activeIndex && this.line.words.length > 0) {
         Flex({
           wrap: FlexWrap.Wrap,
@@ -49,10 +139,10 @@ export struct LyricRowView {
         }) {
           ForEach(this.line.words, (word: LyricWord) => {
             Text(word.text)
-              .fontSize(this.isLandscapePhone ? 22 : 25)
+              .fontSize(this.isLandscapePhone ? 20 : 23)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.colors.textPrimary)
-              .lineHeight(this.isLandscapePhone ? 32 : 36)
+              .lineHeight(this.isLandscapePhone ? 29 : 33)
               .opacity(0.36 + 0.64 * this.wp(word))
               .translate({
                 y: this.wp(word) > 0
@@ -78,10 +168,10 @@ export struct LyricRowView {
         .width('100%')
       } else {
         Text(this.line.text)
-          .fontSize(this.index === this.activeIndex ? (this.isLandscapePhone ? 22 : 25) : (this.isLandscapePhone ? 16 : 18))
-          .fontWeight(this.index === this.activeIndex ? FontWeight.Bold : FontWeight.Medium)
+          .fontSize(this.isLandscapePhone ? 20 : 23)
+          .fontWeight(FontWeight.Bold)
           .fontColor(this.index === this.activeIndex ? this.colors.textPrimary : this.colors.textLyricInactive)
-          .lineHeight(this.index === this.activeIndex ? (this.isLandscapePhone ? 32 : 35) : (this.isLandscapePhone ? 24 : 26))
+          .lineHeight(this.isLandscapePhone ? 29 : 33)
           .width('100%')
           .textAlign(this.line.agent === 'v2' ? TextAlign.End : TextAlign.Start)
           .textShadow(
@@ -102,11 +192,15 @@ export struct LyricRowView {
 
       if (this.showTranslation && this.line.translation) {
         Text(this.line.translation)
-          .fontSize(this.index === this.activeIndex ? (this.isLandscapePhone ? 14 : 15) : 13)
+          .fontSize(14)
           .fontColor(this.index === this.activeIndex ? this.accent : this.colors.textLyricSubtle)
           .lineHeight(21)
           .width('100%')
           .textAlign(this.line.agent === 'v2' ? TextAlign.End : TextAlign.Start)
+      }
+
+      if (this.nextLineTimeMs > 0 && postInterludeWindow(this.line, this.nextLineTimeMs) !== null) {
+        this.interludeDots(this.postProgress())
       }
     }
     .width('100%')
@@ -114,14 +208,14 @@ export struct LyricRowView {
     .opacity(
       this.index === this.activeIndex
         ? 1
-        : (this.activeIndex >= 0 && Math.abs(this.index - this.activeIndex) === 1 ? 0.62 : 0.38)
+        : (this.activeIndex >= 0 && Math.abs(this.index - this.activeIndex) === 1 ? 0.56 : 0.34)
     )
     .scale({
-      x: this.index === this.activeIndex ? 1.0 : 0.94,
-      y: this.index === this.activeIndex ? 1.0 : 0.94,
+      x: this.index === this.activeIndex ? 1.0 : 0.85,
+      y: this.index === this.activeIndex ? 1.0 : 0.85,
       centerX: this.line.agent === 'v2' ? '100%' : '0%'
     })
-    .animation({ curve: curves.interpolatingSpring(0, 1, 210, 24) })
+    .animation({ curve: curves.interpolatingSpring(0, 1, 130, 20) })
     .onClick(() => { this.onSeek(this.line.timeMs) })
   }
 }
@@ -169,6 +263,8 @@ export struct NowPlayingStageView {
   @Prop sleepBadge: string = ''
   @Prop safeTop: number = 38
   @Prop safeBottom: number = 20
+  @Prop safeLeft: number = 0
+  @Prop safeRight: number = 0
   @Prop accent: string = '#FF9EAE'
   @Prop glowTop: string = '#3A1A2C'
   @Prop glowMid: string = '#1C0E18'
@@ -176,6 +272,7 @@ export struct NowPlayingStageView {
   @Prop sheetTint: string = '#EB16131D'
   @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
   @Prop colors: ThemeColors = DARK_THEME_COLORS
+  @State private coverBoxSize: number = 240
   lyricScroller: ListScroller = new ListScroller()
   playerPageSwiper: SwiperController = new SwiperController()
   queueDataSource: SongListDataSource = new SongListDataSource()
@@ -210,9 +307,10 @@ export struct NowPlayingStageView {
   @Builder
   private landscapeContent() {
     if (this.song) {
-      Row({ space: 12 }) {
-        Column({ space: 4 }) {
-          Row({ space: 10 }) {
+      Row({ space: 16 }) {
+        // Left Column (46%): Collapse + Vertically Centered Cover & Controls
+        Column() {
+          Row() {
             Column() {
               SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(20).fontColor([this.colors.textSecondary])
             }
@@ -220,7 +318,168 @@ export struct NowPlayingStageView {
             .height(34)
             .justifyContent(FlexAlign.Center)
             .onClick(() => { this.onCollapse() })
+            Blank()
+          }
+          .width('100%')
 
+          Column({ space: 14 }) {
+            Row({ space: 14 }) {
+              Image(mediaUrl(this.song.al.picUrl, 480))
+                .width(114)
+                .height(114)
+                .borderRadius(16)
+                .objectFit(ImageFit.Cover)
+                .backgroundColor(this.colors.surfaceSolid)
+                .scale({ x: this.playing ? 1 : 0.94, y: this.playing ? 1 : 0.94 })
+                .animation({ curve: curves.interpolatingSpring(0, 1, 180, 22) })
+                .shadow({ radius: 26, color: this.colors.shadowColor, offsetY: 10 })
+
+              Column({ space: 5 }) {
+                Text(this.song.name)
+                  .fontSize(18)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.colors.textPrimary)
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(artistText(this.song))
+                  .fontSize(13)
+                  .fontColor(this.colors.textSecondary)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .onClick(() => {
+                    const firstArtist = this.song?.ar[0]
+                    if (firstArtist?.id) {
+                      this.onCollapse()
+                      this.onOpenArtist(firstArtist.id, firstArtist.name)
+                    }
+                  })
+
+                Row({ space: 12 }) {
+                  SymbolGlyph(this.liked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+                    .fontSize(19)
+                    .fontColor([this.liked ? this.accent : this.colors.textSecondary])
+                    .onClick(() => { if (this.song) this.onToggleLike(this.song) })
+
+                  SymbolGlyph($r('sys.symbol.folder_badge_plus'))
+                    .fontSize(18)
+                    .fontColor([this.colors.textSecondary])
+                    .onClick(() => { if (this.song) this.onOpenPlaylistPicker(this.song) })
+
+                  if (this.downloading) {
+                    LoadingProgress().width(16).height(16).color(this.accent)
+                  } else {
+                    SymbolGlyph(this.downloaded ? $r('sys.symbol.checkmark_circle_fill_1') : $r('sys.symbol.download'))
+                      .fontSize(18)
+                      .fontColor([this.downloaded ? this.colors.statusSuccess : this.colors.textSecondary])
+                      .onClick(() => { if (this.song) this.onDownload(this.song) })
+                  }
+
+                  Text((this.isLocalPlayback ? `本地 · ${qualityLabel(this.actualQuality)}` : qualityLabel(this.actualQuality)) + ' ▾')
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.accent)
+                    .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                    .borderRadius(10)
+                    .backgroundColor(this.colors.surfaceCard)
+                    .onClick(() => { this.onOpenQuality() })
+                }
+                .padding({ top: 4 })
+                .alignItems(VerticalAlign.Center)
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Column({ space: 2 }) {
+              if (this.mixing) {
+                Text('AutoMix').fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.accent)
+              }
+              Slider({
+                value: this.seeking ? this.seekValue : this.elapsedMs,
+                min: 0,
+                max: Math.max(this.duration, 1),
+                style: SliderStyle.OutSet
+              })
+                .shadow({ radius: this.mixing ? 10 : 0, color: this.accent })
+                .trackColor(this.colors.surfaceElevated)
+                .selectedColor(this.colors.textPrimary)
+                .blockColor(this.colors.textPrimary)
+                .trackThickness(3)
+                .onChange((value: number, mode: SliderChangeMode) => { this.onSliderChange(value, mode) })
+              Row() {
+                Text(formatTime(this.seeking ? this.seekValue : this.elapsedMs)).fontSize(10).fontColor(this.colors.textMuted)
+                Blank()
+                Text(formatTime(this.duration)).fontSize(10).fontColor(this.colors.textMuted)
+              }
+              .width('100%')
+              .padding({ left: 4, right: 4 })
+            }
+            .width('100%')
+
+            Row() {
+              Column() {
+                SymbolGlyph(
+                  this.playMode === 'sequential' ? $r('sys.symbol.order_play')
+                    : this.playMode === 'repeat' ? $r('sys.symbol.repeat_1')
+                      : this.playMode === 'shuffle' ? $r('sys.symbol.shuffle') : $r('sys.symbol.repeat')
+                )
+                  .fontSize(19)
+                  .fontColor([this.playMode === 'loop' && !this.heartbeatActive ? this.colors.textMuted : this.accent])
+              }
+              .width(36).height(36).justifyContent(FlexAlign.Center)
+              .onClick(() => { this.onCyclePlayMode() })
+
+              Blank()
+
+              Column() {
+                SymbolGlyph($r('sys.symbol.backward_end_fill')).fontSize(24).fontColor([this.colors.textPrimary])
+              }
+              .width(42).height(42).justifyContent(FlexAlign.Center)
+              .onClick(() => { this.onStepTrack(-1) })
+
+              Blank()
+
+              Column() {
+                SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+                  .fontSize(24)
+                  .fontColor([this.colors.onAccent])
+                  .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), this.playTrigger)
+              }
+              .width(50).height(50).borderRadius(25).backgroundColor(this.colors.textPrimary).justifyContent(FlexAlign.Center)
+              .onClick(() => { this.onTogglePlay() })
+
+              Blank()
+
+              Column() {
+                SymbolGlyph($r('sys.symbol.forward_end_fill')).fontSize(24).fontColor([this.colors.textPrimary])
+              }
+              .width(42).height(42).justifyContent(FlexAlign.Center)
+              .onClick(() => { this.onStepTrack(1) })
+
+              Blank()
+
+              Column() {
+                SymbolGlyph($r('sys.symbol.list_bullet'))
+                  .fontSize(19)
+                  .fontColor([this.queueSheetOpen ? this.accent : this.colors.textMuted])
+              }
+              .width(36).height(36).justifyContent(FlexAlign.Center)
+              .onClick(() => { this.onOpenQueue() })
+            }
+            .width('100%')
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+        }
+        .width('46%')
+        .height('100%')
+
+        // Right Column (54%): Live Centered Lyrics
+        Column({ space: 4 }) {
+          Row({ space: 10 }) {
             Blank()
 
             Text(this.lyricSourcePref === 'auto' ? (this.activeLyricSource === 'amll' ? 'AMLL' : '自动') : '网易云')
@@ -243,7 +502,7 @@ export struct NowPlayingStageView {
               .onClick(() => { this.onToggleRomanization() })
           }
           .width('100%')
-          .padding({ left: 16, right: 8, top: 10 })
+          .padding({ left: 8, right: 8 })
 
           if (this.lyricsLoading) {
             Column({ space: 8 }) {
@@ -259,7 +518,8 @@ export struct NowPlayingStageView {
                     line: line,
                     index: idx,
                     activeIndex: this.activeLyricIdx,
-                    smoothElapsedMs: this.smoothElapsedMs,
+                    nextLineTimeMs: idx + 1 < this.lyricLines.length ? this.lyricLines[idx + 1].timeMs : -1,
+                    smoothElapsedMs: (idx === this.activeLyricIdx || (this.activeLyricIdx === -1 && idx === 0)) ? this.smoothElapsedMs : 0,
                     isLandscapePhone: true,
                     showTranslation: this.showTranslation,
                     showRomanization: this.showRomanization,
@@ -272,9 +532,10 @@ export struct NowPlayingStageView {
             }
             .layoutWeight(1)
             .width('100%')
+            .cachedCount(8)
             .scrollBar(BarState.Off)
             .edgeEffect(EdgeEffect.Spring)
-            .contentStartOffset(Math.max(100, Math.round(this.lyricViewportHeight * 0.42)))
+            .contentStartOffset(Math.max(100, Math.round(this.lyricViewportHeight * 0.40)))
             .contentEndOffset(Math.max(120, Math.round(this.lyricViewportHeight * 0.45)))
             .onAreaChange((_: Area, area: Area) => {
               const h = Number(area.height)
@@ -283,8 +544,11 @@ export struct NowPlayingStageView {
               }
             })
             .onAppear(() => { this.onLyricAppear() })
-            .onScrollStart(() => { this.onManualScrollTouch() })
-            .onScrollStop(() => { this.onManualScrollTouch() })
+            .onTouch((event: TouchEvent) => {
+              if (event.type === TouchType.Move) {
+                this.onManualScrollTouch()
+              }
+            })
           } else {
             Scroll() {
               Text(this.plainLyric || '暂无歌词')
@@ -302,163 +566,15 @@ export struct NowPlayingStageView {
         }
         .width('54%')
         .height('100%')
-        .padding({ left: 10, bottom: 8 })
-
-        Column({ space: 14 }) {
-          Row({ space: 14 }) {
-            Image(mediaUrl(this.song.al.picUrl, 480))
-              .width(114)
-              .height(114)
-              .borderRadius(16)
-              .objectFit(ImageFit.Cover)
-              .backgroundColor(this.colors.surfaceSolid)
-              .scale({ x: this.playing ? 1 : 0.94, y: this.playing ? 1 : 0.94 })
-              .animation({ curve: curves.interpolatingSpring(0, 1, 180, 22) })
-              .shadow({ radius: 26, color: this.colors.shadowColor, offsetY: 10 })
-
-            Column({ space: 5 }) {
-              Text(this.song.name)
-                .fontSize(18)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors.textPrimary)
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(artistText(this.song))
-                .fontSize(13)
-                .fontColor(this.colors.textSecondary)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .onClick(() => {
-                  const firstArtist = this.song?.ar[0]
-                  if (firstArtist?.id) {
-                    this.onCollapse()
-                    this.onOpenArtist(firstArtist.id, firstArtist.name)
-                  }
-                })
-
-              Row({ space: 12 }) {
-                SymbolGlyph(this.liked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
-                  .fontSize(19)
-                  .fontColor([this.liked ? this.accent : this.colors.textSecondary])
-                  .onClick(() => { if (this.song) this.onToggleLike(this.song) })
-
-                SymbolGlyph($r('sys.symbol.folder_badge_plus'))
-                  .fontSize(18)
-                  .fontColor([this.colors.textSecondary])
-                  .onClick(() => { if (this.song) this.onOpenPlaylistPicker(this.song) })
-
-                if (this.downloading) {
-                  LoadingProgress().width(16).height(16).color(this.accent)
-                } else {
-                  SymbolGlyph(this.downloaded ? $r('sys.symbol.checkmark_circle_fill_1') : $r('sys.symbol.download'))
-                    .fontSize(18)
-                    .fontColor([this.downloaded ? this.colors.statusSuccess : this.colors.textSecondary])
-                    .onClick(() => { if (this.song) this.onDownload(this.song) })
-                }
-
-                Text((this.isLocalPlayback ? `本地 · ${qualityLabel(this.actualQuality)}` : qualityLabel(this.actualQuality)) + ' ▾')
-                  .fontSize(11)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.accent)
-                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                  .borderRadius(10)
-                  .backgroundColor(this.colors.surfaceCard)
-                  .onClick(() => { this.onOpenQuality() })
-              }
-              .padding({ top: 4 })
-              .alignItems(VerticalAlign.Center)
-            }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          Column({ space: 2 }) {
-            if (this.mixing) {
-              Text('AutoMix').fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.accent)
-            }
-            Slider({
-              value: this.seeking ? this.seekValue : this.elapsedMs,
-              min: 0,
-              max: Math.max(this.duration, 1),
-              style: SliderStyle.OutSet
-            })
-              .shadow({ radius: this.mixing ? 10 : 0, color: this.accent })
-              .trackColor(this.colors.surfaceElevated)
-              .selectedColor(this.colors.textPrimary)
-              .blockColor(this.colors.textPrimary)
-              .trackThickness(3)
-              .onChange((value: number, mode: SliderChangeMode) => { this.onSliderChange(value, mode) })
-            Row() {
-              Text(formatTime(this.seeking ? this.seekValue : this.elapsedMs)).fontSize(10).fontColor(this.colors.textMuted)
-              Blank()
-              Text(formatTime(this.duration)).fontSize(10).fontColor(this.colors.textMuted)
-            }
-            .width('100%')
-            .padding({ left: 4, right: 4 })
-          }
-          .width('100%')
-
-          Row() {
-            Column() {
-              SymbolGlyph(
-                this.playMode === 'sequential' ? $r('sys.symbol.order_play')
-                  : this.playMode === 'repeat' ? $r('sys.symbol.repeat_1')
-                    : this.playMode === 'shuffle' ? $r('sys.symbol.shuffle') : $r('sys.symbol.repeat')
-              )
-                .fontSize(19)
-                .fontColor([this.playMode === 'loop' && !this.heartbeatActive ? this.colors.textMuted : this.accent])
-            }
-            .width(36).height(36).justifyContent(FlexAlign.Center)
-            .onClick(() => { this.onCyclePlayMode() })
-
-            Blank()
-
-            Column() {
-              SymbolGlyph($r('sys.symbol.backward_end_fill')).fontSize(24).fontColor([this.colors.textPrimary])
-            }
-            .width(42).height(42).justifyContent(FlexAlign.Center)
-            .onClick(() => { this.onStepTrack(-1) })
-
-            Blank()
-
-            Column() {
-              SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-                .fontSize(24)
-                .fontColor([this.colors.onAccent])
-                .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), this.playTrigger)
-            }
-            .width(50).height(50).borderRadius(25).backgroundColor(this.colors.textPrimary).justifyContent(FlexAlign.Center)
-            .onClick(() => { this.onTogglePlay() })
-
-            Blank()
-
-            Column() {
-              SymbolGlyph($r('sys.symbol.forward_end_fill')).fontSize(24).fontColor([this.colors.textPrimary])
-            }
-            .width(42).height(42).justifyContent(FlexAlign.Center)
-            .onClick(() => { this.onStepTrack(1) })
-
-            Blank()
-
-            Column() {
-              SymbolGlyph($r('sys.symbol.list_bullet'))
-                .fontSize(19)
-                .fontColor([this.queueSheetOpen ? this.accent : this.colors.textMuted])
-            }
-            .width(36).height(36).justifyContent(FlexAlign.Center)
-            .onClick(() => { this.onOpenQueue() })
-          }
-          .width('100%')
-        }
-        .width('46%')
-        .height('100%')
-        .justifyContent(FlexAlign.Center)
-        .padding({ left: 8, right: 28, top: 12, bottom: 12 })
       }
       .width('100%')
       .height('100%')
+      .padding({
+        left: Math.max(20, this.safeLeft + 10),
+        right: Math.max(20, this.safeRight + 10),
+        top: Math.max(10, this.safeTop > 0 ? 8 : 10),
+        bottom: Math.max(10, this.safeBottom)
+      })
     }
   }
 
@@ -552,21 +668,31 @@ export struct NowPlayingStageView {
 
           if (this.song) {
             Swiper(this.playerPageSwiper) {
-              Column({ space: 14 }) {
+              Column({ space: 10 }) {
                 Column() {
                   Image(mediaUrl(this.song.al.picUrl, 640))
-                    .width(this.isSplitPane ? 250 : 288)
-                    .height(this.isSplitPane ? 250 : 288)
-                    .borderRadius(24)
+                    .width(this.coverBoxSize)
+                    .height(this.coverBoxSize)
+                    .borderRadius(Math.min(24, Math.max(12, Math.round(this.coverBoxSize * 0.1))))
                     .objectFit(ImageFit.Cover)
                     .backgroundColor(this.colors.surfaceSolid)
                     .scale({ x: this.playing ? 1 : 0.91, y: this.playing ? 1 : 0.91 })
                     .animation({ curve: curves.interpolatingSpring(0, 1, 180, 22) })
-                    .shadow({ radius: 42, color: this.colors.scrimMedium, offsetY: 18 })
+                    .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: 14 })
                     .onClick(() => { this.onSetLyricsMode(true) })
                 }
                 .layoutWeight(1)
+                .width('100%')
+                .clip(true)
                 .justifyContent(FlexAlign.Center)
+                .onAreaChange((_: Area, area: Area) => {
+                  const maxCap = this.isSplitPane ? 250 : 288
+                  const avail = Math.min(Number(area.width) - 48, Number(area.height) - 16, maxCap)
+                  const next = Math.max(88, Math.floor(avail))
+                  if (next > 0 && Math.abs(next - this.coverBoxSize) > 2) {
+                    this.coverBoxSize = next
+                  }
+                })
 
                 Row({ space: 8 }) {
                   Column({ space: 4 }) {
@@ -790,7 +916,8 @@ export struct NowPlayingStageView {
                           line: line,
                           index: idx,
                           activeIndex: this.activeLyricIdx,
-                          smoothElapsedMs: this.smoothElapsedMs,
+                          nextLineTimeMs: idx + 1 < this.lyricLines.length ? this.lyricLines[idx + 1].timeMs : -1,
+                          smoothElapsedMs: (idx === this.activeLyricIdx || (this.activeLyricIdx === -1 && idx === 0)) ? this.smoothElapsedMs : 0,
                           isLandscapePhone: false,
                           showTranslation: this.showTranslation,
                           showRomanization: this.showRomanization,
@@ -803,9 +930,10 @@ export struct NowPlayingStageView {
                   }
                   .layoutWeight(1)
                   .width('100%')
+                  .cachedCount(8)
                   .scrollBar(BarState.Off)
                   .edgeEffect(EdgeEffect.Spring)
-                  .contentStartOffset(Math.max(160, Math.round(this.lyricViewportHeight * 0.42)))
+                  .contentStartOffset(Math.max(160, Math.round(this.lyricViewportHeight * 0.40)))
                   .contentEndOffset(Math.max(180, Math.round(this.lyricViewportHeight * 0.46)))
                   .onAreaChange((_: Area, area: Area) => {
                     const h = Number(area.height)
@@ -814,8 +942,11 @@ export struct NowPlayingStageView {
                     }
                   })
                   .onAppear(() => { this.onLyricAppear() })
-                  .onScrollStart(() => { this.onManualScrollTouch() })
-                  .onScrollStop(() => { this.onManualScrollTouch() })
+                  .onTouch((event: TouchEvent) => {
+                    if (event.type === TouchType.Move) {
+                      this.onManualScrollTouch()
+                    }
+                  })
                 } else {
                   Scroll() {
                     Text(this.plainLyric || '暂无歌词')

@@ -819,31 +819,34 @@ export struct PlaylistDetailView {
             Text(this.errorText).fontSize(14).fontColor(this.colors.textSecondary).padding({ top: 32 })
           } else {
             if ((this.playlist?.tracks.length ?? 0) >= 6) {
-              Row({ space: 8 }) {
-                SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([this.colors.textMuted])
-                TextInput({ text: this.filterText, placeholder: `在 ${this.playlist?.tracks.length ?? 0} 首歌曲中筛选…` })
-                  .placeholderColor(this.colors.textFaint)
-                  .fontColor(this.colors.textPrimary)
-                  .fontSize(13)
-                  .caretColor(this.accent)
-                  .backgroundColor(Color.Transparent)
-                  .layoutWeight(1)
-                  .height(36)
-                  .padding(0)
-                  .onChange((val: string) => { this.onFilterChange(val) })
-                if (this.filterText.length > 0) {
-                  SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
-                    .fontSize(16)
-                    .fontColor([this.colors.textFaint])
-                    .onClick(() => { this.onClearFilter() })
+              Column() {
+                Row({ space: 8 }) {
+                  SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([this.colors.textMuted])
+                  TextInput({ text: this.filterText, placeholder: `在 ${this.playlist?.tracks.length ?? 0} 首歌曲中筛选…` })
+                    .placeholderColor(this.colors.textFaint)
+                    .fontColor(this.colors.textPrimary)
+                    .fontSize(13)
+                    .caretColor(this.accent)
+                    .backgroundColor(Color.Transparent)
+                    .layoutWeight(1)
+                    .height(36)
+                    .padding(0)
+                    .onChange((val: string) => { this.onFilterChange(val) })
+                  if (this.filterText.length > 0) {
+                    SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
+                      .fontSize(16)
+                      .fontColor([this.colors.textFaint])
+                      .onClick(() => { this.onClearFilter() })
+                  }
                 }
+                .width('100%')
+                .height(38)
+                .padding({ left: 12, right: 12 })
+                .borderRadius(19)
+                .backgroundColor(this.colors.surfaceSubtle)
               }
               .width('100%')
-              .height(38)
-              .padding({ left: 12, right: 12 })
-              .borderRadius(19)
-              .backgroundColor(this.colors.surfaceSubtle)
-              .margin({ left: 16, right: 16 })
+              .padding({ left: 16, right: 16 })
             }
 
             if (this.selectMode) {

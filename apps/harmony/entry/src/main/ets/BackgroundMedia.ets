@@ -2,6 +2,7 @@ import { common, wantAgent } from '@kit.AbilityKit'
 import { avSession } from '@kit.AVSessionKit'
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit'
 import { artistText, mediaUrl, Song } from './Catalog'
+import { PlayMode } from './UiModels'
 
 export interface MediaRemoteCallbacks {
   onPlay: () => void
@@ -9,12 +10,32 @@ export interface MediaRemoteCallbacks {
   onNext: () => void
   onPrevious: () => void
   onSeek: (timeMs: number) => void
+  onToggleFavorite: () => void
+  onSetLoopMode: (mode: PlayMode) => void
+}
+
+function toAvLoopMode(mode: PlayMode): avSession.LoopMode {
+  if (mode === 'sequential') return avSession.LoopMode.LOOP_MODE_SEQUENCE
+  if (mode === 'repeat') return avSession.LoopMode.LOOP_MODE_SINGLE
+  if (mode === 'shuffle') return avSession.LoopMode.LOOP_MODE_SHUFFLE
+  return avSession.LoopMode.LOOP_MODE_LIST
+}
+
+function fromAvLoopMode(mode: avSession.LoopMode): PlayMode {
+  if (mode === avSession.LoopMode.LOOP_MODE_SEQUENCE) return 'sequential'
+  if (mode === avSession.LoopMode.LOOP_MODE_SINGLE) return 'repeat'
+  if (mode === avSession.LoopMode.LOOP_MODE_SHUFFLE) return 'shuffle'
+  return 'loop'
 }
 
 export class BackgroundMediaController {
   private session?: avSession.AVSession
   private context?: common.UIAbilityContext
   private bgRunning: boolean = false
+  private lastFavorite: boolean = false
+  private lastLoopMode: avSession.LoopMode = avSession.LoopMode.LOOP_MODE_LIST
+  private lastPlaying: boolean = false
+  private lastElapsedMs: number = 0
 
   async init(context: common.UIAbilityContext, callbacks: MediaRemoteCallbacks): Promise<void> {
     this.context = context
@@ -26,6 +47,23 @@ export class BackgroundMediaController {
       session.on('playNext', () => { callbacks.onNext() })
       session.on('playPrevious', () => { callbacks.onPrevious() })
       session.on('seek', (time: number) => { callbacks.onSeek(time) })
+      session.on('toggleFavorite', () => { callbacks.onToggleFavorite() })
+      session.on('setLoopMode', (mode: avSession.LoopMode) => { callbacks.onSetLoopMode(fromAvLoopMode(mode)) })
+      try {
+        const wantAgentInfo: wantAgent.WantAgentInfo = {
+          wants: [{
+            bundleName: context.abilityInfo.bundleName,
+            abilityName: context.abilityInfo.name
+          }],
+          actionType: wantAgent.OperationType.START_ABILITY,
+          requestCode: 0,
+          actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+        }
+        const agent = await wantAgent.getWantAgent(wantAgentInfo)
+        await session.setLaunchAbility(agent)
+      } catch {
+        // Launch ability binding is optional.
+      }
       await session.activate()
     } catch {
       this.session = undefined
@@ -86,7 +124,16 @@ export class BackgroundMediaController {
     }
   }
 
-  async updatePlaybackState(playing: boolean, elapsedMs: number): Promise<void> {
+  async updatePlaybackState(
+    playing: boolean,
+    elapsedMs: number,
+    isFavorite?: boolean,
+    playMode?: PlayMode
+  ): Promise<void> {
+    this.lastPlaying = playing
+    this.lastElapsedMs = Math.max(0, Math.floor(elapsedMs))
+    if (isFavorite !== undefined) this.lastFavorite = isFavorite
+    if (playMode !== undefined) this.lastLoopMode = toAvLoopMode(playMode)
     if (!this.session) return
     try {
       const state: avSession.AVPlaybackState = {
@@ -94,15 +141,21 @@ export class BackgroundMediaController {
           ? avSession.PlaybackState.PLAYBACK_STATE_PLAY
           : avSession.PlaybackState.PLAYBACK_STATE_PAUSE,
         position: {
-          elapsedTime: Math.max(0, Math.floor(elapsedMs)),
+          elapsedTime: this.lastElapsedMs,
           updateTime: Date.now()
         },
-        speed: playing ? 1.0 : 0.0
+        speed: playing ? 1.0 : 0.0,
+        isFavorite: this.lastFavorite,
+        loopMode: this.lastLoopMode
       }
       await this.session.setAVPlaybackState(state)
     } catch {
       // Ignore state error.
     }
+  }
+
+  async syncFavoriteAndMode(isFavorite: boolean, playMode: PlayMode): Promise<void> {
+    await this.updatePlaybackState(this.lastPlaying, this.lastElapsedMs, isFavorite, playMode)
   }
 
   async destroy(): Promise<void> {

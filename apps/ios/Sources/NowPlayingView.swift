@@ -79,14 +79,23 @@ struct NowPlayingStage: View {
               ForEach(Array(model.lyricLines.enumerated()), id: \.element.id) { idx, line in
                 let isCurrent = idx == activeIdx
                 let right = line.agent == "v2"
+                let nextTimeMs: Int64 = idx + 1 < model.lyricLines.count ? model.lyricLines[idx + 1].timeMs : -1
+                let postWindow = nextTimeMs > 0 ? Self.interludeWindow(line, nextTimeMs: nextTimeMs) : nil
                 VStack(alignment: right ? .trailing : .leading, spacing: 4) {
+                  if idx == 0 && line.timeMs >= 4500 {
+                    InterludeDotsView(
+                      progress: (activeIdx == -1 && elapsedMs >= 300 && elapsedMs < line.timeMs - 140)
+                        ? min(1, max(0, Double(elapsedMs - 300) / Double(max(1, line.timeMs - 440)))) : -1,
+                      right: right, accent: model.palette.accent, nowMs: elapsedMs
+                    )
+                  }
                   if isCurrent && !line.words.isEmpty {
                     wordHighlightedText(line.words, elapsedMs: elapsedMs)
                       .font((compact ? Font.title3 : Font.title2).bold())
                       .multilineTextAlignment(right ? .trailing : .leading)
                   } else {
                     Text(line.text)
-                      .font(isCurrent ? (compact ? .title3.bold() : .title2.bold()) : (compact ? .subheadline.weight(.medium) : .body.weight(.medium)))
+                      .font((compact ? Font.title3 : Font.title2).bold())
                       .foregroundStyle(Color.adaptiveInk)
                       .multilineTextAlignment(right ? .trailing : .leading)
                   }
@@ -97,14 +106,21 @@ struct NowPlayingStage: View {
                   }
                   if model.showTranslation && !line.translation.isEmpty {
                     Text(line.translation)
-                      .font(isCurrent ? .subheadline : .caption)
+                      .font(.subheadline)
                       .foregroundStyle(isCurrent ? model.palette.accent : Color.adaptiveInk.opacity(0.5))
+                  }
+                  if let win = postWindow {
+                    InterludeDotsView(
+                      progress: (isCurrent && elapsedMs >= win.lowerBound && elapsedMs < win.upperBound)
+                        ? min(1, max(0, Double(elapsedMs - win.lowerBound) / Double(max(1, win.upperBound - win.lowerBound)))) : -1,
+                      right: right, accent: model.palette.accent, nowMs: elapsedMs
+                    )
                   }
                 }
                 .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
-                .scaleEffect(isCurrent ? 1.0 : 0.94, anchor: right ? .trailing : .leading)
-                .opacity(isCurrent ? 1.0 : (activeIdx >= 0 && abs(idx - activeIdx) == 1 ? 0.62 : 0.36))
-                .animation(.spring(response: 0.34, dampingFraction: 0.8), value: activeIdx)
+                .scaleEffect(isCurrent ? 1.0 : 0.85, anchor: right ? .trailing : .leading)
+                .opacity(isCurrent ? 1.0 : (activeIdx >= 0 && abs(idx - activeIdx) == 1 ? 0.56 : 0.34))
+                .animation(.spring(response: 0.5, dampingFraction: 0.86), value: activeIdx)
                 .id(idx)
                 .onTapGesture { model.seek(Double(line.timeMs) / 1000.0) }
               }
@@ -116,7 +132,7 @@ struct NowPlayingStage: View {
           }
           .onChange(of: activeIdx) { _, newValue in
             if newValue >= 0 {
-              withAnimation(.easeInOut(duration: 0.32)) { proxy.scrollTo(newValue, anchor: .center) }
+              withAnimation(.spring(response: 0.62, dampingFraction: 0.9)) { proxy.scrollTo(newValue, anchor: UnitPoint(x: 0.5, y: 0.42)) }
             }
           }
         }
@@ -136,14 +152,126 @@ struct NowPlayingStage: View {
   @ViewBuilder
   private func landscapeContent(song: Song, elapsedMs: Int64, activeIdx: Int) -> some View {
     HStack(spacing: 16) {
-      // Left Column (54%): Minimalist Centered Live Lyrics
-      VStack(spacing: 4) {
-        HStack(spacing: 10) {
+      // Left Column (46%): Collapse + Vertically Centered Minimalist Cover + Controls
+      VStack(spacing: 0) {
+        HStack {
           Button { model.expanded = false } label: {
             Image(systemName: "chevron.down")
               .foregroundStyle(AppTheme.textSecondary)
               .frame(width: 34, height: 34)
           }
+          Spacer()
+        }
+
+        Spacer(minLength: 0)
+
+        VStack(spacing: 14) {
+          HStack(spacing: 14) {
+            CoverImage(url: song.largeCover, size: 112, radius: 16)
+              .scaleEffect(model.playing ? 1.0 : 0.94)
+              .animation(.spring(response: 0.45, dampingFraction: 0.72), value: model.playing)
+              .shadow(color: .black.opacity(0.42), radius: 22, y: 10)
+
+            VStack(alignment: .leading, spacing: 5) {
+              Text(song.name).font(.headline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(2)
+              Button {
+                if song.primaryArtistId > 0 {
+                  model.expanded = false
+                  model.openArtist(id: song.primaryArtistId, fallbackName: song.artists)
+                }
+              } label: {
+                Text(song.artists).font(.caption).foregroundStyle(AppTheme.textSecondary).lineLimit(1)
+              }
+
+              HStack(spacing: 12) {
+                Button { model.toggleLike(song) } label: {
+                  Image(systemName: model.isLiked(song.id) ? "heart.fill" : "heart")
+                    .foregroundStyle(model.isLiked(song.id) ? model.palette.accent : AppTheme.textSecondary)
+                }
+                Button { model.openPlaylistPicker(song) } label: {
+                  Image(systemName: "text.badge.plus").foregroundStyle(AppTheme.textSecondary)
+                }
+                Button { model.downloadSong(song) } label: {
+                  if model.downloadingIds.contains(song.id) {
+                    ProgressView().tint(model.palette.accent).scaleEffect(0.75)
+                  } else {
+                    Image(systemName: model.findDownload(song.id) != nil ? "checkmark.circle.fill" : "arrow.down.circle")
+                      .foregroundStyle(model.findDownload(song.id) != nil ? .green : AppTheme.textSecondary)
+                  }
+                }
+                Button { model.qualitySheetOpen = true } label: {
+                  Text((model.isLocalPlayback ? "本地 · \(model.actualQuality.label)" : model.actualQuality.label) + " ▾")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(model.palette.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.adaptiveInk.opacity(0.1), in: Capsule())
+                }
+              }
+              .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+          }
+
+          VStack(spacing: 2) {
+            if model.mixing {
+              Text("AutoMix").font(.caption.bold()).foregroundStyle(model.palette.accent)
+            }
+            Slider(
+              value: Binding(get: { dragging ? dragValue : model.elapsed }, set: { dragValue = $0 }),
+              in: 0...max(1, model.duration),
+              onEditingChanged: { editing in
+                dragging = editing
+                if !editing { model.seek(dragValue) }
+              }
+            )
+            .shadow(color: model.palette.accent, radius: model.mixing ? 9 : 0)
+            .tint(Color.adaptiveInk)
+            HStack {
+              Text(Catalog.formatTime(dragging ? dragValue : model.elapsed)).font(.caption2).foregroundStyle(AppTheme.textMuted)
+              Spacer()
+              Text(Catalog.formatTime(model.duration)).font(.caption2).foregroundStyle(AppTheme.textMuted)
+            }
+          }
+
+          HStack {
+            Button { model.cyclePlayMode() } label: {
+              Image(systemName: playModeIcon)
+                .font(.subheadline)
+                .foregroundStyle(model.playMode == .loop && !model.heartbeatActive ? AppTheme.textMuted : model.palette.accent)
+            }
+            Spacer()
+            Button { model.stepTrack(-1) } label: {
+              Image(systemName: "backward.end.fill").font(.title3).foregroundStyle(AppTheme.textPrimary)
+            }
+            Spacer()
+            Button { model.togglePlay() } label: {
+              Image(systemName: model.playing ? "pause.fill" : "play.fill")
+                .font(.title3)
+                .foregroundStyle(AppTheme.onAccent)
+                .frame(width: 50, height: 50)
+                .background(Color.adaptiveInk, in: Circle())
+            }
+            Spacer()
+            Button { model.stepTrack(1) } label: {
+              Image(systemName: "forward.end.fill").font(.title3).foregroundStyle(AppTheme.textPrimary)
+            }
+            Spacer()
+            Button { model.queueSheetOpen = true } label: {
+              Image(systemName: "list.bullet")
+                .font(.subheadline)
+                .foregroundStyle(model.queueSheetOpen ? model.palette.accent : AppTheme.textMuted)
+            }
+          }
+        }
+
+        Spacer(minLength: 0)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+      // Right Column (54%): Minimalist Centered Live Lyrics
+      VStack(spacing: 4) {
+        HStack(spacing: 10) {
           Spacer()
           Button(model.lyricSourcePref == .auto ? (model.activeLyricSource == "amll" ? "AMLL" : "自动") : "网易云") {
             model.setLyricSource(model.lyricSourcePref == .auto ? .netease : .auto)
@@ -163,108 +291,6 @@ struct NowPlayingStage: View {
           .padding(.horizontal, 6)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-      // Right Column (46%): Vertically Centered Minimalist Cover + Controls
-      VStack(spacing: 14) {
-        HStack(spacing: 14) {
-          CoverImage(url: song.largeCover, size: 112, radius: 16)
-            .scaleEffect(model.playing ? 1.0 : 0.94)
-            .animation(.spring(response: 0.45, dampingFraction: 0.72), value: model.playing)
-            .shadow(color: .black.opacity(0.42), radius: 22, y: 10)
-
-          VStack(alignment: .leading, spacing: 5) {
-            Text(song.name).font(.headline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(2)
-            Button {
-              if song.primaryArtistId > 0 {
-                model.expanded = false
-                model.openArtist(id: song.primaryArtistId, fallbackName: song.artists)
-              }
-            } label: {
-              Text(song.artists).font(.caption).foregroundStyle(AppTheme.textSecondary).lineLimit(1)
-            }
-
-            HStack(spacing: 12) {
-              Button { model.toggleLike(song) } label: {
-                Image(systemName: model.isLiked(song.id) ? "heart.fill" : "heart")
-                  .foregroundStyle(model.isLiked(song.id) ? model.palette.accent : AppTheme.textSecondary)
-              }
-              Button { model.openPlaylistPicker(song) } label: {
-                Image(systemName: "text.badge.plus").foregroundStyle(AppTheme.textSecondary)
-              }
-              Button { model.downloadSong(song) } label: {
-                if model.downloadingIds.contains(song.id) {
-                  ProgressView().tint(model.palette.accent).scaleEffect(0.75)
-                } else {
-                  Image(systemName: model.findDownload(song.id) != nil ? "checkmark.circle.fill" : "arrow.down.circle")
-                    .foregroundStyle(model.findDownload(song.id) != nil ? .green : AppTheme.textSecondary)
-                }
-              }
-              Button { model.qualitySheetOpen = true } label: {
-                Text((model.isLocalPlayback ? "本地 · \(model.actualQuality.label)" : model.actualQuality.label) + " ▾")
-                  .font(.caption2.weight(.medium))
-                  .foregroundStyle(model.palette.accent)
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 3)
-                  .background(Color.adaptiveInk.opacity(0.1), in: Capsule())
-              }
-            }
-            .padding(.top, 4)
-          }
-          Spacer(minLength: 0)
-        }
-
-        VStack(spacing: 2) {
-          if model.mixing {
-            Text("AutoMix").font(.caption.bold()).foregroundStyle(model.palette.accent)
-          }
-          Slider(
-            value: Binding(get: { dragging ? dragValue : model.elapsed }, set: { dragValue = $0 }),
-            in: 0...max(1, model.duration),
-            onEditingChanged: { editing in
-              dragging = editing
-              if !editing { model.seek(dragValue) }
-            }
-          )
-          .shadow(color: model.palette.accent, radius: model.mixing ? 9 : 0)
-          .tint(Color.adaptiveInk)
-          HStack {
-            Text(Catalog.formatTime(dragging ? dragValue : model.elapsed)).font(.caption2).foregroundStyle(AppTheme.textMuted)
-            Spacer()
-            Text(Catalog.formatTime(model.duration)).font(.caption2).foregroundStyle(AppTheme.textMuted)
-          }
-        }
-
-        HStack {
-          Button { model.cyclePlayMode() } label: {
-            Image(systemName: playModeIcon)
-              .font(.subheadline)
-              .foregroundStyle(model.playMode == .loop && !model.heartbeatActive ? AppTheme.textMuted : model.palette.accent)
-          }
-          Spacer()
-          Button { model.stepTrack(-1) } label: {
-            Image(systemName: "backward.end.fill").font(.title3).foregroundStyle(AppTheme.textPrimary)
-          }
-          Spacer()
-          Button { model.togglePlay() } label: {
-            Image(systemName: model.playing ? "pause.fill" : "play.fill")
-              .font(.title3)
-              .foregroundStyle(AppTheme.onAccent)
-              .frame(width: 50, height: 50)
-              .background(Color.adaptiveInk, in: Circle())
-          }
-          Spacer()
-          Button { model.stepTrack(1) } label: {
-            Image(systemName: "forward.end.fill").font(.title3).foregroundStyle(AppTheme.textPrimary)
-          }
-          Spacer()
-          Button { model.queueSheetOpen = true } label: {
-            Image(systemName: "list.bullet")
-              .font(.subheadline)
-              .foregroundStyle(model.queueSheetOpen ? model.palette.accent : AppTheme.textMuted)
-          }
-        }
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
     .padding(.horizontal, 22)
     .padding(.vertical, 10)
@@ -527,6 +553,16 @@ struct NowPlayingStage: View {
     }
   }
 
+  static func interludeWindow(_ line: LyricLine, nextTimeMs: Int64) -> Range<Int64>? {
+    guard nextTimeMs > line.timeMs else { return nil }
+    let hasRealEnd = !line.words.isEmpty || (line.endMs > line.timeMs && line.endMs < nextTimeMs - 300)
+    let singEnd: Int64 = hasRealEnd
+      ? max(line.endMs, line.words.last?.endMs ?? line.endMs)
+      : line.timeMs + min(5200, max(2200, Int64(line.text.count) * 250))
+    guard nextTimeMs - singEnd >= 4000 else { return nil }
+    return (singEnd + 200)..<(nextTimeMs - 140)
+  }
+
   private func wordHighlightedText(_ words: [LyricWord], elapsedMs: Int64) -> Text {
     words.reduce(Text("")) { acc, word in
       let dur = max(140.0, Double(word.endMs - word.startMs))
@@ -536,3 +572,34 @@ struct NowPlayingStage: View {
   }
 }
 
+
+struct InterludeDotsView: View {
+  let progress: Double
+  let right: Bool
+  let accent: Color
+  let nowMs: Int64
+
+  var body: some View {
+    let visible = progress >= 0
+    let p = max(0, progress)
+    let envelope = p > 0.9 ? min(1, max(0, (1 - p) / 0.1)) : 1
+    HStack(spacing: 9) {
+      ForEach(0..<3, id: \.self) { i in
+        let fill = min(1, max(0, (p - Double(i) / 3) * 3))
+        let pulse = 0.06 * sin(Double(nowMs) / 360 - Double(i) * 0.85)
+        Circle()
+          .fill(Color.adaptiveInk)
+          .frame(width: 9, height: 9)
+          .scaleEffect(0.84 + 0.22 * fill + pulse)
+          .opacity(0.24 + 0.76 * fill)
+          .shadow(color: accent.opacity(fill), radius: 6 * fill)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
+    .frame(height: visible ? 34 : 0)
+    .opacity(visible ? envelope : 0)
+    .scaleEffect(visible ? 1 : 0.72, anchor: right ? .trailing : .leading)
+    .clipped()
+    .animation(.spring(response: 0.45, dampingFraction: 0.85), value: visible)
+  }
+}

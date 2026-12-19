@@ -87,6 +87,8 @@ const TABS: TabItem[] = [
 struct Index {
   @StorageProp('safeTop') safeTop: number = 38
   @StorageProp('safeBottom') safeBottom: number = 20
+  @StorageProp('safeLeft') safeLeft: number = 0
+  @StorageProp('safeRight') safeRight: number = 0
   @StorageProp('systemDark') @Watch('onSystemDarkChange') systemDark: boolean = true
 
   // Navigation & layout
@@ -312,7 +314,19 @@ struct Index {
         onPause: () => { this.pausePlayback() },
         onNext: () => { this.stepTrack(1) },
         onPrevious: () => { this.stepTrack(-1) },
-        onSeek: (timeMs: number) => { this.seekTo(timeMs) }
+        onSeek: (timeMs: number) => { this.seekTo(timeMs) },
+        onToggleFavorite: () => {
+          if (this.song) this.toggleLike(this.song)
+        },
+        onSetLoopMode: (mode: PlayMode) => {
+          if (this.heartbeatActive) {
+            this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), this.playMode).catch(() => {})
+            return
+          }
+          this.cancelMix()
+          this.playMode = mode
+          this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), this.playMode).catch(() => {})
+        }
       }).catch(() => {})
     }
     this.loadHome()
@@ -1130,6 +1144,9 @@ struct Index {
       this.showBanner('已取消喜欢')
     }
     this.store.saveString('localLikedSongs', JSON.stringify(this.likedSongs)).catch(() => {})
+    if (this.song && this.song.id === song.id) {
+      this.bgMedia.syncFavoriteAndMode(willLike, this.playMode).catch(() => {})
+    }
     if (this.account) {
       setCloudLiked(song.id, willLike).catch(() => {})
     }
@@ -1827,6 +1844,7 @@ struct Index {
       this.playMode = 'sequential'
       this.showBanner('播放方式：列表顺序')
     }
+    this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), this.playMode).catch(() => {})
   }
 
   private cycleQuality(): void {
@@ -1974,16 +1992,42 @@ struct Index {
     return raw
   }
 
+  private scrollLyricToCenter(targetIdx: number, animated: boolean): void {
+    if (targetIdx < 0 || !this.lyricsSynced || this.lyricLines.length === 0) return
+    try {
+      if (animated && this.lyricViewportHeight > 80) {
+        const rect = this.lyricScroller.getItemRect(targetIdx)
+        const cur = this.lyricScroller.currentOffset()
+        if (rect && rect.height > 0 && cur !== undefined) {
+          const targetCenterY = this.lyricViewportHeight * 0.42
+          const itemCenterY = rect.y + rect.height * 0.5
+          const delta = itemCenterY - targetCenterY
+          if (Math.abs(delta) > 1.5) {
+            this.lyricScroller.scrollTo({
+              xOffset: 0,
+              yOffset: cur.yOffset + delta,
+              animation: {
+                duration: 640,
+                curve: curves.cubicBezierCurve(0.22, 1, 0.36, 1),
+                canOverScroll: false
+              }
+            })
+          }
+          return
+        }
+      }
+      this.lyricScroller.scrollToIndex(targetIdx, animated, ScrollAlign.CENTER)
+    } catch {
+      // Ignore scroll race while list mounts.
+    }
+  }
+
   private scheduleLyricCenterScroll(animated: boolean, delayMs: number = 80): void {
     if (!this.lyricsSynced || this.lyricLines.length === 0) return
     const targetIdx = this.activeLyricIdx >= 0 ? this.activeLyricIdx : 0
     setTimeout(() => {
       if (!this.isLyricsVisible() || Date.now() < this.manualScrollUntil) return
-      try {
-        this.lyricScroller.scrollToIndex(targetIdx, animated, ScrollAlign.CENTER)
-      } catch {
-        // Ignore scroll race while list mounts.
-      }
+      this.scrollLyricToCenter(targetIdx, animated)
     }, delayMs)
   }
 
@@ -1993,11 +2037,7 @@ struct Index {
     if (nextIdx !== this.activeLyricIdx) {
       this.activeLyricIdx = nextIdx
       if (nextIdx >= 0 && this.isLyricsVisible() && Date.now() >= this.manualScrollUntil) {
-        try {
-          this.lyricScroller.scrollToIndex(nextIdx, true, ScrollAlign.CENTER)
-        } catch {
-          // Ignore scroll race while list is not mounted.
-        }
+        this.scrollLyricToCenter(nextIdx, true)
       }
     }
   }
@@ -2328,6 +2368,7 @@ struct Index {
     } else if (state === 'prepared') {
       if (player.duration > 0) this.duration = player.duration
       this.bgMedia.updateMetadata(song, this.duration).catch(() => {})
+      this.bgMedia.syncFavoriteAndMode(this.isLiked(song.id), this.playMode).catch(() => {})
       if (this.playbackSpeed !== 1.0) {
         try { player.setSpeed(this.speedToEnum(this.playbackSpeed)) } catch {}
       }
@@ -2447,7 +2488,7 @@ struct Index {
         try { player.setSpeed(this.speedToEnum(this.playbackSpeed)) } catch {}
         this.updateLyricClockState()
         this.bgMedia.updateMetadata(song, this.duration).catch(() => {})
-        this.bgMedia.updatePlaybackState(true, resumeSeekMs).catch(() => {})
+        this.bgMedia.updatePlaybackState(true, resumeSeekMs, this.isLiked(song.id), this.playMode).catch(() => {})
       } else {
         player.url = streamUrl
       }
@@ -2823,6 +2864,8 @@ struct Index {
       sleepBadge: this.sleepTimerBadge(),
       safeTop: this.safeTop,
       safeBottom: this.safeBottom,
+      safeLeft: this.safeLeft,
+      safeRight: this.safeRight,
       accent: this.accent(),
       glowTop: this.glowTop(),
       glowMid: this.glowMid(),

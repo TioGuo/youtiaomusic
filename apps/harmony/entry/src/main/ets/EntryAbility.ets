@@ -38,18 +38,33 @@ export default class EntryAbility extends UIAbility {
             const uiContext = mainWindow.getUIContext()
             const systemArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM)
             const indicatorArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR)
-            const topVp = Math.max(0, uiContext.px2vp(systemArea.topRect.height))
-            const bottomVp = Math.max(0, uiContext.px2vp(indicatorArea.bottomRect.height))
-            AppStorage.setOrCreate<number>('safeTop', topVp)
-            AppStorage.setOrCreate<number>('safeBottom', bottomVp)
+            const cutoutArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT)
+            const winWidthPx = mainWindow.getWindowProperties().windowRect.width
+            const topPx = Math.max(systemArea.topRect.height, cutoutArea.topRect.height)
+            const bottomPx = Math.max(indicatorArea.bottomRect.height, cutoutArea.bottomRect.height)
+            const leftPx = cutoutArea.leftRect.width > 0
+              ? (cutoutArea.leftRect.left + cutoutArea.leftRect.width)
+              : systemArea.leftRect.width
+            const rightPx = cutoutArea.rightRect.width > 0
+              ? Math.max(cutoutArea.rightRect.width, winWidthPx > 0 ? (winWidthPx - cutoutArea.rightRect.left) : 0)
+              : systemArea.rightRect.width
+            AppStorage.setOrCreate<number>('safeTop', Math.max(0, uiContext.px2vp(topPx)))
+            AppStorage.setOrCreate<number>('safeBottom', Math.max(0, uiContext.px2vp(bottomPx)))
+            AppStorage.setOrCreate<number>('safeLeft', Math.max(0, uiContext.px2vp(leftPx)))
+            AppStorage.setOrCreate<number>('safeRight', Math.max(0, uiContext.px2vp(rightPx)))
           } catch {
             AppStorage.setOrCreate<number>('safeTop', 38)
             AppStorage.setOrCreate<number>('safeBottom', 20)
+            AppStorage.setOrCreate<number>('safeLeft', 0)
+            AppStorage.setOrCreate<number>('safeRight', 0)
           }
         }
 
         syncInsets()
         mainWindow.on('avoidAreaChange', () => {
+          syncInsets()
+        })
+        mainWindow.on('windowSizeChange', () => {
           syncInsets()
         })
       }).catch(() => {})
