@@ -69,6 +69,9 @@ jobs:
             if ($hasNotes) { gh release edit $env:TAG_NAME --notes-file $notesFile }
           } else {
             # The checkout can point the local tag at the commit instead of the annotation.
-            $notes = if ($hasNotes) { @('--notes-file', $notesFile) } else { @('--notes-from-tag') }
-            gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" @notes
+            if ($hasNotes) {
+              gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" --notes-file $notesFile
+            } else {
+              gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" --notes-from-tag
+            }
           }
