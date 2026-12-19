@@ -1,0 +1,727 @@
+package com.youtiaomusic.app
+
+import android.app.Application
+import android.content.ComponentName
+import android.net.Uri
+import android.os.Bundle
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import coil.compose.AsyncImage
+import java.io.File
+import java.util.Calendar
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlinx.coroutines.*
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SyncedLyricList(
+  model: MusicModel,
+  activeIdx: Int,
+  accent: Color,
+  compact: Boolean,
+  modifier: Modifier = Modifier
+) {
+  BoxWithConstraints(modifier) {
+    val listState = rememberLazyListState()
+    var manualUntil by remember { mutableLongStateOf(0L) }
+    val topPad = (maxHeight * 0.42f).coerceAtLeast(100.dp)
+    val bottomPad = (maxHeight * 0.46f).coerceAtLeast(120.dp)
+
+    LaunchedEffect(listState.isScrollInProgress) {
+      if (listState.isScrollInProgress) manualUntil = System.currentTimeMillis() + 2200L
+    }
+    LaunchedEffect(activeIdx, model.lyricLines.size) {
+      if (model.lyricLines.isNotEmpty() && System.currentTimeMillis() >= manualUntil) {
+        val target = activeIdx.coerceAtLeast(0)
+        runCatching { listState.animateScrollToItem(target, 0) }
+      }
+    }
+
+    LazyColumn(
+      state = listState,
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(top = topPad, bottom = bottomPad),
+      verticalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 18.dp)
+    ) {
+      itemsIndexed(model.lyricLines, key = { idx, l -> "ly-$idx-${l.timeMs}" }) { idx, line ->
+        val isCurrent = idx == activeIdx
+        val right = line.agent == "v2"
+        val align = if (right) TextAlign.End else TextAlign.Start
+        val lineScale by animateFloatAsState(
+          targetValue = if (isCurrent) 1f else 0.94f,
+          animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.78f),
+          label = "lyricLineScale"
+        )
+        val lineAlpha by animateFloatAsState(
+          targetValue = when {
+            isCurrent -> 1f
+            activeIdx >= 0 && abs(idx - activeIdx) == 1 -> 0.62f
+            else -> 0.36f
+          },
+          animationSpec = tween(260),
+          label = "lyricLineAlpha"
+        )
+        Column(
+          Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+              scaleX = lineScale
+              scaleY = lineScale
+              alpha = lineAlpha
+              transformOrigin = TransformOrigin(if (right) 1f else 0f, 0.5f)
+            }
+            .clickable {
+              manualUntil = 0L
+              model.seekTo(line.timeMs)
+            }
+            .padding(vertical = 4.dp)
+        ) {
+          if (isCurrent && line.words.isNotEmpty()) {
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = if (right) Arrangement.End else Arrangement.Start
+            ) {
+              line.words.forEach { w ->
+                val dur = (w.endMs - w.startMs).coerceAtLeast(140L).toFloat()
+                val p = ((model.elapsedMs - w.startMs) / dur).coerceIn(0f, 1f)
+                val sinP = sin(p * PI).toFloat()
+                val wordAlpha = 0.36f + 0.64f * p
+                val liftPx = if (p > 0f) (-7f * sinP - 2f * p) else 0f
+                val popScale = 1f + 0.045f * sinP
+                Text(
+                  text = w.text,
+                  color = appColors().textPrimary.copy(alpha = wordAlpha),
+                  fontSize = if (compact) 21.sp else 24.sp,
+                  fontWeight = FontWeight.Bold,
+                  lineHeight = if (compact) 30.sp else 35.sp,
+                  modifier = Modifier.graphicsLayer {
+                    translationY = liftPx
+                    scaleX = popScale
+                    scaleY = popScale
+                  }
+                )
+              }
+            }
+          } else {
+            Text(
+              line.text,
+              color = appColors().textPrimary,
+              fontSize = if (isCurrent) (if (compact) 21.sp else 24.sp) else (if (compact) 16.sp else 18.sp),
+              fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+              lineHeight = if (isCurrent) (if (compact) 30.sp else 34.sp) else (if (compact) 24.sp else 26.sp),
+              textAlign = align,
+              modifier = Modifier.fillMaxWidth()
+            )
+          }
+          if (model.showRomanization && line.romanization.isNotEmpty()) {
+            Text(line.romanization, color = if (isCurrent) appColors().textSecondary else appColors().textLyricInactive, fontSize = 12.sp, textAlign = align, modifier = Modifier.fillMaxWidth())
+          }
+          if (model.showTranslation && line.translation.isNotEmpty()) {
+            Text(line.translation, color = if (isCurrent) accent else appColors().textLyricInactive, fontSize = if (isCurrent) 14.sp else 13.sp, textAlign = align, modifier = Modifier.fillMaxWidth())
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun LandscapeNowPlayingContent(
+  model: MusicModel,
+  song: Song,
+  activeIdx: Int,
+  accent: Color,
+  coverScale: Float
+) {
+  var dragging by remember { mutableStateOf(false) }
+  var dragPos by remember { mutableFloatStateOf(0f) }
+  val shownPos = if (dragging) dragPos else model.elapsedMs.toFloat()
+
+  Row(
+    Modifier
+      .fillMaxSize()
+      .statusBarsPadding()
+      .navigationBarsPadding()
+      .padding(horizontal = 22.dp, vertical = 10.dp),
+    horizontalArrangement = Arrangement.spacedBy(16.dp)
+  ) {
+    // Left Column (54%): Minimalist Centered Live Lyrics
+    Column(Modifier.weight(0.54f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        IconButton(onClick = { model.expanded = false }, modifier = Modifier.size(34.dp)) {
+          Icon(Icons.Rounded.KeyboardArrowDown, null, tint = appColors().textSecondary)
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+          if (model.lyricSourcePref == LyricSourcePref.AUTO) (if (model.activeLyricSource == "amll") "AMLL" else "自动") else "网易云",
+          color = if (model.activeLyricSource == "amll") accent else appColors().textMuted,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Medium,
+          modifier = Modifier.clickable {
+            model.setLyricSource(if (model.lyricSourcePref == LyricSourcePref.AUTO) LyricSourcePref.NETEASE else LyricSourcePref.AUTO)
+          }.padding(horizontal = 6.dp, vertical = 4.dp)
+        )
+        Text(
+          "译",
+          color = if (model.showTranslation) accent else appColors().textFaint,
+          fontSize = 12.sp,
+          fontWeight = if (model.showTranslation) FontWeight.Bold else FontWeight.Normal,
+          modifier = Modifier.clickable { model.toggleTranslation() }.padding(horizontal = 5.dp, vertical = 4.dp)
+        )
+        Text(
+          "音",
+          color = if (model.showRomanization) accent else appColors().textFaint,
+          fontSize = 12.sp,
+          fontWeight = if (model.showRomanization) FontWeight.Bold else FontWeight.Normal,
+          modifier = Modifier.clickable { model.toggleRomanization() }.padding(horizontal = 5.dp, vertical = 4.dp)
+        )
+      }
+      if (model.lyricsLoading) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
+      } else if (model.lyricsSynced && model.lyricLines.isNotEmpty()) {
+        SyncedLyricList(model, activeIdx, accent, compact = true, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp))
+      } else {
+        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
+          Text(model.plainLyric.ifBlank { "暂无歌词" }, color = appColors().textSecondary, fontSize = 16.sp, lineHeight = 28.sp)
+        }
+      }
+    }
+
+    // Right Column (46%): Vertically Centered Minimalist Cover + Controls
+    Column(
+      Modifier.weight(0.46f).fillMaxHeight().padding(end = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+    ) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        AsyncImage(
+          song.cover,
+          null,
+          Modifier.size(112.dp).scale(coverScale).clip(RoundedCornerShape(16.dp)).background(appColors().surfaceSolid),
+          contentScale = ContentScale.Crop
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(song.title, color = appColors().textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(
+            song.artists,
+            color = appColors().textSecondary,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable {
+              if (song.primaryArtistId > 0L) {
+                model.expanded = false
+                model.openArtist(song.primaryArtistId, song.artists)
+              }
+            }
+          )
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+            Icon(
+              if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+              null,
+              tint = if (model.isLiked(song.id)) accent else appColors().textSecondary,
+              modifier = Modifier.size(20.dp).clickable { model.toggleLike(song) }
+            )
+            Icon(
+              Icons.Rounded.PlaylistAdd,
+              null,
+              tint = appColors().textSecondary,
+              modifier = Modifier.size(20.dp).clickable { model.openPlaylistPicker(song) }
+            )
+            if (song.id in model.downloadingIds) {
+              CircularProgressIndicator(Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
+            } else {
+              Icon(
+                if (model.findDownload(song.id) != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                null,
+                tint = if (model.findDownload(song.id) != null) appColors().statusSuccess else appColors().textSecondary,
+                modifier = Modifier.size(20.dp).clickable { model.downloadSong(song) }
+              )
+            }
+            Box(
+              Modifier.clip(RoundedCornerShape(10.dp)).background(appColors().surfaceCard).clickable { model.qualitySheetOpen = true }.padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+              Text((if (model.isLocalPlayback) "本地 · ${model.actualQuality.label}" else model.actualQuality.label) + " ▾", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            }
+          }
+        }
+      }
+
+      Column {
+        if (model.mixing) Text("AutoMix", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Slider(
+          modifier = if (model.mixing) Modifier.shadow(12.dp, CircleShape, false, accent, accent) else Modifier,
+          value = shownPos.coerceIn(0f, model.durationMs.coerceAtLeast(1L).toFloat()),
+          onValueChange = { dragging = true; dragPos = it },
+          valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
+          onValueChangeFinished = { model.seekTo(dragPos.toLong()); dragging = false },
+          colors = SliderDefaults.colors(thumbColor = appColors().textPrimary, activeTrackColor = appColors().textPrimary, inactiveTrackColor = appColors().surfaceElevated)
+        )
+        Row(Modifier.fillMaxWidth()) {
+          Text(Catalog.formatTime(shownPos.toLong()), color = appColors().textMuted, fontSize = 10.sp)
+          Spacer(Modifier.weight(1f))
+          Text(Catalog.formatTime(model.durationMs), color = appColors().textMuted, fontSize = 10.sp)
+        }
+      }
+
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { model.cyclePlayMode() }, modifier = Modifier.size(38.dp)) {
+          Icon(
+            when (model.playMode) {
+              PlayMode.REPEAT -> Icons.Rounded.RepeatOne
+              PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
+              PlayMode.SEQUENTIAL -> Icons.Rounded.PlaylistPlay
+              PlayMode.LOOP -> Icons.Rounded.Repeat
+            },
+            null,
+            tint = if (model.playMode == PlayMode.LOOP && !model.heartbeatActive) appColors().textMuted else accent
+          )
+        }
+        IconButton(onClick = { model.stepTrack(-1) }, modifier = Modifier.size(44.dp)) {
+          Icon(Icons.Rounded.SkipPrevious, null, tint = appColors().textPrimary, modifier = Modifier.size(28.dp))
+        }
+        IconButton(onClick = { model.togglePlay() }, modifier = Modifier.size(50.dp).clip(CircleShape).background(appColors().textPrimary)) {
+          Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = appColors().onAccent, modifier = Modifier.size(26.dp))
+        }
+        IconButton(onClick = { model.stepTrack(1) }, modifier = Modifier.size(44.dp)) {
+          Icon(Icons.Rounded.SkipNext, null, tint = appColors().textPrimary, modifier = Modifier.size(28.dp))
+        }
+        IconButton(onClick = { model.queueSheetOpen = true }, modifier = Modifier.size(38.dp)) {
+          Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (model.queueSheetOpen) accent else appColors().textMuted)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun NowPlayingStage(
+  model: MusicModel,
+  accent: Color,
+  glowTop: Color,
+  glowMid: Color,
+  glassTint: Color,
+  dockTint: Color,
+  isSplitPane: Boolean,
+  isLandscapePhone: Boolean = false
+) {
+  val song = model.currentSong
+  val activeIdx = Catalog.activeLyricIndex(model.lyricLines, model.elapsedMs)
+  val coverScale by animateFloatAsState(
+    targetValue = if (model.playing) 1f else 0.91f,
+    animationSpec = spring(stiffness = Spring.StiffnessLow, dampingRatio = 0.72f),
+    label = "coverScale"
+  )
+  val pillOffset by animateDpAsState(
+    targetValue = if (model.lyricsMode) 58.dp else 0.dp,
+    animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.78f),
+    label = "playerPillOffset"
+  )
+
+  Box(
+    Modifier
+      .fillMaxSize()
+      .background(Brush.verticalGradient(listOf(glowTop, glowMid, appColors().bgSecondary)))
+  ) {
+    if (isLandscapePhone && !isSplitPane && song != null) {
+      LandscapeNowPlayingContent(model, song, activeIdx, accent, coverScale)
+    } else {
+    Column(
+      Modifier
+        .fillMaxSize()
+        .statusBarsPadding()
+        .navigationBarsPadding()
+        .padding(horizontal = 20.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (!isSplitPane) {
+          IconButton(onClick = { model.expanded = false }, modifier = Modifier.size(38.dp).clip(CircleShape).background(appColors().borderStrong)) {
+            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = appColors().textPrimary)
+          }
+        } else {
+          Spacer(Modifier.size(38.dp))
+        }
+        Spacer(Modifier.weight(1f))
+        Box(
+          Modifier
+            .width(124.dp)
+            .height(36.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(appColors().borderStrong)
+            .padding(4.dp)
+        ) {
+          Box(
+            Modifier
+              .offset(x = pillOffset)
+              .width(58.dp)
+              .height(28.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(appColors().textPrimary)
+          )
+          Row(Modifier.fillMaxSize()) {
+            listOf(false to "封面", true to "歌词").forEach { (isLyric, label) ->
+              val selected = model.lyricsMode == isLyric
+              Box(
+                Modifier
+                  .width(58.dp)
+                  .height(28.dp)
+                  .clickable { model.lyricsMode = isLyric },
+                contentAlignment = Alignment.Center
+              ) {
+                Text(label, color = if (selected) appColors().onAccent else appColors().textBody, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+        }
+        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.size(38.dp))
+      }
+
+      if (song == null) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+          Text("选择一首喜欢的歌开始播放", color = appColors().textSecondary)
+        }
+      } else {
+        val pagerState = rememberPagerState(initialPage = if (model.lyricsMode) 1 else 0, pageCount = { 2 })
+        LaunchedEffect(model.lyricsMode) {
+          val target = if (model.lyricsMode) 1 else 0
+          if (pagerState.currentPage != target) pagerState.animateScrollToPage(target)
+        }
+        LaunchedEffect(pagerState.currentPage) {
+          model.lyricsMode = pagerState.currentPage == 1
+        }
+        HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+          if (page == 0) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+              Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                AsyncImage(
+                  song.cover,
+                  null,
+                  Modifier
+                    .size(if (isSplitPane) 250.dp else 290.dp)
+                    .scale(coverScale)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(appColors().surfaceSolid)
+                    .clickable { model.lyricsMode = true },
+                  contentScale = ContentScale.Crop
+                )
+              }
+              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                  Text(song.title, color = appColors().textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(
+                    song.artists,
+                    color = appColors().textSecondary,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    modifier = Modifier.clickable {
+                      if (song.primaryArtistId > 0L) {
+                        if (!isSplitPane) model.expanded = false
+                        model.openArtist(song.primaryArtistId, song.artists)
+                      }
+                    }
+                  )
+                }
+                IconButton(
+                  onClick = { model.openPlaylistPicker(song) },
+                  modifier = Modifier.size(38.dp).clip(CircleShape).background(appColors().surfaceElevated)
+                ) {
+                  Icon(Icons.Rounded.PlaylistAdd, null, tint = appColors().textPrimary)
+                }
+                IconButton(
+                  onClick = { model.downloadSong(song) },
+                  modifier = Modifier.size(38.dp).clip(CircleShape).background(appColors().surfaceElevated)
+                ) {
+                  if (song.id in model.downloadingIds) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
+                  } else {
+                    Icon(
+                      if (model.findDownload(song.id) != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                      null,
+                      tint = if (model.findDownload(song.id) != null) appColors().statusSuccess else appColors().textPrimary
+                    )
+                  }
+                }
+                IconButton(
+                  onClick = { model.toggleLike(song) },
+                  modifier = Modifier.size(38.dp).clip(CircleShape).background(appColors().surfaceElevated)
+                ) {
+                  Icon(if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (model.isLiked(song.id)) accent else appColors().textPrimary)
+                }
+              }
+
+              Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                  Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(appColors().surfaceElevated)
+                    .clickable { model.qualitySheetOpen = true }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                  Text(
+                    (if (model.isLocalPlayback) "本地 · ${model.actualQuality.label}" else model.actualQuality.label) + " ▾",
+                    color = accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                  )
+                }
+                if (model.isTrialStream) {
+                  Box(Modifier.clip(RoundedCornerShape(12.dp)).background(appColors().statusWarningBg).padding(horizontal = 9.dp, vertical = 4.dp)) {
+                    Text("试听片段", color = appColors().statusWarning, fontSize = 11.sp)
+                  }
+                }
+                Box(
+                  Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(appColors().surfaceCard)
+                    .clickable { model.lyricsMode = true }
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                  Text(if (model.activeLyricSource == "amll") "AMLL 逐字" else "网易云歌词", color = appColors().textSecondary, fontSize = 11.sp)
+                }
+              }
+
+              val preview = when {
+                model.lyricsLoading -> "正在同步歌词…"
+                model.lyricsSynced && model.lyricLines.isNotEmpty() -> model.lyricLines[activeIdx.coerceAtLeast(0)].text
+                else -> model.plainLyric.lineSequence().firstOrNull().orEmpty().ifBlank { "点击查看歌词" }
+              }
+              Column(
+                Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(16.dp))
+                  .background(glassTint)
+                  .border(0.7.dp, appColors().surfaceElevated, RoundedCornerShape(16.dp))
+                  .clickable { model.lyricsMode = true }
+                  .padding(horizontal = 16.dp, vertical = 10.dp)
+              ) {
+                Text(preview, color = appColors().textPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val trans = if (model.showTranslation && activeIdx in model.lyricLines.indices) model.lyricLines[activeIdx].translation else ""
+                if (trans.isNotEmpty()) Text(trans, color = accent, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+            }
+          } else {
+            // AMLL Word-by-Word + Duet Lyrics Stage
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AsyncImage(song.cover, null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable { model.lyricsMode = false }, contentScale = ContentScale.Crop)
+                Column(Modifier.weight(1f).clickable { model.lyricsMode = false }) {
+                  Text(song.title, color = appColors().textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(song.artists, color = appColors().textSecondary, fontSize = 12.sp, maxLines = 1)
+                }
+                MiniToggle(
+                  label = if (model.lyricSourcePref == LyricSourcePref.AUTO) (if (model.activeLyricSource == "amll") "AMLL" else "自动") else "网易云",
+                  active = model.activeLyricSource == "amll",
+                  accent = accent
+                ) {
+                  model.setLyricSource(if (model.lyricSourcePref == LyricSourcePref.AUTO) LyricSourcePref.NETEASE else LyricSourcePref.AUTO)
+                }
+                MiniToggle("译", model.showTranslation, accent) { model.toggleTranslation() }
+                MiniToggle("音", model.showRomanization, accent) { model.toggleRomanization() }
+              }
+
+              if (model.lyricsLoading) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
+              } else if (model.lyricsSynced && model.lyricLines.isNotEmpty()) {
+                SyncedLyricList(model, activeIdx, accent, compact = false, modifier = Modifier.weight(1f).fillMaxWidth())
+              } else {
+              Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 20.dp)) {
+                Text(model.plainLyric.ifBlank { "暂无歌词" }, color = appColors().textBody, fontSize = 18.sp, lineHeight = 32.sp)
+              }
+            }
+          }
+          }
+        }
+
+        // Slider & Transport Controls
+        var dragging by remember { mutableStateOf(false) }
+        var dragPos by remember { mutableFloatStateOf(0f) }
+        val shownPos = if (dragging) dragPos else model.elapsedMs.toFloat()
+
+        Column {
+          if (model.mixing) Text("AutoMix", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          Slider(
+            modifier = if (model.mixing) Modifier.shadow(12.dp, CircleShape, false, accent, accent) else Modifier,
+            value = shownPos.coerceIn(0f, model.durationMs.coerceAtLeast(1L).toFloat()),
+            onValueChange = { dragging = true; dragPos = it },
+            valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
+            onValueChangeFinished = { model.seekTo(dragPos.toLong()); dragging = false },
+            colors = SliderDefaults.colors(thumbColor = appColors().textPrimary, activeTrackColor = accent, inactiveTrackColor = appColors().borderStrong)
+          )
+          Row(Modifier.fillMaxWidth()) {
+            Text(Catalog.formatTime(shownPos.toLong()), color = appColors().textSecondary, fontSize = 11.sp)
+            Spacer(Modifier.weight(1f))
+            Text(Catalog.formatTime(model.durationMs), color = appColors().textSecondary, fontSize = 11.sp)
+          }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          IconButton(onClick = { model.cyclePlayMode() }) {
+            Icon(
+              when (model.playMode) {
+                PlayMode.REPEAT -> Icons.Rounded.RepeatOne
+                PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
+                PlayMode.SEQUENTIAL -> Icons.Rounded.PlaylistPlay
+                PlayMode.LOOP -> Icons.Rounded.Repeat
+              },
+              null,
+              tint = if (model.playMode == PlayMode.LOOP && !model.heartbeatActive) appColors().textSecondary else accent
+            )
+          }
+          IconButton(onClick = { model.stepTrack(-1) }, modifier = Modifier.size(52.dp)) {
+            Icon(Icons.Rounded.SkipPrevious, null, tint = appColors().textPrimary, modifier = Modifier.size(34.dp))
+          }
+          IconButton(
+            onClick = { model.togglePlay() },
+            modifier = Modifier.size(66.dp).clip(CircleShape).background(appColors().textPrimary)
+          ) {
+            Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = appColors().onAccent, modifier = Modifier.size(34.dp))
+          }
+          IconButton(onClick = { model.stepTrack(1) }, modifier = Modifier.size(52.dp)) {
+            Icon(Icons.Rounded.SkipNext, null, tint = appColors().textPrimary, modifier = Modifier.size(34.dp))
+          }
+          IconButton(onClick = { model.queueSheetOpen = true }) {
+            Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (model.queueSheetOpen) accent else appColors().textSecondary)
+          }
+        }
+      }
+    }
+    }
+
+    if (model.queueSheetOpen) {
+      Box(Modifier.fillMaxSize().background(appColors().shadowColor).clickable { model.queueSheetOpen = false }) {
+        Column(
+          Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .fillMaxHeight(0.62f)
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(dockTint)
+            .clickable(enabled = false) {}
+            .navigationBarsPadding()
+            .padding(16.dp)
+        ) {
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("播放队列 · ${model.queue.size} 首", color = appColors().textPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            val badge = model.sleepTimerBadge()
+            if (badge.isNotEmpty()) {
+              Box(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(appColors().surfaceCard).clickable { model.settingsOpen = true }.padding(horizontal = 8.dp, vertical = 4.dp)
+              ) {
+                Text(badge, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+            if (model.queue.size > 1) {
+              Box(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(appColors().surfaceCard).clickable { model.clearUpcomingQueue() }.padding(horizontal = 8.dp, vertical = 4.dp)
+              ) {
+                Text("清空待播", color = appColors().textMuted, fontSize = 12.sp)
+              }
+            }
+            IconButton(onClick = { model.queueSheetOpen = false }) { Icon(Icons.Rounded.Close, null, tint = appColors().textPrimary) }
+          }
+          LazyColumn(Modifier.weight(1f)) {
+            itemsIndexed(model.queue, key = { idx, s -> "qd-$idx-${s.id}" }) { idx, s ->
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { TrackRow(s, idx, model.queue, showIndex = true, model = model, accent = accent) }
+                if (idx != model.currentIndex) {
+                  IconButton(onClick = { model.removeQueueAt(idx) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Close, null, tint = appColors().textFaint, modifier = Modifier.size(16.dp))
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun MiniToggle(label: String, active: Boolean, accent: Color, onClick: () -> Unit) {
+  Box(
+    Modifier
+      .clip(RoundedCornerShape(12.dp))
+      .background(if (active) accent else appColors().surfaceElevated)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 9.dp, vertical = 5.dp)
+  ) {
+    Text(label, color = if (active) appColors().onAccent else appColors().textBody, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+  }
+}
+

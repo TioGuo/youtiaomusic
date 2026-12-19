@@ -1,0 +1,1318 @@
+package com.youtiaomusic.app
+
+import android.app.Application
+import android.content.ComponentName
+import android.net.Uri
+import android.webkit.CookieManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlinx.coroutines.*
+
+class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
+  private val store = LocalStore(app)
+  private val connection = MediaController.Builder(
+    app,
+    SessionToken(app, ComponentName(app, PlaybackService::class.java))
+  ).buildAsync()
+
+  var controller by mutableStateOf<MediaController?>(null)
+  var activeTab by mutableIntStateOf(0)
+  var homeFilter by mutableIntStateOf(0)
+  var librarySegment by mutableIntStateOf(0)
+  var searchKind by mutableStateOf(SearchKind.TRACKS)
+
+  // Account & Multi-method Login
+  var account by mutableStateOf<AccountInfo?>(null)
+  var qrOpen by mutableStateOf(false)
+  var loginTab by mutableIntStateOf(0)
+  var qrUrl by mutableStateOf("")
+  var qrStatus by mutableStateOf("正在生成登录二维码…")
+  var qrExpired by mutableStateOf(false)
+  var phoneInput by mutableStateOf("")
+  var captchaInput by mutableStateOf("")
+  var smsCooldown by mutableIntStateOf(0)
+  var cookieInput by mutableStateOf("")
+  var loginBusy by mutableStateOf(false)
+  var loginError by mutableStateOf("")
+  var settingsOpen by mutableStateOf(false)
+  var dailySongs by mutableStateOf<List<Song>>(emptyList())
+  var userPlaylists by mutableStateOf<List<PlaylistSummary>>(emptyList())
+  var heartbeatActive by mutableStateOf(false)
+
+  // Discovery, Playlist & Artist
+  var homeLoading by mutableStateOf(true)
+  var homeError by mutableStateOf("")
+  var recommendedPlaylists by mutableStateOf<List<PlaylistSummary>>(emptyList())
+  var topCharts by mutableStateOf<List<PlaylistSummary>>(emptyList())
+  var newSongs by mutableStateOf<List<Song>>(emptyList())
+  var activePlaylist by mutableStateOf<PlaylistDetail?>(null)
+  var playlistFilter by mutableStateOf("")
+  var playlistSelectMode by mutableStateOf(false)
+  var selectedTrackIds by mutableStateOf<Set<String>>(emptySet())
+  var playlistLoading by mutableStateOf(false)
+  var activeArtist by mutableStateOf<ArtistDetail?>(null)
+  var artistLoading by mutableStateOf(false)
+
+  // Search
+  var query by mutableStateOf("")
+  var songResults by mutableStateOf<List<Song>>(emptyList())
+  var artistResults by mutableStateOf<List<ArtistRef>>(emptyList())
+  var playlistResults by mutableStateOf<List<PlaylistSummary>>(emptyList())
+  var searching by mutableStateOf(false)
+  var searchMessage by mutableStateOf("")
+  var recentQueries by mutableStateOf(listOf("周杰伦", "陈奕迅", "林俊杰", "Taylor Swift"))
+
+  // Playback & Queue
+  var queue by mutableStateOf<List<Song>>(emptyList())
+  var currentIndex by mutableIntStateOf(-1)
+  var currentSong by mutableStateOf<Song?>(null)
+  var playing by mutableStateOf(false)
+  var elapsedMs by mutableLongStateOf(0L)
+  var durationMs by mutableLongStateOf(1L)
+  var playMode by mutableStateOf(PlayMode.LOOP)
+  var playQuality by mutableStateOf(AudioQuality.EXHIGH)
+  var actualQuality by mutableStateOf(AudioQuality.EXHIGH)
+  var isTrialStream by mutableStateOf(false)
+  var isLocalPlayback by mutableStateOf(false)
+  var downloadQuality by mutableStateOf(AudioQuality.LOSSLESS)
+  var downloadingIds by mutableStateOf<Set<String>>(emptySet())
+  var banner by mutableStateOf("")
+
+  // Lyrics & Theme
+  var expanded by mutableStateOf(false)
+  var lyricsMode by mutableStateOf(false)
+  var queueSheetOpen by mutableStateOf(false)
+  var qualitySheetOpen by mutableStateOf(false)
+  var lyricCacheBytes by mutableLongStateOf(0L)
+  var lyricSourcePref by mutableStateOf(LyricSourcePref.AUTO)
+  var activeLyricSource by mutableStateOf("netease")
+  var showTranslation by mutableStateOf(true)
+  var showRomanization by mutableStateOf(false)
+  var lyricLines by mutableStateOf<List<LyricLine>>(emptyList())
+  var plainLyric by mutableStateOf("")
+  var lyricsSynced by mutableStateOf(false)
+  var lyricsLoading by mutableStateOf(false)
+  var palette by mutableStateOf(CoverThemeExtractor.defaultPalette)
+
+  // Library & Persistence
+  var recentTracks by mutableStateOf<List<Song>>(emptyList())
+  var likedIds by mutableStateOf<Set<String>>(emptySet())
+  var likedSongs by mutableStateOf<List<Song>>(emptyList())
+  var downloads by mutableStateOf<List<DownloadedItem>>(emptyList())
+  var createPlaylistOpen by mutableStateOf(false)
+  var playlistPickerSong by mutableStateOf<Song?>(null)
+  var playlistPickerBatch by mutableStateOf<List<Song>>(emptyList())
+  var playlistActionBusy by mutableStateOf(false)
+
+  // Sleep timer, fade, speed & theme
+  var sleepMode by mutableStateOf("off")
+  var sleepRemainingSec by mutableIntStateOf(0)
+  var autoMix by mutableStateOf(store.autoMix)
+    private set
+  var mixing by mutableStateOf(false)
+    private set
+  private var sourceUri: Uri? = null
+  private var deck: MixDeck? = null
+  private var mixTask: Job? = null
+  val fadeWindow get() = if (autoMix && fadeSeconds == 0) 4 else fadeSeconds
+
+  fun enableAutoMix(enabled: Boolean) {
+    cancelMix()
+    store.autoMix = enabled
+    autoMix = enabled
+  }
+
+  private fun cancelMix() {
+    mixTask?.cancel()
+    mixTask = null
+    deck?.player?.release()
+    deck = null
+    mixing = false
+    controller?.volume = 1f
+  }
+
+  private fun tickMix(ctrl: MediaController): Boolean {
+    if (!autoMix || !playing || isTrialStream || sleepMode == "track" ||
+      playMode == PlayMode.REPEAT || queue.size < 2 || durationMs < 30000 || playJob?.isActive == true) {
+      if (mixTask != null) cancelMix()
+      return false
+    }
+    val left = durationMs - elapsedMs
+    if (left > 26000L) {
+      if (deck != null) cancelMix()
+      return false
+    }
+    val window = fadeWindow * 1000L
+    val source = sourceUri ?: return false
+    if (mixTask == null && left > window + 500) {
+      val index = nextIndex(1, true)
+      val song = queue.getOrNull(index) ?: return false
+      if (song.durationMs in 1L..29999L) return false
+      mixTask = viewModelScope.launch {
+        val local = findDownload(song.id)?.takeIf { File(it.filePath).exists() }
+        val stream = if (local == null) runCatching { Catalog.resolveStream(song.id, playQuality) }.getOrNull() else null
+        ensureActive()
+        val (uri, quality) = when {
+          local != null -> Uri.fromFile(File(local.filePath)) to local.quality
+          stream != null && !stream.isTrial -> Uri.parse(stream.url) to stream.quality
+          else -> return@launch
+        }
+        val app = getApplication<Application>()
+        val next = MixDeck(index, song, uri, quality, app)
+        deck = next
+        val a = beatGrid(app, source) ?: return@launch
+        ensureActive()
+        val b = beatGrid(app, uri) ?: return@launch
+        ensureActive()
+        val ratio = b[0].toFloat() / a[0]
+        if (ratio in 0.94f..1.06f && next.windowMs == 0L) {
+          next.rate = ratio
+          next.shiftMs = (durationMs - window - a[1] + (b[1] / ratio).toLong()) % a[0]
+        }
+      }
+    }
+    val next = deck ?: return false
+    val p = next.player
+    if (queue.getOrNull(next.index)?.id != next.song.id || p.playerError != null || (next.windowMs > 0 && !p.playWhenReady)) {
+      cancelMix()
+      return false
+    }
+    if (left > window + next.shiftMs || p.playbackState != Player.STATE_READY) return false
+    if (next.windowMs == 0L) {
+      if (left < 700) return false
+      next.windowMs = left
+      p.setPlaybackSpeed(playbackSpeed * next.rate)
+      p.play()
+    }
+    val phase = (1.0 - left.toDouble() / next.windowMs).coerceIn(0.0, 1.0) * PI / 2
+    mixing = p.isPlaying && phase > 0
+    ctrl.volume = kotlin.math.cos(phase).toFloat()
+    p.volume = sin(phase).toFloat()
+    if (left <= 120 && mixing) promoteMix()
+    return true
+  }
+
+  private fun promoteMix(): Boolean {
+    val next = deck ?: return false
+    if (!mixing || !next.player.isPlaying || queue.getOrNull(next.index)?.id != next.song.id) return false
+    val service = PlaybackService.current ?: return false
+    deck = null
+    mixing = false
+    mixTask?.cancel()
+    mixTask = null
+    next.player.volume = 1f
+    next.player.setPlaybackSpeed(playbackSpeed)
+    if (!service.promote(next.player)) {
+      next.player.release()
+      return false
+    }
+    sourceUri = next.uri
+    playAt(next.index, next.player.currentPosition, next.quality)
+    return true
+  }
+
+  var fadeSeconds by mutableIntStateOf(2)
+  var playbackSpeed by mutableFloatStateOf(1f)
+  var themeMode by mutableStateOf("system")
+
+  private var playJob: Job? = null
+  private var lyricJob: Job? = null
+  private var themeJob: Job? = null
+  private var searchJob: Job? = null
+  private var qrJob: Job? = null
+  private var bannerJob: Job? = null
+  private var sleepJob: Job? = null
+  private var fadeJob: Job? = null
+  private var consecutiveFailures = 0
+
+  init {
+    val prefs = store.load()
+    playQuality = prefs.playQuality
+    actualQuality = prefs.playQuality
+    downloadQuality = prefs.downloadQuality
+    lyricSourcePref = prefs.lyricSource
+    showTranslation = prefs.showTranslation
+    showRomanization = prefs.showRomanization
+    fadeSeconds = prefs.fadeSeconds
+    themeMode = prefs.themeMode
+    recentTracks = prefs.recentTracks
+    likedSongs = prefs.localLikedSongs
+    likedIds = prefs.localLikedSongs.map { it.id }.toSet()
+    downloads = prefs.downloads
+    if (prefs.lastQueue.isNotEmpty() && prefs.lastQueueIndex in prefs.lastQueue.indices) {
+      queue = prefs.lastQueue
+      currentIndex = prefs.lastQueueIndex
+      val restored = prefs.lastQueue[prefs.lastQueueIndex]
+      currentSong = restored
+      durationMs = restored.durationMs.coerceAtLeast(1L)
+      loadLyricsFor(restored)
+      themeJob = viewModelScope.launch { palette = CoverThemeExtractor.extract(restored.cover) }
+    }
+    lyricCacheBytes = store.lyricCacheBytes()
+    if (prefs.cookie.isNotEmpty()) {
+      Catalog.setSessionCookie(prefs.cookie)
+      viewModelScope.launch { restoreAccount() }
+    }
+
+    connection.addListener({
+      if (!connection.isCancelled) {
+        runCatching { connection.get() }.onSuccess { ctrl ->
+          controller = ctrl
+          ctrl.addListener(this)
+          playing = ctrl.isPlaying
+        }
+      }
+    }, app.mainExecutor)
+
+    loadHome()
+    viewModelScope.launch {
+      while (true) {
+        val ctrl = controller
+        if (ctrl != null && currentSong != null) {
+          playing = ctrl.isPlaying
+          elapsedMs = ctrl.currentPosition.coerceAtLeast(0L)
+          if (ctrl.duration > 0L) durationMs = ctrl.duration
+          if (!tickMix(ctrl) && fadeWindow > 0 && playing && fadeJob?.isActive != true && durationMs > fadeWindow * 2000L) {
+            val remaining = durationMs - elapsedMs
+            val windowMs = fadeWindow * 1000L
+            if (remaining in 1L..windowMs) {
+              ctrl.volume = (remaining.toFloat() / windowMs).coerceIn(0.04f, 1f)
+            }
+          }
+        }
+        delay(if (deck != null || playing && lyricsSynced && (expanded || lyricsMode)) 16L else 220L)
+      }
+    }
+  }
+
+  override fun onCleared() {
+    cancelMix()
+    controller?.removeListener(this)
+    MediaController.releaseFuture(connection)
+  }
+
+  override fun onPlaybackStateChanged(playbackState: Int) {
+    if (playbackState == Player.STATE_ENDED) {
+      if (sleepMode != "track" && promoteMix()) return
+      cancelMix()
+      if (sleepMode == "track") {
+        sleepMode = "off"
+        sleepRemainingSec = 0
+        controller?.pause()
+        showBanner("已播完本首，定时暂停生效")
+        return
+      }
+      if (playMode == PlayMode.REPEAT && !heartbeatActive) {
+        controller?.seekTo(0L)
+        controller?.play()
+      } else {
+        val next = nextIndex(1, automatic = true)
+        if (next >= 0) playAt(next)
+      }
+    }
+  }
+
+  override fun onIsPlayingChanged(isPlaying: Boolean) {
+    if (!isPlaying && controller?.playbackState != Player.STATE_ENDED && deck != null) cancelMix()
+    playing = isPlaying
+    if (isPlaying) consecutiveFailures = 0
+  }
+
+  override fun onPlayerError(error: PlaybackException) {
+    if (queue.size > 1 && consecutiveFailures < 3) {
+      consecutiveFailures++
+      val title = currentSong?.title ?: "当前歌曲"
+      showBanner("《$title》暂不可播，已自动跳过")
+      viewModelScope.launch {
+        delay(650L)
+        val next = nextIndex(1, automatic = true)
+        if (next >= 0 && next != currentIndex) playAt(next)
+      }
+    } else {
+      consecutiveFailures = 0
+      showBanner("播放失败，试试切歌或切换音质")
+    }
+  }
+
+  fun showBanner(text: String) {
+    banner = text
+    bannerJob?.cancel()
+    bannerJob = viewModelScope.launch {
+      delay(2400L)
+      banner = ""
+    }
+  }
+
+  fun loadHome() {
+    viewModelScope.launch {
+      homeLoading = true
+      homeError = ""
+      val playlists = async { runCatching { Catalog.fetchRecommendedPlaylists(12) }.getOrDefault(emptyList()) }
+      val charts = async { runCatching { Catalog.fetchTopCharts(8) }.getOrDefault(emptyList()) }
+      val fresh = async { runCatching { Catalog.fetchNewSongs(12) }.getOrDefault(emptyList()) }
+      recommendedPlaylists = playlists.await()
+      topCharts = charts.await()
+      newSongs = fresh.await()
+      if (recommendedPlaylists.isEmpty() && topCharts.isEmpty() && newSongs.isEmpty()) {
+        homeError = "无法连接推荐内容，请检查网络后重试"
+      }
+      homeLoading = false
+    }
+  }
+
+  private suspend fun restoreAccount() {
+    val info = runCatching { Catalog.fetchAccount() }.getOrNull()
+    account = info
+    if (info != null) {
+      dailySongs = runCatching { Catalog.fetchDailyRecommendations() }.getOrDefault(emptyList())
+      userPlaylists = runCatching { Catalog.fetchUserPlaylists(info.id) }.getOrDefault(emptyList())
+      val cloudLikes = runCatching { Catalog.fetchLikedIds(info.id) }.getOrDefault(emptySet())
+      if (cloudLikes.isNotEmpty()) likedIds = likedIds + cloudLikes
+    }
+  }
+
+  fun openQrLogin(initialTab: Int = 0) {
+    settingsOpen = false
+    qrOpen = true
+    loginTab = initialTab
+    loginError = ""
+    loginBusy = false
+    if (initialTab == 2) startQrFlow() else qrJob?.cancel()
+  }
+
+  fun switchLoginTab(tab: Int) {
+    loginTab = tab
+    loginError = ""
+    if (tab == 2) startQrFlow() else qrJob?.cancel()
+  }
+
+  fun startQrFlow() {
+    qrExpired = false
+    qrUrl = ""
+    qrStatus = "正在生成登录二维码…"
+    qrJob?.cancel()
+    qrJob = viewModelScope.launch {
+      val key = runCatching { Catalog.createQrKey() }.getOrDefault("")
+      if (key.isEmpty()) {
+        qrStatus = "生成二维码失败，请重试"
+        qrExpired = true
+        return@launch
+      }
+      qrUrl = Catalog.qrLoginUrl(key)
+      qrStatus = "请用网易云音乐 App 扫码确认登录"
+      while (isActive && qrOpen && loginTab == 2) {
+        delay(2200L)
+        val res = runCatching { Catalog.checkQrLogin(key) }.getOrNull() ?: continue
+        when (res.status) {
+          "scanned" -> qrStatus = if (res.nickname.isNotEmpty()) "已扫码（${res.nickname}），请在手机确认" else "已扫码，请在手机确认"
+          "expired" -> {
+            qrStatus = "二维码已过期，点下方刷新"
+            qrExpired = true
+            break
+          }
+          "authorized" -> {
+            completeLoginWithCookie(res.cookie)
+            break
+          }
+        }
+      }
+    }
+  }
+
+  private suspend fun completeLoginWithCookie(cookie: String) {
+    if (cookie.isEmpty()) {
+      loginError = "未获取到登录凭证（MUSIC_U），请改用网页或 Cookie 登录"
+      return
+    }
+    val res = runCatching { Catalog.loginWithCookie(cookie) }
+      .getOrElse { CookieLoginResult(false, message = "账号状态校验未通过，请重试") }
+    val validated = res.account
+    if (res.ok && validated != null) {
+      store.saveCookie(res.cookie)
+      account = validated
+      restoreAccount()
+      closeQrLogin()
+      showBanner("欢迎回来，${validated.nickname}")
+    } else {
+      loginError = res.message.ifBlank { "账号状态校验未通过，请重试" }
+    }
+  }
+
+  fun requestSmsCode() {
+    if (smsCooldown > 0 || loginBusy) return
+    loginError = ""
+    loginBusy = true
+    viewModelScope.launch {
+      val err = runCatching { Catalog.sendSmsCaptcha(phoneInput) }.getOrElse { "发送失败，请检查网络" }
+      loginBusy = false
+      if (err.isNotEmpty()) {
+        loginError = err
+      } else {
+        showBanner("验证码已发送，请查收短信")
+        smsCooldown = 60
+        while (smsCooldown > 0) {
+          delay(1000L)
+          smsCooldown--
+        }
+      }
+    }
+  }
+
+  fun submitSmsLogin() {
+    if (loginBusy) return
+    loginError = ""
+    loginBusy = true
+    viewModelScope.launch {
+      val res = runCatching { Catalog.loginWithSms(phoneInput, captchaInput) }
+        .getOrElse { SmsLoginResult(false, message = "登录请求失败，请检查网络") }
+      loginBusy = false
+      if (res.ok && res.cookie.isNotEmpty()) {
+        completeLoginWithCookie(res.cookie)
+      } else {
+        loginError = res.message
+      }
+    }
+  }
+
+  fun submitCookieLogin() {
+    if (loginBusy) return
+    loginError = ""
+    loginBusy = true
+    viewModelScope.launch {
+      val res = runCatching { Catalog.loginWithCookie(cookieInput) }
+        .getOrElse { CookieLoginResult(false, message = "Cookie 验证失败") }
+      loginBusy = false
+      if (res.ok && res.account != null) {
+        store.saveCookie(res.cookie)
+        account = res.account
+        restoreAccount()
+        closeQrLogin()
+        showBanner("欢迎回来，${res.account.nickname}")
+      } else {
+        loginError = res.message
+      }
+    }
+  }
+
+  fun syncWebViewCookies(manual: Boolean) {
+    val cm = CookieManager.getInstance()
+    val raw = listOf("https://music.163.com", "https://y.music.163.com")
+      .mapNotNull { cm.getCookie(it) }
+      .joinToString(";")
+    val cookie = Catalog.normalizeAuthCookie(raw)
+    if (cookie.isNotEmpty()) {
+      viewModelScope.launch { completeLoginWithCookie(cookie) }
+    } else if (manual) {
+      loginError = "暂未检测到登录状态，请先在网页中完成登录"
+    }
+  }
+
+  fun closeQrLogin() {
+    qrJob?.cancel()
+    qrOpen = false
+    loginError = ""
+  }
+
+  fun logout() {
+    Catalog.setSessionCookie("")
+    store.saveCookie("")
+    runCatching {
+      val cm = CookieManager.getInstance()
+      cm.removeAllCookies(null)
+      cm.flush()
+    }
+    account = null
+    dailySongs = emptyList()
+    userPlaylists = emptyList()
+    heartbeatActive = false
+    settingsOpen = false
+    showBanner("已退出登录")
+  }
+
+  fun startHeartbeat() {
+    val acc = account
+    if (acc == null) {
+      showBanner("请先登录以使用心动模式")
+      openQrLogin()
+      return
+    }
+    showBanner("正在开启心动模式…")
+    viewModelScope.launch {
+      if (userPlaylists.isEmpty()) {
+        userPlaylists = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+      }
+      val likedPid = userPlaylists.firstOrNull { it.group == "liked" }?.id ?: 0L
+      if (likedIds.isEmpty()) {
+        val fresh = runCatching { Catalog.fetchLikedIds(acc.id) }.getOrDefault(emptySet())
+        if (fresh.isNotEmpty()) likedIds = fresh
+      }
+      val cur = currentSong
+      val seedId = if (cur != null && cur.id in likedIds) cur.id else likedIds.randomOrNull().orEmpty()
+      if (likedPid <= 0L || seedId.isEmpty()) {
+        showBanner("请先红心收藏至少一首歌曲")
+        return@launch
+      }
+      var tracks = runCatching { Catalog.fetchHeartbeatTracks(seedId, likedPid) }.getOrDefault(emptyList())
+      if (tracks.isEmpty()) {
+        val likedDetail = runCatching { Catalog.fetchPlaylistDetail(likedPid) }.getOrNull()
+        val seen = HashSet<String>()
+        tracks = ((likedDetail?.tracks ?: emptyList()) + dailySongs).filter { seen.add(it.id) }
+      }
+      if (tracks.isEmpty()) {
+        showBanner("暂时无法获取心动推荐列表")
+      } else {
+        heartbeatActive = true
+        playMode = PlayMode.LOOP
+        playFromList(tracks, 0, shuffleStart = true, keepHeartbeat = true)
+        showBanner("心动模式已开启 · ${tracks.size} 首")
+      }
+    }
+  }
+
+  fun isActiveCreatedPlaylist(): Boolean {
+    val pid = activePlaylist?.id ?: return false
+    return account != null && userPlaylists.any { it.id == pid && it.group == "created" }
+  }
+
+  fun openPlaylistPicker(song: Song) {
+    if (account == null) {
+      showBanner("登录后可将歌曲加入歌单")
+      openQrLogin()
+      return
+    }
+    playlistPickerSong = song
+  }
+
+  fun submitCreatePlaylist(name: String, isPrivate: Boolean) {
+    val clean = name.trim()
+    if (clean.isEmpty() || playlistActionBusy) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val created = runCatching { Catalog.createUserPlaylist(clean, isPrivate) }.getOrNull()
+        if (created == null) {
+          showBanner("创建歌单失败")
+        } else {
+          createPlaylistOpen = false
+          val acc = account
+          val refreshed = if (acc != null) runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList()) else emptyList()
+          userPlaylists = if (refreshed.isNotEmpty()) refreshed else listOf(created) + userPlaylists
+          showBanner("已创建歌单「${created.name}」")
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  fun deleteActivePlaylist() {
+    val target = activePlaylist ?: return
+    if (!isActiveCreatedPlaylist() || playlistActionBusy) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ok = runCatching { Catalog.deleteUserPlaylist(target.id) }.getOrDefault(false)
+        if (!ok) {
+          showBanner("删除歌单失败")
+        } else {
+          userPlaylists = userPlaylists.filterNot { it.id == target.id }
+          activePlaylist = null
+          showBanner("已删除歌单「${target.name}」")
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  fun addSongToPlaylist(playlist: PlaylistSummary, song: Song) {
+    if (playlistActionBusy) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ok = runCatching { Catalog.editPlaylistTracks(playlist.id, song.id, "add") }.getOrDefault(false)
+        if (!ok) {
+          showBanner("添加失败，歌曲可能已在歌单中")
+        } else {
+          playlistPickerSong = null
+          showBanner("已添加到「${playlist.name}」")
+          account?.let { acc ->
+            val refreshed = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+            if (refreshed.isNotEmpty()) userPlaylists = refreshed
+          }
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  fun removeSongFromActivePlaylist(song: Song) {
+    val active = activePlaylist ?: return
+    if (playlistActionBusy) return
+    if (active.id == -103L) {
+      findDownload(song.id)?.let { deleteDownload(it) }
+      val remaining = active.tracks.filterNot { it.id == song.id }
+      activePlaylist = active.copy(cover = remaining.firstOrNull()?.cover ?: active.cover, tracks = remaining)
+      return
+    }
+    if (!isActiveCreatedPlaylist()) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ok = runCatching { Catalog.editPlaylistTracks(active.id, song.id, "del") }.getOrDefault(false)
+        if (!ok) {
+          showBanner("移出歌曲失败")
+        } else {
+          val remaining = active.tracks.filterNot { it.id == song.id }
+          activePlaylist = active.copy(description = "${remaining.size} 首歌曲", tracks = remaining)
+          showBanner("已从「${active.name}」移出")
+          account?.let { acc ->
+            val refreshed = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+            if (refreshed.isNotEmpty()) userPlaylists = refreshed
+          }
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  fun openPlaylist(summary: PlaylistSummary) {
+    activeArtist = null
+    playlistFilter = ""
+    playlistSelectMode = false
+    selectedTrackIds = emptySet()
+    playlistLoading = true
+    activePlaylist = PlaylistDetail(summary.id, summary.name, summary.cover, summary.subtitle, emptyList())
+    viewModelScope.launch {
+      val detail = runCatching { Catalog.fetchPlaylistDetail(summary.id) }.getOrNull()
+      if (detail != null) activePlaylist = detail
+      playlistLoading = false
+    }
+  }
+
+  fun openVirtualPlaylist(id: Long, name: String, description: String, tracks: List<Song>) {
+    activeArtist = null
+    playlistFilter = ""
+    playlistSelectMode = false
+    selectedTrackIds = emptySet()
+    playlistLoading = false
+    activePlaylist = PlaylistDetail(id, name, tracks.firstOrNull()?.cover, description, tracks)
+  }
+
+  fun filteredActivePlaylistTracks(): List<Song> {
+    val all = activePlaylist?.tracks ?: return emptyList()
+    val q = playlistFilter.trim().lowercase()
+    if (q.isEmpty()) return all
+    return all.filter {
+      it.title.lowercase().contains(q) || it.artists.lowercase().contains(q) || it.album.lowercase().contains(q)
+    }
+  }
+
+  fun exitPlaylistSelectMode() {
+    playlistSelectMode = false
+    selectedTrackIds = emptySet()
+  }
+
+  fun toggleTrackSelection(id: String) {
+    selectedTrackIds = if (id in selectedTrackIds) selectedTrackIds - id else selectedTrackIds + id
+  }
+
+  fun toggleSelectAllFiltered() {
+    val visible = filteredActivePlaylistTracks()
+    if (visible.isEmpty()) return
+    selectedTrackIds = if (visible.all { it.id in selectedTrackIds }) emptySet() else visible.map { it.id }.toSet()
+  }
+
+  private fun selectedSongs(): List<Song> =
+    (activePlaylist?.tracks ?: emptyList()).filter { it.id in selectedTrackIds }
+
+  fun batchEnqueueSelected() {
+    val picked = selectedSongs()
+    if (picked.isEmpty()) { showBanner("请先选择至少一首歌曲"); return }
+    if (queue.isEmpty()) {
+      playFromList(picked, 0)
+    } else {
+      val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
+      queue = queue.toMutableList().apply { addAll(insertAt, picked) }
+      persistQueueState()
+    }
+    exitPlaylistSelectMode()
+    showBanner("已将 ${picked.size} 首加入下一首播放")
+  }
+
+  fun openBatchPlaylistPicker() {
+    val picked = selectedSongs()
+    if (picked.isEmpty()) { showBanner("请先选择至少一首歌曲"); return }
+    if (account == null) {
+      showBanner("登录后可将歌曲加入歌单")
+      openQrLogin()
+      return
+    }
+    playlistPickerSong = null
+    playlistPickerBatch = picked
+  }
+
+  fun addBatchToPlaylist(playlist: PlaylistSummary, songs: List<Song>) {
+    if (playlistActionBusy || songs.isEmpty()) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ok = runCatching { Catalog.editPlaylistTracksBatch(playlist.id, songs.map { it.id }, "add") }.getOrDefault(false)
+        if (!ok) {
+          showBanner("批量添加失败")
+        } else {
+          playlistPickerBatch = emptyList()
+          exitPlaylistSelectMode()
+          showBanner("已添加 ${songs.size} 首到「${playlist.name}」")
+          account?.let { acc ->
+            val refreshed = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+            if (refreshed.isNotEmpty()) userPlaylists = refreshed
+          }
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  fun batchDownloadSelected() {
+    val picked = selectedSongs()
+    if (picked.isEmpty()) { showBanner("请先选择至少一首歌曲"); return }
+    exitPlaylistSelectMode()
+    var queued = 0
+    picked.forEach { song ->
+      if (findDownload(song.id) == null && song.id !in downloadingIds) {
+        queued++
+        downloadSong(song)
+      }
+    }
+    showBanner(if (queued > 0) "开始批量下载 $queued 首歌曲…" else "所选歌曲均已离线下载")
+  }
+
+  fun batchRemoveSelected() {
+    val active = activePlaylist ?: return
+    val picked = selectedSongs()
+    if (picked.isEmpty() || playlistActionBusy) return
+    if (active.id == -103L) {
+      picked.forEach { song -> findDownload(song.id)?.let { deleteDownload(it) } }
+      val removeIds = picked.map { it.id }.toSet()
+      val remaining = active.tracks.filterNot { it.id in removeIds }
+      activePlaylist = active.copy(cover = remaining.firstOrNull()?.cover ?: active.cover, tracks = remaining)
+      exitPlaylistSelectMode()
+      showBanner("已删除 ${picked.size} 首离线下载")
+      return
+    }
+    if (!isActiveCreatedPlaylist()) return
+    playlistActionBusy = true
+    viewModelScope.launch {
+      try {
+        val ids = picked.map { it.id }
+        val ok = runCatching { Catalog.editPlaylistTracksBatch(active.id, ids, "del") }.getOrDefault(false)
+        if (!ok) {
+          showBanner("批量移出失败")
+        } else {
+          val idSet = ids.toSet()
+          val remaining = active.tracks.filterNot { it.id in idSet }
+          activePlaylist = active.copy(description = "${remaining.size} 首歌曲", tracks = remaining)
+          exitPlaylistSelectMode()
+          showBanner("已移出 ${ids.size} 首歌曲")
+          account?.let { acc ->
+            val refreshed = runCatching { Catalog.fetchUserPlaylists(acc.id) }.getOrDefault(emptyList())
+            if (refreshed.isNotEmpty()) userPlaylists = refreshed
+          }
+        }
+      } finally {
+        playlistActionBusy = false
+      }
+    }
+  }
+
+  private fun persistQueueState() {
+    val capped: List<Song>
+    val savedIdx: Int
+    if (queue.size <= 100) {
+      capped = queue
+      savedIdx = currentIndex
+    } else {
+      val start = (currentIndex - 20).coerceIn(0, queue.size - 100)
+      capped = queue.subList(start, start + 100)
+      savedIdx = (currentIndex - start).coerceIn(0, capped.lastIndex)
+    }
+    store.saveLastQueue(capped, savedIdx)
+  }
+
+  fun clearUpcomingQueue() {
+    if (queue.size <= 1) return
+    val cur = queue.getOrNull(currentIndex) ?: return
+    queue = listOf(cur)
+    currentIndex = 0
+    persistQueueState()
+    showBanner("已清空待播队列")
+  }
+
+  fun exportDownloadedSong(song: Song) {
+    val item = findDownload(song.id) ?: run { showBanner("未找到本地音频文件"); return }
+    viewModelScope.launch(Dispatchers.IO) {
+      val ok = store.exportDownloadToMusic(item, "${song.artists} - ${song.title}")
+      withContext(Dispatchers.Main) {
+        showBanner(if (ok) "已导出到系统 Music/YoutiaoMusic 目录" else "导出失败")
+      }
+    }
+  }
+
+  fun updateFadeSeconds(sec: Int) {
+    if (autoMix && sec == 0) return
+    cancelMix()
+    fadeSeconds = sec
+    store.saveFadeSeconds(sec)
+    showBanner(if (sec > 0) "平滑淡入淡出：$sec 秒" else "已关闭淡入淡出")
+  }
+
+  fun updatePlaybackSpeed(rate: Float) {
+    cancelMix()
+    playbackSpeed = rate
+    controller?.setPlaybackSpeed(rate)
+    showBanner("播放倍速：${rate}x")
+  }
+
+  fun updateThemeMode(mode: String) {
+    themeMode = mode
+    store.saveThemeMode(mode)
+    val label = when (mode) {
+      "light" -> "浅色模式"
+      "dark" -> "深色模式"
+      else -> "跟随系统"
+    }
+    showBanner("外观主题：$label")
+  }
+
+  private fun rampVolumeIn(ctrl: MediaController) {
+    fadeJob?.cancel()
+    if (fadeWindow <= 0) {
+      ctrl.volume = 1f
+      return
+    }
+    val totalMs = (fadeWindow * 400L).coerceAtMost(1400L)
+    ctrl.volume = 0.06f
+    fadeJob = viewModelScope.launch {
+      val start = System.currentTimeMillis()
+      while (isActive && ctrl.playWhenReady) {
+        val ratio = ((System.currentTimeMillis() - start).toFloat() / totalMs).coerceIn(0f, 1f)
+        ctrl.volume = 0.06f + 0.94f * ratio
+        if (ratio >= 1f) break
+        delay(50L)
+      }
+    }
+  }
+
+  fun setSleepTimer(mode: String) {
+    sleepJob?.cancel()
+    sleepMode = mode
+    if (mode == "off") {
+      sleepRemainingSec = 0
+      showBanner("已关闭定时停止")
+      return
+    }
+    if (mode == "track") {
+      sleepRemainingSec = 0
+      showBanner("将在播完当前曲目后暂停")
+      return
+    }
+    val mins = mode.toIntOrNull() ?: return
+    sleepRemainingSec = mins * 60
+    showBanner("已设定时关闭：$mins 分钟")
+    sleepJob = viewModelScope.launch {
+      while (sleepRemainingSec > 0) {
+        delay(1000L)
+        sleepRemainingSec--
+      }
+      sleepMode = "off"
+      controller?.pause()
+      showBanner("定时关闭已生效，祝好梦")
+    }
+  }
+
+  fun sleepTimerBadge(): String = when {
+    sleepMode == "track" -> "播完本首"
+    sleepMode != "off" && sleepRemainingSec > 0 -> "%d:%02d".format(sleepRemainingSec / 60, sleepRemainingSec % 60)
+    else -> ""
+  }
+
+  fun openDailyPlaylist() {
+    if (dailySongs.isEmpty()) {
+      showBanner("暂无每日推荐")
+      return
+    }
+    openVirtualPlaylist(-100L, "每日歌曲推荐", "根据你的音乐口味每日更新", dailySongs)
+  }
+
+  fun openArtist(id: Long, fallbackName: String = "艺人主页", fallbackCover: String? = null) {
+    if (id <= 0L) return
+    activePlaylist = null
+    artistLoading = true
+    activeArtist = ArtistDetail(id, fallbackName, fallbackCover, "", emptyList())
+    viewModelScope.launch {
+      val detail = runCatching { Catalog.fetchArtistDetail(id) }.getOrNull()
+      if (detail != null) activeArtist = detail
+      artistLoading = false
+    }
+  }
+
+  fun clearSearch() {
+    searchJob?.cancel()
+    query = ""
+    searching = false
+    searchMessage = ""
+    songResults = emptyList()
+    artistResults = emptyList()
+    playlistResults = emptyList()
+  }
+
+  fun totalDownloadBytes(): Long = downloads.sumOf { it.sizeBytes }
+
+  fun clearLyricCache() {
+    store.clearLyricCache()
+    lyricCacheBytes = store.lyricCacheBytes()
+    showBanner("已清理歌词缓存")
+  }
+
+  fun showMatches(songs: List<Song>) {
+    clearSearch()
+    searchKind = SearchKind.TRACKS
+    query = "听歌识曲"
+    songResults = songs
+  }
+
+  fun runSearch(keyword: String? = null) {
+    val term = (keyword ?: query).trim()
+    if (term.isEmpty()) return
+    query = term
+    recentQueries = (listOf(term) + recentQueries.filter { it != term }).take(8)
+    searchJob?.cancel()
+    searchJob = viewModelScope.launch {
+      searching = true
+      searchMessage = ""
+      when (searchKind) {
+        SearchKind.TRACKS -> {
+          val res = runCatching { Catalog.searchSongs(term) }.getOrNull()
+          songResults = res.orEmpty()
+          searchMessage = when {
+            res == null -> "搜索失败，请检查网络"
+            res.isEmpty() -> "没有找到相关歌曲"
+            else -> ""
+          }
+        }
+        SearchKind.ARTISTS -> {
+          val res = runCatching { Catalog.searchArtists(term) }.getOrNull()
+          artistResults = res.orEmpty()
+          searchMessage = when {
+            res == null -> "搜索失败，请检查网络"
+            res.isEmpty() -> "没有找到相关艺人"
+            else -> ""
+          }
+        }
+        SearchKind.PLAYLISTS -> {
+          val res = runCatching { Catalog.searchPlaylists(term) }.getOrNull()
+          playlistResults = res.orEmpty()
+          searchMessage = when {
+            res == null -> "搜索失败，请检查网络"
+            res.isEmpty() -> "没有找到相关歌单"
+            else -> ""
+          }
+        }
+      }
+      searching = false
+    }
+  }
+
+  fun isLiked(id: String): Boolean = id in likedIds
+
+  fun toggleLike(song: Song) {
+    val willLike = !isLiked(song.id)
+    if (willLike) {
+      likedIds = likedIds + song.id
+      likedSongs = listOf(song) + likedSongs.filter { it.id != song.id }
+      showBanner(if (account != null) "已同步红心到云端" else "已加入本机红心")
+    } else {
+      likedIds = likedIds - song.id
+      likedSongs = likedSongs.filter { it.id != song.id }
+      showBanner("已取消喜欢")
+    }
+    store.saveLocalLiked(likedSongs)
+    if (account != null) {
+      viewModelScope.launch { Catalog.setCloudLiked(song.id, willLike) }
+    }
+  }
+
+  fun findDownload(songId: String): DownloadedItem? = downloads.firstOrNull { it.song.id == songId }
+
+  fun downloadSong(song: Song) {
+    if (findDownload(song.id) != null) {
+      showBanner("该歌曲已离线下载")
+      return
+    }
+    if (song.id in downloadingIds) return
+    downloadingIds = downloadingIds + song.id
+    showBanner("开始下载（${downloadQuality.label}）…")
+    viewModelScope.launch {
+      try {
+        val stream = Catalog.resolveStream(song.id, downloadQuality)
+        if (stream == null || stream.isTrial) {
+          showBanner(if (stream?.isTrial == true) "当前账号无法下载完整音源（仅试听）" else "暂无可下载音源")
+          return@launch
+        }
+        val item = store.downloadTrack(song, stream.url, stream.quality)
+        downloads = listOf(item) + downloads.filter { it.song.id != song.id }
+        store.saveDownloads(downloads)
+        showBanner("下载完成 · ${item.quality.label}")
+      } catch (_: Throwable) {
+        showBanner("下载失败，请检查网络")
+      } finally {
+        downloadingIds = downloadingIds - song.id
+      }
+    }
+  }
+
+  fun deleteDownload(item: DownloadedItem) {
+    store.deleteDownloadFile(item.filePath)
+    downloads = downloads.filter { it.song.id != item.song.id }
+    store.saveDownloads(downloads)
+    showBanner("已删除本地下载")
+  }
+
+  fun enqueueNext(song: Song) {
+    if (queue.isEmpty()) {
+      playFromList(listOf(song), 0)
+      return
+    }
+    val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
+    queue = queue.toMutableList().apply { add(insertAt, song) }
+    persistQueueState()
+    showBanner("已加入下一首：${song.title}")
+  }
+
+  fun removeQueueAt(index: Int) {
+    if (index !in queue.indices || index == currentIndex) return
+    queue = queue.filterIndexed { i, _ -> i != index }
+    if (index < currentIndex) currentIndex--
+    persistQueueState()
+  }
+
+  fun cyclePlayMode() {
+    cancelMix()
+    if (heartbeatActive) {
+      showBanner("心动模式下锁定列表循环")
+      return
+    }
+    val values = PlayMode.entries
+    playMode = values[(values.indexOf(playMode) + 1) % values.size]
+    showBanner("播放方式：${playMode.label}")
+  }
+
+  fun updatePlayQuality(quality: AudioQuality) {
+    playQuality = quality
+    store.savePlayQuality(quality)
+    showBanner("默认播放音质：${quality.label}")
+    if (currentSong != null && !isLocalPlayback && currentIndex >= 0) {
+      playAt(currentIndex, resumeMs = elapsedMs)
+    }
+  }
+
+  fun updateDownloadQuality(quality: AudioQuality) {
+    downloadQuality = quality
+    store.saveDownloadQuality(quality)
+    showBanner("默认下载音质：${quality.label}")
+  }
+
+  fun setLyricSource(pref: LyricSourcePref) {
+    lyricSourcePref = pref
+    store.saveLyricSource(pref)
+    showBanner(if (pref == LyricSourcePref.AUTO) "歌词来源：自动 · AMLL 优先" else "歌词来源：仅网易云")
+    currentSong?.let { loadLyricsFor(it, forceRefresh = true) }
+  }
+
+  fun toggleTranslation() {
+    showTranslation = !showTranslation
+    store.saveShowTranslation(showTranslation)
+  }
+
+  fun toggleRomanization() {
+    showRomanization = !showRomanization
+    store.saveShowRomanization(showRomanization)
+  }
+
+  fun playFromList(songs: List<Song>, startIndex: Int, shuffleStart: Boolean = false, keepHeartbeat: Boolean = false) {
+    if (songs.isEmpty()) return
+    if (!keepHeartbeat) heartbeatActive = false
+    queue = songs.toList()
+    if (shuffleStart) {
+      playMode = PlayMode.SHUFFLE
+      playAt(queue.indices.random())
+    } else {
+      playAt(startIndex.coerceIn(0, queue.lastIndex))
+    }
+  }
+
+  private fun nextIndex(step: Int, automatic: Boolean = false): Int {
+    if (queue.isEmpty()) return -1
+    if (queue.size == 1) return if (automatic && playMode == PlayMode.SEQUENTIAL) -1 else 0
+    if (playMode == PlayMode.SHUFFLE && !heartbeatActive) {
+      val pick = queue.indices.random()
+      return if (pick == currentIndex) (pick + 1) % queue.size else pick
+    }
+    if (automatic && playMode == PlayMode.SEQUENTIAL && !heartbeatActive) {
+      val next = currentIndex + step
+      return if (next in queue.indices) next else -1
+    }
+    return (currentIndex + step + queue.size) % queue.size
+  }
+
+  fun stepTrack(delta: Int) {
+    val target = nextIndex(delta, automatic = false)
+    if (target >= 0) playAt(target)
+  }
+
+  private fun loadLyricsFor(song: Song, forceRefresh: Boolean = false) {
+    lyricJob?.cancel()
+    if (!forceRefresh) {
+      val cached = store.readCachedLyrics(song.id, lyricSourcePref)
+      if (cached != null) {
+        lyricLines = cached.lines
+        plainLyric = cached.plain
+        lyricsSynced = cached.synced
+        activeLyricSource = cached.source
+        lyricsLoading = false
+        return
+      }
+    }
+    lyricsLoading = true
+    lyricJob = viewModelScope.launch {
+      val parsed = runCatching { Catalog.fetchLyrics(song.id, lyricSourcePref, song.title, song.artists) }
+        .getOrDefault(ParsedLyrics(emptyList(), "暂无歌词", false, "netease"))
+      ensureActive()
+      lyricLines = parsed.lines
+      plainLyric = parsed.plain
+      lyricsSynced = parsed.synced
+      activeLyricSource = parsed.source
+      lyricsLoading = false
+      store.writeCachedLyrics(song.id, lyricSourcePref, parsed)
+      lyricCacheBytes = store.lyricCacheBytes()
+    }
+  }
+
+  fun playAt(index: Int, resumeMs: Long = 0L, promoted: AudioQuality? = null) {
+    if (promoted == null) {
+      cancelMix()
+      sourceUri = null
+    }
+    val song = queue.getOrNull(index) ?: return
+    currentIndex = index
+    currentSong = song
+    elapsedMs = resumeMs
+    durationMs = song.durationMs.coerceAtLeast(1L)
+    isTrialStream = false
+    isLocalPlayback = false
+    recentTracks = (listOf(song) + recentTracks.filter { it.id != song.id }).take(100)
+    store.saveRecent(recentTracks)
+    persistQueueState()
+
+    loadLyricsFor(song)
+    themeJob?.cancel()
+    themeJob = viewModelScope.launch {
+      palette = CoverThemeExtractor.extract(song.cover)
+    }
+
+    playJob?.cancel()
+    if (promoted != null) {
+      actualQuality = promoted
+      isLocalPlayback = sourceUri?.scheme == "file"
+      return
+    }
+    playJob = viewModelScope.launch {
+      val ctrl = controller
+      if (ctrl == null) {
+        showBanner("播放服务尚未就绪")
+        return@launch
+      }
+      val offline = findDownload(song.id)?.takeIf { File(it.filePath).exists() }
+      val uri: Uri
+      if (offline != null) {
+        uri = Uri.fromFile(File(offline.filePath))
+        actualQuality = offline.quality
+        isLocalPlayback = true
+      } else {
+        val resolved = runCatching { Catalog.resolveStream(song.id, playQuality) }.getOrNull()
+        ensureActive()
+        if (resolved == null) {
+          if (queue.size > 1 && consecutiveFailures < 3) {
+            consecutiveFailures++
+            showBanner("《${song.title}》暂无音源，已自动跳过")
+            delay(650L)
+            val next = nextIndex(1, automatic = true)
+            if (next >= 0 && next != currentIndex) playAt(next)
+          } else {
+            consecutiveFailures = 0
+            showBanner("当前歌曲暂无可播放音源（可扫码登录）")
+          }
+          return@launch
+        }
+        uri = Uri.parse(resolved.url)
+        actualQuality = resolved.quality
+        isTrialStream = resolved.isTrial
+      }
+
+      val meta = MediaMetadata.Builder()
+        .setTitle(song.title)
+        .setArtist(song.artists)
+        .setAlbumTitle(song.album)
+      song.cover?.let { meta.setArtworkUri(Uri.parse(it)) }
+      val item = MediaItem.Builder()
+        .setMediaId(song.id)
+        .setUri(uri)
+        .setMediaMetadata(meta.build())
+        .build()
+      sourceUri = uri
+      ctrl.setMediaItem(item, resumeMs)
+      ctrl.setPlaybackSpeed(playbackSpeed)
+      if (fadeWindow > 0) ctrl.volume = 0.06f else ctrl.volume = 1f
+      ctrl.prepare()
+      ctrl.play()
+      rampVolumeIn(ctrl)
+    }
+  }
+
+  fun togglePlay() {
+    val ctrl = controller ?: return
+    if (ctrl.isPlaying) {
+      fadeJob?.cancel()
+      ctrl.pause()
+    } else if (ctrl.currentMediaItem != null) {
+      ctrl.play()
+      rampVolumeIn(ctrl)
+    } else if (currentIndex >= 0) playAt(currentIndex)
+  }
+
+  fun seekTo(ms: Long) {
+    cancelMix()
+    val clamped = ms.coerceIn(0L, durationMs.coerceAtLeast(1L))
+    elapsedMs = clamped
+    controller?.seekTo(clamped)
+  }
+}
+
