@@ -1,0 +1,907 @@
+import { webview } from '@kit.ArkWeb'
+import {
+  AccountInfo,
+  AudioQuality,
+  formatSize,
+  LyricSourcePref,
+  PlaylistSummary,
+  QUALITY_OPTIONS,
+  qualityLabel,
+  QualityOption,
+  Song
+} from '../Catalog'
+import { ThemeMode } from '../Storage'
+import { DARK_THEME_COLORS, ThemeColors } from '../ThemeTokens'
+import {
+  FADE_OPTIONS,
+  FadeOption,
+  SLEEP_OPTIONS,
+  SleepOption,
+  SPEED_OPTIONS,
+  SpeedOption,
+  THEME_OPTIONS,
+  ThemeOption
+} from '../UiModels'
+
+function qualitySubtitle(key: AudioQuality): string {
+  if (key === 'standard') return '128 kbps · 流畅省流'
+  if (key === 'exhigh') return '320 kbps · 极高立体声'
+  if (key === 'lossless') return 'FLAC · CD 级无损'
+  return 'Hi-Res · 高解析度母带'
+}
+
+@Component
+export struct QrLoginSheet {
+  @Prop loginTab: number = 0
+  @Prop phoneInput: string = ''
+  @Prop captchaInput: string = ''
+  @Prop smsCooldown: number = 0
+  @Prop loginBusy: boolean = false
+  @Prop qrUrl: string = ''
+  @Prop qrStatusText: string = ''
+  @Prop qrExpired: boolean = false
+  @Prop cookieInput: string = ''
+  @Prop loginError: string = ''
+  @Prop accent: string = '#FF9EAE'
+  @Prop sheetTint: string = '#EB16131D'
+  @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
+  @Prop colors: ThemeColors = DARK_THEME_COLORS
+  webController: webview.WebviewController = new webview.WebviewController()
+  onClose: () => void = () => {}
+  onSwitchTab: (tab: number) => void = () => {}
+  onPhoneChange: (val: string) => void = () => {}
+  onCaptchaChange: (val: string) => void = () => {}
+  onCookieChange: (val: string) => void = () => {}
+  onRequestSms: () => void = () => {}
+  onSubmitSms: () => void = () => {}
+  onSyncWebCookies: (manual: boolean) => void = () => {}
+  onStartQr: () => void = () => {}
+  onSubmitCookie: () => void = () => {}
+
+  @Builder
+  private loginTabButton(label: string, idx: number) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.loginTab === idx ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(this.loginTab === idx ? this.colors.onAccent : this.colors.textBody)
+      .layoutWeight(1)
+      .height(34)
+      .textAlign(TextAlign.Center)
+      .borderRadius(14)
+      .backgroundColor(this.loginTab === idx ? this.accent : this.colors.surfaceCard)
+      .onClick(() => { this.onSwitchTab(idx) })
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.colors.scrimHeavy)
+        .onClick(() => { this.onClose() })
+
+      Column({ space: 14 }) {
+        Row() {
+          Text('登录网易云音乐')
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors.textPrimary)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([this.colors.textSecondary])
+            .onClick(() => { this.onClose() })
+        }
+        .width('100%')
+
+        Row({ space: 6 }) {
+          this.loginTabButton('验证码', 0)
+          this.loginTabButton('网页', 1)
+          this.loginTabButton('扫码', 2)
+          this.loginTabButton('Cookie', 3)
+        }
+        .width('100%')
+
+        if (this.loginTab === 0) {
+          Column({ space: 12 }) {
+            TextInput({ placeholder: '输入 11 位中国大陆手机号', text: this.phoneInput })
+              .type(InputType.PhoneNumber)
+              .fontSize(15)
+              .fontColor(this.colors.textPrimary)
+              .placeholderColor(this.colors.textFaint)
+              .backgroundColor(this.colors.borderSubtle)
+              .borderRadius(14)
+              .height(46)
+              .padding({ left: 14, right: 14 })
+              .onChange((val: string) => { this.onPhoneChange(val) })
+
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '短信验证码', text: this.captchaInput })
+                .type(InputType.Number)
+                .fontSize(15)
+                .fontColor(this.colors.textPrimary)
+                .placeholderColor(this.colors.textFaint)
+                .backgroundColor(this.colors.borderSubtle)
+                .borderRadius(14)
+                .height(46)
+                .padding({ left: 14, right: 14 })
+                .layoutWeight(1)
+                .onChange((val: string) => { this.onCaptchaChange(val) })
+
+              Text(this.smsCooldown > 0 ? `${this.smsCooldown}s` : '获取验证码')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.smsCooldown > 0 ? this.colors.textMuted : this.colors.onAccent)
+                .height(46)
+                .padding({ left: 14, right: 14 })
+                .textAlign(TextAlign.Center)
+                .borderRadius(14)
+                .backgroundColor(this.smsCooldown > 0 ? this.colors.surfaceElevated : this.accent)
+                .onClick(() => { this.onRequestSms() })
+            }
+            .width('100%')
+
+            Button(this.loginBusy ? '正在登录…' : '验证码登录')
+              .width('100%')
+              .height(46)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.onAccent)
+              .backgroundColor(this.accent)
+              .borderRadius(16)
+              .onClick(() => { this.onSubmitSms() })
+
+            Text('若遇风控滑块验证，可切到「网页」直接完成官方登录')
+              .fontSize(11)
+              .fontColor(this.colors.textMuted)
+              .textAlign(TextAlign.Center)
+          }
+          .width('100%')
+        } else if (this.loginTab === 1) {
+          Column({ space: 10 }) {
+            Web({ src: 'https://y.music.163.com/m/login', controller: this.webController })
+              .javaScriptAccess(true)
+              .domStorageAccess(true)
+              .width('100%')
+              .height(340)
+              .borderRadius(16)
+              .clip(true)
+              .backgroundColor('#FFFFFF')
+              .onPageEnd(() => {
+                this.onSyncWebCookies(false)
+              })
+
+            Button('我已完成登录 · 同步账号')
+              .width('100%')
+              .height(42)
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.onAccent)
+              .backgroundColor(this.accent)
+              .borderRadius(14)
+              .onClick(() => { this.onSyncWebCookies(true) })
+          }
+          .width('100%')
+        } else if (this.loginTab === 2) {
+          Column({ space: 14 }) {
+            Column() {
+              if (this.qrUrl) {
+                QRCode(this.qrUrl)
+                  .width(188)
+                  .height(188)
+                  .color('#111116')
+                  .backgroundColor('#FFFFFF')
+              } else {
+                LoadingProgress().width(42).height(42).color(this.accent)
+              }
+            }
+            .width(214)
+            .height(214)
+            .borderRadius(20)
+            .backgroundColor('#FFFFFF')
+            .justifyContent(FlexAlign.Center)
+
+            Text(this.qrStatusText)
+              .fontSize(13)
+              .fontColor(this.colors.textBody)
+              .textAlign(TextAlign.Center)
+
+            Button(this.qrExpired ? '刷新二维码' : '重新生成')
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.onAccent)
+              .backgroundColor(this.accent)
+              .borderRadius(18)
+              .padding({ left: 22, right: 22, top: 7, bottom: 7 })
+              .onClick(() => { this.onStartQr() })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          Column({ space: 12 }) {
+            TextArea({ placeholder: '粘贴 MUSIC_U 值或完整网易云 Cookie（可在桌面版账号页一键复制）', text: this.cookieInput })
+              .fontSize(13)
+              .fontColor(this.colors.textPrimary)
+              .placeholderColor(this.colors.textFaint)
+              .backgroundColor(this.colors.borderSubtle)
+              .borderRadius(14)
+              .height(110)
+              .padding(12)
+              .onChange((val: string) => { this.onCookieChange(val) })
+
+            Button(this.loginBusy ? '正在验证…' : '导入并登录')
+              .width('100%')
+              .height(46)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.onAccent)
+              .backgroundColor(this.accent)
+              .borderRadius(16)
+              .onClick(() => { this.onSubmitCookie() })
+          }
+          .width('100%')
+        }
+
+        if (this.loginError) {
+          Text(this.loginError)
+            .fontSize(12)
+            .fontColor(this.colors.statusDanger)
+            .textAlign(TextAlign.Center)
+            .width('100%')
+        }
+      }
+      .width('90%')
+      .constraintSize({ maxWidth: 380 })
+      .padding(20)
+      .borderRadius(28)
+      .clip(true)
+      .backgroundColor(this.sheetTint)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
+      .border({ width: 0.9, color: this.colors.borderStrong })
+      .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: 12 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
+
+@Component
+export struct SettingsSheet {
+  @Prop account: AccountInfo | null = null
+  @Prop themeMode: ThemeMode = 'system'
+  @Prop playQuality: AudioQuality = 'exhigh'
+  @Prop downloadQuality: AudioQuality = 'lossless'
+  @Prop lyricSourcePref: LyricSourcePref = 'auto'
+  @Prop showTranslation: boolean = true
+  @Prop showRomanization: boolean = false
+  @Prop autoMix: boolean = false
+  @Prop fadeWindow: number = 2
+  @Prop playbackSpeed: number = 1.0
+  @Prop sleepMode: string = 'off'
+  @Prop sleepBadge: string = ''
+  @Prop lyricCacheSizeBytes: number = 0
+  @Prop downloadsBytes: number = 0
+  @Prop safeBottom: number = 20
+  @Prop accent: string = '#FF9EAE'
+  @Prop sheetTint: string = '#EB16131D'
+  @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
+  @Prop colors: ThemeColors = DARK_THEME_COLORS
+  onClose: () => void = () => {}
+  onLogout: () => void = () => {}
+  onOpenLogin: () => void = () => {}
+  onSetThemeMode: (mode: ThemeMode) => void = () => {}
+  onSetPlayQuality: (q: AudioQuality) => void = () => {}
+  onSetDownloadQuality: (q: AudioQuality) => void = () => {}
+  onSetLyricSourcePref: (pref: LyricSourcePref) => void = () => {}
+  onToggleTranslation: () => void = () => {}
+  onToggleRomanization: () => void = () => {}
+  onToggleAutoMix: (enabled: boolean) => void = () => {}
+  onSetFadeSeconds: (sec: number) => void = () => {}
+  onSetPlaybackSpeed: (rate: number) => void = () => {}
+  onSetSleepTimer: (key: string) => void = () => {}
+  onClearLyricCache: () => void = () => {}
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.colors.scrimHeavy)
+        .onClick(() => { this.onClose() })
+
+      Column() {
+        Row() {
+          Text('设置与账号')
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors.textPrimary)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([this.colors.textSecondary])
+            .onClick(() => { this.onClose() })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 20, bottom: 12 })
+
+        Scroll() {
+          Column({ space: 18 }) {
+            Row({ space: 12 }) {
+              if (this.account && this.account.avatar) {
+                Image(this.account.avatar).width(46).height(46).borderRadius(23).objectFit(ImageFit.Cover)
+              } else {
+                Column() {
+                  SymbolGlyph($r('sys.symbol.person_crop_circle_fill_1')).fontSize(30).fontColor([this.accent])
+                }
+                .width(46)
+                .height(46)
+                .borderRadius(23)
+                .backgroundColor(this.colors.borderSubtle)
+                .justifyContent(FlexAlign.Center)
+              }
+              Column({ space: 2 }) {
+                Text(this.account ? this.account.nickname : '未登录（游客模式）')
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.colors.textPrimary)
+                Text(this.account ? '会话已加密保存在本机' : '扫码登录以同步每日推荐、歌单和红心')
+                  .fontSize(12)
+                  .fontColor(this.colors.textMuted)
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Text(this.account ? '退出' : '登录')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.account ? this.colors.statusDanger : this.colors.onAccent)
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+                .borderRadius(16)
+                .backgroundColor(this.account ? this.colors.statusDangerBg : this.accent)
+                .onClick(() => {
+                  if (this.account) {
+                    this.onLogout()
+                  } else {
+                    this.onOpenLogin()
+                  }
+                })
+            }
+            .width('100%')
+            .padding(14)
+            .borderRadius(18)
+            .backgroundColor(this.colors.surfaceCard)
+
+            Column({ space: 8 }) {
+              Text('外观主题').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')
+              Row({ space: 8 }) {
+                ForEach(THEME_OPTIONS, (opt: ThemeOption) => {
+                  Text(opt.label)
+                    .fontSize(12)
+                    .fontWeight(this.themeMode === opt.key ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.themeMode === opt.key ? this.colors.onAccent : this.colors.textBody)
+                    .layoutWeight(1)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(14)
+                    .backgroundColor(this.themeMode === opt.key ? this.accent : this.colors.surfaceCard)
+                    .onClick(() => { this.onSetThemeMode(opt.key) })
+                }, (opt: ThemeOption) => 'tm-' + opt.key)
+              }
+              .width('100%')
+            }
+
+            Column({ space: 8 }) {
+              Text('默认播放音质').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')
+              Row({ space: 8 }) {
+                ForEach(QUALITY_OPTIONS, (opt: QualityOption) => {
+                  Text(opt.label)
+                    .fontSize(12)
+                    .fontWeight(this.playQuality === opt.key ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.playQuality === opt.key ? this.colors.onAccent : this.colors.textBody)
+                    .layoutWeight(1)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(14)
+                    .backgroundColor(this.playQuality === opt.key ? this.accent : this.colors.surfaceCard)
+                    .onClick(() => { this.onSetPlayQuality(opt.key) })
+                }, (opt: QualityOption) => 'pq-' + opt.key)
+              }
+              .width('100%')
+            }
+
+            Column({ space: 8 }) {
+              Text('默认下载音质').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')
+              Row({ space: 8 }) {
+                ForEach(QUALITY_OPTIONS, (opt: QualityOption) => {
+                  Text(opt.label)
+                    .fontSize(12)
+                    .fontWeight(this.downloadQuality === opt.key ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.downloadQuality === opt.key ? this.colors.onAccent : this.colors.textBody)
+                    .layoutWeight(1)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(14)
+                    .backgroundColor(this.downloadQuality === opt.key ? this.accent : this.colors.surfaceCard)
+                    .onClick(() => { this.onSetDownloadQuality(opt.key) })
+                }, (opt: QualityOption) => 'dq-' + opt.key)
+              }
+              .width('100%')
+            }
+
+            Column({ space: 8 }) {
+              Text('歌词偏好').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')
+              Row({ space: 8 }) {
+                Text('自动 · AMLL 优先')
+                  .fontSize(12)
+                  .fontWeight(this.lyricSourcePref === 'auto' ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.lyricSourcePref === 'auto' ? this.colors.onAccent : this.colors.textBody)
+                  .layoutWeight(1)
+                  .height(34)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(14)
+                  .backgroundColor(this.lyricSourcePref === 'auto' ? this.accent : this.colors.surfaceCard)
+                  .onClick(() => { this.onSetLyricSourcePref('auto') })
+                Text('仅网易云')
+                  .fontSize(12)
+                  .fontWeight(this.lyricSourcePref === 'netease' ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.lyricSourcePref === 'netease' ? this.colors.onAccent : this.colors.textBody)
+                  .layoutWeight(1)
+                  .height(34)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(14)
+                  .backgroundColor(this.lyricSourcePref === 'netease' ? this.accent : this.colors.surfaceCard)
+                  .onClick(() => { this.onSetLyricSourcePref('netease') })
+              }
+              .width('100%')
+
+              Row({ space: 8 }) {
+                Text(this.showTranslation ? '显示译文：开' : '显示译文：关')
+                  .fontSize(12)
+                  .fontColor(this.showTranslation ? this.colors.onAccent : this.colors.textBody)
+                  .layoutWeight(1)
+                  .height(34)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(14)
+                  .backgroundColor(this.showTranslation ? this.accent : this.colors.surfaceCard)
+                  .onClick(() => { this.onToggleTranslation() })
+                Text(this.showRomanization ? '显示罗马音：开' : '显示罗马音：关')
+                  .fontSize(12)
+                  .fontColor(this.showRomanization ? this.colors.onAccent : this.colors.textBody)
+                  .layoutWeight(1)
+                  .height(34)
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(14)
+                  .backgroundColor(this.showRomanization ? this.accent : this.colors.surfaceCard)
+                  .onClick(() => { this.onToggleRomanization() })
+              }
+              .width('100%')
+            }
+
+            Column({ space: 8 }) {
+              Row() {
+                Text('AutoMix 智能衔接').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody)
+                Blank()
+                Toggle({ type: ToggleType.Switch, isOn: this.autoMix }).selectedColor(this.accent)
+                  .onChange((enabled: boolean) => { this.onToggleAutoMix(enabled) })
+              }.width('100%')
+              Text('平滑淡入淡出').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')
+              Row({ space: 6 }) {
+                ForEach(FADE_OPTIONS, (opt: FadeOption) => {
+                  Text(opt.label)
+                    .fontSize(12)
+                    .fontWeight(this.fadeWindow === opt.sec ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.fadeWindow === opt.sec ? this.colors.onAccent : this.colors.textBody)
+                    .layoutWeight(1)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(12)
+                    .backgroundColor(this.fadeWindow === opt.sec ? this.accent : this.colors.surfaceCard)
+                    .onClick(() => { this.onSetFadeSeconds(opt.sec) })
+                }, (opt: FadeOption) => 'fd-' + opt.sec)
+              }
+              .width('100%')
+            }
+
+            Column({ space: 8 }) {
+              Text('播放倍速').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')
+              Row({ space: 6 }) {
+                ForEach(SPEED_OPTIONS, (opt: SpeedOption) => {
+                  Text(opt.label)
+                    .fontSize(12)
+                    .fontWeight(this.playbackSpeed === opt.rate ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.playbackSpeed === opt.rate ? this.colors.onAccent : this.colors.textBody)
+                    .layoutWeight(1)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(12)
+                    .backgroundColor(this.playbackSpeed === opt.rate ? this.accent : this.colors.surfaceCard)
+                    .onClick(() => { this.onSetPlaybackSpeed(opt.rate) })
+                }, (opt: SpeedOption) => 'sp-' + opt.rate)
+              }
+              .width('100%')
+            }
+
+            Column({ space: 8 }) {
+              Row() {
+                Text('定时关闭').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).layoutWeight(1)
+                if (this.sleepBadge.length > 0) {
+                  Text(this.sleepBadge)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.accent)
+                }
+              }
+              .width('100%')
+              Row({ space: 6 }) {
+                ForEach(SLEEP_OPTIONS, (opt: SleepOption) => {
+                  Text(opt.label)
+                    .fontSize(12)
+                    .fontWeight(this.sleepMode === opt.key ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.sleepMode === opt.key ? this.colors.onAccent : this.colors.textBody)
+                    .layoutWeight(1)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(12)
+                    .backgroundColor(this.sleepMode === opt.key ? this.accent : this.colors.surfaceCard)
+                    .onClick(() => { this.onSetSleepTimer(opt.key) })
+                }, (opt: SleepOption) => 'slp-' + opt.key)
+              }
+              .width('100%')
+            }
+
+            Row({ space: 12 }) {
+              Column({ space: 3 }) {
+                Text('本地缓存').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody)
+                Text(`歌词缓存 ${formatSize(this.lyricCacheSizeBytes) || '0 MB'} · 离线音频 ${formatSize(this.downloadsBytes) || '0 MB'}`)
+                  .fontSize(12)
+                  .fontColor(this.colors.textMuted)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              Text('清理歌词')
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.colors.textPrimary)
+                .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                .borderRadius(14)
+                .backgroundColor(this.colors.surfaceElevated)
+                .onClick(() => { this.onClearLyricCache() })
+            }
+            .width('100%')
+            .padding(14)
+            .borderRadius(16)
+            .backgroundColor(this.colors.surfaceSubtle)
+          }
+          .padding({ left: 20, right: 20, top: 4, bottom: this.safeBottom + 24 })
+        }
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      }
+      .width('100%')
+      .constraintSize({ maxHeight: '78%' })
+      .borderRadius({ topLeft: 28, topRight: 28 })
+      .clip(true)
+      .backgroundColor(this.sheetTint)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
+      .border({ width: 0.9, color: this.colors.borderStrong })
+      .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: -8 })
+      .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
+
+@Component
+export struct CreatePlaylistSheet {
+  @Prop name: string = ''
+  @Prop isPrivate: boolean = false
+  @Prop busy: boolean = false
+  @Prop accent: string = '#FF9EAE'
+  @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
+  @Prop colors: ThemeColors = DARK_THEME_COLORS
+  onNameChange: (val: string) => void = () => {}
+  onPrivateChange: (val: boolean) => void = () => {}
+  onClose: () => void = () => {}
+  onSubmit: () => void = () => {}
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.colors.scrimHeavy)
+        .onClick(() => { this.onClose() })
+
+      Column({ space: 14 }) {
+        Row() {
+          Text('新建歌单')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors.textPrimary)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(20)
+            .fontColor([this.colors.textMuted])
+            .onClick(() => { this.onClose() })
+        }
+        .width('100%')
+
+        TextInput({ text: this.name, placeholder: '输入歌单名称（最多 40 字）' })
+          .placeholderColor(this.colors.textFaint)
+          .fontColor(this.colors.textPrimary)
+          .caretColor(this.accent)
+          .height(44)
+          .width('100%')
+          .padding({ left: 14, right: 14 })
+          .borderRadius(12)
+          .backgroundColor(this.colors.surfaceCard)
+          .maxLength(40)
+          .onChange((val: string) => { this.onNameChange(val) })
+          .onSubmit(() => { this.onSubmit() })
+
+        Row() {
+          Text('设为隐私歌单')
+            .fontSize(14)
+            .fontColor(this.colors.textBody)
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.isPrivate })
+            .selectedColor(this.accent)
+            .onChange((isOn: boolean) => { this.onPrivateChange(isOn) })
+        }
+        .width('100%')
+
+        Row({ space: 10 }) {
+          Text('取消')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.textSecondary)
+            .layoutWeight(1)
+            .height(42)
+            .textAlign(TextAlign.Center)
+            .borderRadius(21)
+            .backgroundColor(this.colors.surfaceCard)
+            .onClick(() => { this.onClose() })
+
+          Text(this.busy ? '创建中…' : '创建')
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors.onAccent)
+            .layoutWeight(1)
+            .height(42)
+            .textAlign(TextAlign.Center)
+            .borderRadius(21)
+            .backgroundColor(this.accent)
+            .onClick(() => { this.onSubmit() })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .constraintSize({ maxWidth: 360 })
+      .padding(20)
+      .borderRadius(24)
+      .backgroundColor(this.colors.bgModal)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
+      .border({ width: 0.9, color: this.colors.borderStrong })
+      .shadow({ radius: 40, color: this.colors.scrimMedium, offsetY: 16 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
+
+@Component
+export struct PlaylistPickerSheet {
+  @Prop song: Song | null = null
+  @Prop batch: Song[] = []
+  @Prop playlists: PlaylistSummary[] = []
+  @Prop safeBottom: number = 20
+  @Prop accent: string = '#FF9EAE'
+  @Prop sheetTint: string = '#EB16131D'
+  @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
+  @Prop colors: ThemeColors = DARK_THEME_COLORS
+  onClose: () => void = () => {}
+  onCreateNew: () => void = () => {}
+  onPickPlaylist: (pl: PlaylistSummary) => void = () => {}
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.colors.scrimHeavy)
+        .onClick(() => { this.onClose() })
+
+      Column({ space: 12 }) {
+        Column()
+          .width(40)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor(this.colors.surfaceStrong)
+          .margin({ top: 10 })
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('添加到歌单')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.textPrimary)
+            Text(this.batch.length > 0 ? `已选 ${this.batch.length} 首歌曲` : (this.song?.name ?? ''))
+              .fontSize(12)
+              .fontColor(this.colors.textMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Text('+ 新建')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors.onAccent)
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(14)
+            .backgroundColor(this.accent)
+            .onClick(() => { this.onCreateNew() })
+
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(20)
+            .fontColor([this.colors.textMuted])
+            .onClick(() => { this.onClose() })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20 })
+
+        Scroll() {
+          Column({ space: 8 }) {
+            if (this.playlists.length === 0) {
+              Text('还没有自建歌单，点右上角「+ 新建」创建一个')
+                .fontSize(13)
+                .fontColor(this.colors.textMuted)
+                .padding({ top: 24, bottom: 24 })
+            } else {
+              ForEach(this.playlists, (pl: PlaylistSummary) => {
+                Row({ space: 12 }) {
+                  Image(pl.cover)
+                    .width(48)
+                    .height(48)
+                    .borderRadius(10)
+                    .objectFit(ImageFit.Cover)
+                    .backgroundColor(this.colors.surfaceSolid)
+                  Column({ space: 2 }) {
+                    Text(pl.name)
+                      .fontSize(15)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.colors.textPrimary)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(pl.subtitle)
+                      .fontSize(12)
+                      .fontColor(this.colors.textMuted)
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  SymbolGlyph($r('sys.symbol.plus_circle'))
+                    .fontSize(20)
+                    .fontColor([this.accent])
+                }
+                .width('100%')
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .borderRadius(14)
+                .backgroundColor(this.colors.surfaceCard)
+                .onClick(() => { this.onPickPlaylist(pl) })
+              }, (pl: PlaylistSummary) => 'pick-' + pl.id)
+            }
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: this.safeBottom + 24 })
+        }
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      }
+      .width('100%')
+      .constraintSize({ maxHeight: '68%' })
+      .borderRadius({ topLeft: 28, topRight: 28 })
+      .clip(true)
+      .backgroundColor(this.sheetTint)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
+      .border({ width: 0.9, color: this.colors.borderStrong })
+      .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: -8 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
+
+@Component
+export struct QualityPickerSheet {
+  @Prop playQuality: AudioQuality = 'exhigh'
+  @Prop actualQuality: AudioQuality = 'exhigh'
+  @Prop isLocalPlayback: boolean = false
+  @Prop safeBottom: number = 20
+  @Prop accent: string = '#FF9EAE'
+  @Prop sheetTint: string = '#EB16131D'
+  @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
+  @Prop colors: ThemeColors = DARK_THEME_COLORS
+  onClose: () => void = () => {}
+  onSelect: (q: AudioQuality) => void = () => {}
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.colors.scrimMedium)
+        .onClick(() => { this.onClose() })
+
+      Column({ space: 10 }) {
+        Column()
+          .width(36)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor(this.colors.surfaceStrong)
+          .margin({ top: 8 })
+
+        Row() {
+          Column({ space: 2 }) {
+            Text('选择播放音质')
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.textPrimary)
+            Text(this.isLocalPlayback ? `当前正在播放本地离线音频（${qualityLabel(this.actualQuality)}）` : `当前流媒体：${qualityLabel(this.actualQuality)}`)
+              .fontSize(12)
+              .fontColor(this.colors.textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(18)
+            .fontColor([this.colors.textMuted])
+            .onClick(() => { this.onClose() })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 2, bottom: 4 })
+
+        Column({ space: 6 }) {
+          ForEach(QUALITY_OPTIONS, (opt: QualityOption) => {
+            Row({ space: 12 }) {
+              Column({ space: 2 }) {
+                Text(opt.label)
+                  .fontSize(15)
+                  .fontWeight(this.playQuality === opt.key ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.playQuality === opt.key ? this.accent : this.colors.textPrimary)
+                Text(qualitySubtitle(opt.key))
+                  .fontSize(12)
+                  .fontColor(this.colors.textMuted)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              if (this.playQuality === opt.key) {
+                SymbolGlyph($r('sys.symbol.checkmark'))
+                  .fontSize(18)
+                  .fontColor([this.accent])
+              }
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .borderRadius(14)
+            .backgroundColor(this.playQuality === opt.key ? this.colors.surfaceElevated : this.colors.surfaceSubtle)
+            .onClick(() => { this.onSelect(opt.key) })
+          }, (opt: QualityOption) => 'qpick-' + opt.key)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: this.safeBottom + 18 })
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: 440 })
+      .borderRadius({ topLeft: 26, topRight: 26 })
+      .clip(true)
+      .backgroundColor(this.sheetTint)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
+      .border({ width: 0.9, color: this.colors.borderStrong })
+      .shadow({ radius: 34, color: this.colors.scrimMedium, offsetY: -8 })
+      .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
