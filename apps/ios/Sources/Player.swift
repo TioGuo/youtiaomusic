@@ -2,6 +2,7 @@ import AVFoundation
 import MediaPlayer
 import SwiftUI
 import UIKit
+import WebKit
 
 @MainActor
 final class Player: ObservableObject {
@@ -168,7 +169,7 @@ final class Player: ObservableObject {
     }
     guard let next = deck else { return false }
     guard queue.indices.contains(next.index), queue[next.index].id == next.id else { cancelMix(); return false }
-    guard left <= window + next.shift, next.player.status == .readyToPlay else { return false }
+    guard left <= window + next.shift, next.player.currentItem?.status == .readyToPlay else { return false }
     if next.window == 0 {
       guard left > 0.7 else { return false }
       next.window = left
@@ -424,14 +425,15 @@ final class Player: ObservableObject {
       loginError = "未获取到登录凭证（MUSIC_U），请改用网页或 Cookie 登录"
       return
     }
-    Catalog.setSessionCookie(cookie)
-    store.saveCookie(cookie)
-    await restoreAccount()
-    if let acc = account {
+    let res = await Catalog.loginWithCookie(cookie)
+    if res.ok, let acc = res.account {
+      store.saveCookie(res.cookie)
+      account = acc
+      await restoreAccount()
       closeQrLogin()
       showBanner("欢迎回来，\(acc.nickname)")
     } else {
-      loginError = "登录状态校验未通过，请重试"
+      loginError = res.message.isEmpty ? "登录状态校验未通过，请重试" : res.message
     }
   }
 
@@ -498,6 +500,21 @@ final class Player: ObservableObject {
   func logout() {
     Catalog.setSessionCookie("")
     store.saveCookie("")
+    if let cookies = HTTPCookieStorage.shared.cookies {
+      for cookie in cookies where cookie.domain.contains("music.163.com") {
+        HTTPCookieStorage.shared.deleteCookie(cookie)
+      }
+    }
+    let webStore = WKWebsiteDataStore.default()
+    webStore.httpCookieStore.getAllCookies { cookies in
+      for cookie in cookies where cookie.domain.contains("music.163.com") {
+        webStore.httpCookieStore.delete(cookie)
+      }
+    }
+    webStore.removeData(
+      ofTypes: [WKWebsiteDataTypeCookies, WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeSessionStorage],
+      modifiedSince: .distantPast
+    ) {}
     account = nil
     dailySongs = []
     userPlaylists = []
@@ -1003,8 +1020,9 @@ final class Player: ObservableObject {
     showBanner("开始下载（\(downloadQuality.label)）…")
     Task {
       defer { downloadingIds.remove(song.id) }
-      guard let resolved = await Catalog.resolveStream(id: song.id, quality: downloadQuality) else {
-        showBanner("暂无可下载音源")
+      let resolved = await Catalog.resolveStream(id: song.id, quality: downloadQuality)
+      guard let resolved, !resolved.isTrial else {
+        showBanner(resolved?.isTrial == true ? "当前账号无法下载完整音源（仅试听）" : "暂无可下载音源")
         return
       }
       do {
@@ -1294,6 +1312,11 @@ final class Player: ObservableObject {
           if self.playMode == .repeatOne && !self.heartbeatActive {
             self.seek(0)
             self.audio.play()
+          } else if let activeDeck = self.deck, activeDeck.window > 0,
+                    self.queue.indices.contains(activeDeck.index),
+                    self.queue[activeDeck.index].id == activeDeck.id {
+            self.deck = nil
+            self.playAt(activeDeck.index, resumeSeconds: activeDeck.player.currentTime().seconds, promoted: activeDeck)
           } else {
             let next = self.nextIndex(step: 1, automatic: true)
             if next >= 0 { self.playAt(next) }

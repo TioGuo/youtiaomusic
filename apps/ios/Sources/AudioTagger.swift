@@ -20,6 +20,29 @@ enum AudioTagger {
     return data
   }
 
+  // Stream metadata prefix + remainder so large Hi-Res FLAC files stay bounded in memory.
+  static func copyTagged(from source: URL, to destination: URL, ext: String, song: Song) async throws -> Int64 {
+    let lower = ext.lowercased()
+    let src = try FileHandle(forReadingFrom: source)
+    defer { try? src.close() }
+    FileManager.default.createFile(atPath: destination.path, contents: nil)
+    let dst = try FileHandle(forWritingTo: destination)
+    defer { try? dst.close() }
+
+    var totalBytes: Int64 = 0
+    if lower == "mp3" || lower == "flac" {
+      let prefix = try src.read(upToCount: 2 * 1024 * 1024) ?? Data()
+      let taggedPrefix = await embed(raw: prefix, ext: lower, song: song)
+      try dst.write(contentsOf: taggedPrefix)
+      totalBytes += Int64(taggedPrefix.count)
+    }
+    while let chunk = try src.read(upToCount: 256 * 1024), !chunk.isEmpty {
+      try dst.write(contentsOf: chunk)
+      totalBytes += Int64(chunk.count)
+    }
+    return totalBytes
+  }
+
   static func embed(raw: Data, ext: String, song: Song) async -> Data {
     let meta = TagMeta(title: song.name, artist: song.artists, album: song.album, coverUrl: song.coverString)
     let lower = ext.lowercased()
@@ -197,10 +220,8 @@ struct SongExport: Transferable {
 
   static var transferRepresentation: some TransferRepresentation {
     FileRepresentation(exportedContentType: .audio) { item in
-      let raw = try Data(contentsOf: item.url, options: .mappedIfSafe)
-      let tagged = await AudioTagger.embed(raw: raw, ext: item.url.pathExtension, song: item.song)
-      let dest = FileManager.default.temporaryDirectory.appendingPathComponent(item.url.lastPathComponent)
-      try tagged.write(to: dest, options: .atomic)
+      let dest = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "_" + item.url.lastPathComponent)
+      _ = try await AudioTagger.copyTagged(from: item.url, to: dest, ext: item.url.pathExtension, song: item.song)
       return SentTransferredFile(dest)
     }
   }

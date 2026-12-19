@@ -1,5 +1,6 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import Security
 import SwiftUI
 import UIKit
 
@@ -28,12 +29,25 @@ struct CoverPalette: Equatable {
   )
 }
 
+private actor CoverPaletteCache {
+  private var storage: [URL: CoverPalette] = [:]
+
+  func get(_ url: URL) -> CoverPalette? {
+    storage[url]
+  }
+
+  func set(_ url: URL, palette: CoverPalette) {
+    if storage.count > 64 { storage.removeAll() }
+    storage[url] = palette
+  }
+}
+
 enum CoverThemeExtractor {
-  private static var cache: [URL: CoverPalette] = [:]
+  private static let cache = CoverPaletteCache()
 
   static func extract(from rawCover: String?) async -> CoverPalette {
     guard let url = Catalog.media(rawCover, size: 120) else { return .defaultPalette }
-    if let cached = cache[url] { return cached }
+    if let cached = await cache.get(url) { return cached }
     var req = URLRequest(url: url, timeoutInterval: 6)
     req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
     guard let (data, _) = try? await URLSession.shared.data(for: req),
@@ -121,8 +135,7 @@ enum CoverThemeExtractor {
         light: UIColor(red: min(1, (red * 0.06 + 246 * 0.94) / 255.0), green: min(1, (green * 0.06 + 246 * 0.94) / 255.0), blue: min(1, (blue * 0.06 + 248 * 0.94) / 255.0), alpha: 1)
       )
     )
-    if cache.count > 64 { cache.removeAll() }
-    cache[url] = palette
+    await cache.set(url, palette: palette)
     return palette
   }
 }
@@ -161,6 +174,36 @@ final class LocalStore {
   private let defaults = UserDefaults.standard
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
+  private let keychainService = "com.youtiaomusic.app.auth"
+  private let keychainAccount = "netease_cookie"
+
+  private func readKeychainCookie() -> String? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: keychainAccount,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    guard status == errSecSuccess, let data = item as? Data else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  private func writeKeychainCookie(_ value: String) {
+    let baseQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: keychainAccount
+    ]
+    SecItemDelete(baseQuery as CFDictionary)
+    guard !value.isEmpty, let data = value.data(using: .utf8) else { return }
+    var addQuery = baseQuery
+    addQuery[kSecValueData as String] = data
+    addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    SecItemAdd(addQuery as CFDictionary, nil)
+  }
 
   var downloadsDir: URL {
     let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -175,7 +218,16 @@ final class LocalStore {
 
   func load() -> UserPrefs {
     var prefs = UserPrefs()
-    prefs.cookie = defaults.string(forKey: "yt_cookie") ?? ""
+    if let secured = readKeychainCookie(), !secured.isEmpty {
+      prefs.cookie = secured
+      if defaults.object(forKey: "yt_cookie") != nil {
+        defaults.removeObject(forKey: "yt_cookie")
+      }
+    } else if let legacy = defaults.string(forKey: "yt_cookie"), !legacy.isEmpty {
+      prefs.cookie = legacy
+      writeKeychainCookie(legacy)
+      defaults.removeObject(forKey: "yt_cookie")
+    }
     if let pq = defaults.string(forKey: "yt_playQuality"), let parsed = AudioQuality(rawValue: pq) { prefs.playQuality = parsed }
     if let dq = defaults.string(forKey: "yt_downloadQuality"), let parsed = AudioQuality(rawValue: dq) { prefs.downloadQuality = parsed }
     if let ls = defaults.string(forKey: "yt_lyricSource"), let parsed = LyricSourcePref(rawValue: ls) { prefs.lyricSource = parsed }
@@ -200,7 +252,10 @@ final class LocalStore {
     return prefs
   }
 
-  func saveCookie(_ value: String) { defaults.set(value, forKey: "yt_cookie") }
+  func saveCookie(_ value: String) {
+    defaults.removeObject(forKey: "yt_cookie")
+    writeKeychainCookie(value)
+  }
   func savePlayQuality(_ q: AudioQuality) { defaults.set(q.rawValue, forKey: "yt_playQuality") }
   func saveDownloadQuality(_ q: AudioQuality) { defaults.set(q.rawValue, forKey: "yt_downloadQuality") }
   func saveLyricSource(_ s: LyricSourcePref) { defaults.set(s.rawValue, forKey: "yt_lyricSource") }
@@ -221,15 +276,24 @@ final class LocalStore {
   func downloadTrack(song: Song, url: URL, quality: AudioQuality) async throws -> DownloadedItem {
     var req = URLRequest(url: url, timeoutInterval: 60)
     req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
-    let (data, response) = try await URLSession.shared.data(for: req)
+    let (tempURL, response) = try await URLSession.shared.download(for: req)
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: tempURL) }
     guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
     let lower = url.absoluteString.lowercased()
     let ext = lower.contains(".flac") ? "flac" : (lower.contains(".m4a") ? "m4a" : "mp3")
     let fileName = "\(song.id).\(ext)"
     let dest = downloadsDir.appendingPathComponent(fileName)
-    let tagged = await AudioTagger.embed(raw: data, ext: ext, song: song)
-    try tagged.write(to: dest, options: .atomic)
-    return DownloadedItem(song: song, fileName: fileName, quality: quality, sizeBytes: Int64(tagged.count))
+    let part = downloadsDir.appendingPathComponent("\(song.id).\(ext).part")
+    defer { try? fm.removeItem(at: part) }
+    let writtenBytes = try await AudioTagger.copyTagged(from: tempURL, to: part, ext: ext, song: song)
+    guard writtenBytes > 0 else { throw URLError(.cannotDecodeRawData) }
+    if fm.fileExists(atPath: dest.path) {
+      _ = try fm.replaceItemAt(dest, withItemAt: part)
+    } else {
+      try fm.moveItem(at: part, to: dest)
+    }
+    return DownloadedItem(song: song, fileName: fileName, quality: quality, sizeBytes: writtenBytes)
   }
 
   func deleteDownload(_ item: DownloadedItem) {

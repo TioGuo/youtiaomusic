@@ -259,7 +259,8 @@ enum Catalog {
     includeCookie: Bool = true,
     timeout: TimeInterval = 12,
     method: String = "GET",
-    formBody: String? = nil
+    formBody: String? = nil,
+    cookieOverride: String? = nil
   ) async throws -> HttpBox {
     var request = URLRequest(url: url, timeoutInterval: timeout)
     request.httpMethod = method
@@ -268,7 +269,7 @@ enum Catalog {
     if isNetease {
       request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
       request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
-      let cookie = getSessionCookie()
+      let cookie = cookieOverride ?? getSessionCookie()
       if includeCookie && !cookie.isEmpty {
         request.setValue("\(cookie); os=pc; appver=3.1.3.203419", forHTTPHeaderField: "Cookie")
       } else if !includeCookie && method == "POST" {
@@ -298,7 +299,8 @@ enum Catalog {
     _ params: [String: String] = [:],
     includeCookie: Bool = true,
     method: String = "GET",
-    formBody: String? = nil
+    formBody: String? = nil,
+    cookieOverride: String? = nil
   ) async throws -> ([String: Any], String) {
     var comps = URLComponents()
     comps.scheme = "https"
@@ -308,7 +310,13 @@ enum Catalog {
       comps.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
     }
     guard let target = comps.url else { throw URLError(.badURL) }
-    let box = try await fetchURL(target, includeCookie: includeCookie, method: method, formBody: formBody)
+    let box = try await fetchURL(
+      target,
+      includeCookie: includeCookie,
+      method: method,
+      formBody: formBody,
+      cookieOverride: cookieOverride
+    )
     let json = (try JSONSerialization.jsonObject(with: box.data) as? [String: Any]) ?? [:]
     return (json, box.setCookie)
   }
@@ -444,18 +452,21 @@ enum Catalog {
     guard !normalized.isEmpty else {
       return CookieLoginResult(ok: false, cookie: "", account: nil, message: "未识别到有效的 MUSIC_U 凭证")
     }
-    let previous = getSessionCookie()
-    setSessionCookie(normalized)
-    if let account = try? await fetchAccount() {
+    if let account = try? await fetchAccount(cookieOverride: normalized) {
+      setSessionCookie(normalized)
       return CookieLoginResult(ok: true, cookie: normalized, account: account, message: "")
     }
-    setSessionCookie(previous)
     return CookieLoginResult(ok: false, cookie: "", account: nil, message: "Cookie 已失效或无法验证账号")
   }
 
-  static func fetchAccount() async throws -> AccountInfo? {
-    guard !getSessionCookie().isEmpty else { return nil }
-    let (json, _) = try await fetchJSON("nuser/account/get", ["timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"])
+  static func fetchAccount(cookieOverride: String? = nil) async throws -> AccountInfo? {
+    let effective = cookieOverride ?? getSessionCookie()
+    guard !effective.isEmpty else { return nil }
+    let (json, _) = try await fetchJSON(
+      "nuser/account/get",
+      ["timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"],
+      cookieOverride: effective
+    )
     guard let profile = json["profile"] as? [String: Any] else { return nil }
     let id = int64(profile["userId"])
     guard id > 0 else { return nil }
