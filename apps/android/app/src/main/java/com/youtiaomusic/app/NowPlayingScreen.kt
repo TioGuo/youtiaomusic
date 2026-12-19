@@ -51,10 +51,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -129,7 +132,21 @@ internal fun SyncedLyricList(
 
     LazyColumn(
       state = listState,
-      modifier = Modifier.fillMaxSize(),
+      modifier = Modifier
+        .fillMaxSize()
+        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        .drawWithContent {
+          drawContent()
+          drawRect(
+            brush = Brush.verticalGradient(
+              0f to Color.Transparent,
+              0.14f to Color.Black,
+              0.84f to Color.Black,
+              1f to Color.Transparent
+            ),
+            blendMode = BlendMode.DstIn
+          )
+        },
       contentPadding = PaddingValues(top = topPad, bottom = bottomPad),
       verticalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 18.dp)
     ) {
@@ -152,7 +169,7 @@ internal fun SyncedLyricList(
           label = "lyricLineAlpha"
         )
         val nextTimeMs = model.lyricLines.getOrNull(idx + 1)?.timeMs ?: -1L
-        val introDots = idx == 0 && line.timeMs >= 4500L
+        val introDots = idx == 0 && line.timeMs >= 3500L
         val postWindow = if (nextTimeMs > 0L) interludeWindow(line, nextTimeMs) else null
         Column(
           Modifier
@@ -170,10 +187,11 @@ internal fun SyncedLyricList(
             .padding(vertical = 4.dp)
         ) {
           if (introDots) {
-            val p = if (activeIdx == -1 && model.elapsedMs in 300L until line.timeMs - 140L) {
-              ((model.elapsedMs - 300L).toFloat() / (line.timeMs - 440L).coerceAtLeast(1L)).coerceIn(0f, 1f)
+            val introEnd = line.timeMs - 320L
+            val p = if (activeIdx == -1 && introEnd - 300L >= 1500L && model.elapsedMs in 300L until introEnd) {
+              ((model.elapsedMs - 300L).toFloat() / (introEnd - 300L).coerceAtLeast(1L)).coerceIn(0f, 1f)
             } else -1f
-            InterludeDots(p, right, accent, model.elapsedMs)
+            InterludeDots(p, right, accent)
           }
           if (isCurrent && line.words.isNotEmpty()) {
             FlowRow(
@@ -222,7 +240,7 @@ internal fun SyncedLyricList(
             val p = if (isCurrent && model.elapsedMs >= postWindow.first && model.elapsedMs < postWindow.last) {
               ((model.elapsedMs - postWindow.first).toFloat() / (postWindow.last - postWindow.first).coerceAtLeast(1L)).coerceIn(0f, 1f)
             } else -1f
-            InterludeDots(p, right, accent, model.elapsedMs)
+            InterludeDots(p, right, accent)
           }
         }
       }
@@ -239,42 +257,47 @@ internal fun interludeWindow(line: LyricLine, nextTimeMs: Long): LongRange? {
   } else {
     line.timeMs + (line.text.length * 250L).coerceIn(2200L, 5200L)
   }
-  if (nextTimeMs - singEnd < 4000L) return null
-  return (singEnd + 200L)..(nextTimeMs - 140L)
+  if (nextTimeMs - singEnd < 3500L) return null
+  val start = singEnd + 220L
+  val end = nextTimeMs - 320L
+  if (end - start < 1500L) return null
+  return start..end
 }
 
 @Composable
-private fun InterludeDots(progress: Float, right: Boolean, accent: Color, nowMs: Long) {
+private fun InterludeDots(progress: Float, right: Boolean, accent: Color) {
   val visible = progress >= 0f
-  val reveal by animateFloatAsState(if (visible) 1f else 0f, tween(320), label = "interludeReveal")
+  val reveal by animateFloatAsState(if (visible) 1f else 0f, tween(220), label = "interludeReveal")
   if (reveal <= 0.01f) return
-  val envelope = if (progress > 0.9f) ((1f - progress) / 0.1f).coerceIn(0f, 1f) else 1f
   Row(
     Modifier
       .fillMaxWidth()
       .height((34f * reveal).dp)
       .graphicsLayer {
-        alpha = reveal * envelope
-        scaleX = 0.72f + 0.28f * reveal
-        scaleY = 0.72f + 0.28f * reveal
+        alpha = reveal
+        scaleX = 0.65f + 0.35f * reveal
+        scaleY = 0.65f + 0.35f * reveal
         transformOrigin = TransformOrigin(if (right) 1f else 0f, 0.5f)
       },
-    horizontalArrangement = Arrangement.spacedBy(9.dp, if (right) Alignment.End else Alignment.Start),
+    horizontalArrangement = Arrangement.spacedBy(10.dp, if (right) Alignment.End else Alignment.Start),
     verticalAlignment = Alignment.CenterVertically
   ) {
     val p = progress.coerceAtLeast(0f)
     repeat(3) { i ->
       val fill = ((p - i / 3f) * 3f).coerceIn(0f, 1f)
-      val pulse = 0.06f * sin(nowMs / 360f - i * 0.85f)
+      val sinFill = sin(fill * PI).toFloat()
+      val liftPx = if (fill > 0f) (-7f * sinFill - 2f * fill) else 0f
+      val dotScale = 0.85f + 0.22f * fill + 0.14f * sinFill
       Box(
         Modifier
           .size(9.dp)
           .graphicsLayer {
-            scaleX = 0.84f + 0.22f * fill + pulse
-            scaleY = 0.84f + 0.22f * fill + pulse
-            alpha = 0.24f + 0.76f * fill
+            translationY = liftPx
+            scaleX = dotScale
+            scaleY = dotScale
+            alpha = 0.22f + 0.78f * fill
           }
-          .shadow((6f * fill).dp, CircleShape, false, accent, accent)
+          .shadow((8f * sinFill + 3f * fill).dp, CircleShape, false, accent, accent)
           .clip(CircleShape)
           .background(appColors().textPrimary)
       )
@@ -418,15 +441,6 @@ internal fun LandscapeNowPlayingContent(
     Column(Modifier.weight(0.54f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Spacer(Modifier.weight(1f))
-        Text(
-          if (model.lyricSourcePref == LyricSourcePref.AUTO) (if (model.activeLyricSource == "amll") "AMLL" else "自动") else "网易云",
-          color = if (model.activeLyricSource == "amll") accent else appColors().textMuted,
-          fontSize = 11.sp,
-          fontWeight = FontWeight.Medium,
-          modifier = Modifier.clickable {
-            model.setLyricSource(if (model.lyricSourcePref == LyricSourcePref.AUTO) LyricSourcePref.NETEASE else LyricSourcePref.AUTO)
-          }.padding(horizontal = 6.dp, vertical = 4.dp)
-        )
         Text(
           "译",
           color = if (model.showTranslation) accent else appColors().textFaint,
@@ -634,15 +648,6 @@ internal fun NowPlayingStage(
                     Text("试听片段", color = appColors().statusWarning, fontSize = 11.sp)
                   }
                 }
-                Box(
-                  Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(appColors().surfaceCard)
-                    .clickable { model.lyricsMode = true }
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                ) {
-                  Text(if (model.activeLyricSource == "amll") "AMLL 逐字" else "网易云歌词", color = appColors().textSecondary, fontSize = 11.sp)
-                }
               }
 
               val preview = when {
@@ -672,13 +677,6 @@ internal fun NowPlayingStage(
                 Column(Modifier.weight(1f).clickable { model.lyricsMode = false }) {
                   Text(song.title, color = appColors().textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                   Text(song.artists, color = appColors().textSecondary, fontSize = 12.sp, maxLines = 1)
-                }
-                MiniToggle(
-                  label = if (model.lyricSourcePref == LyricSourcePref.AUTO) (if (model.activeLyricSource == "amll") "AMLL" else "自动") else "网易云",
-                  active = model.activeLyricSource == "amll",
-                  accent = accent
-                ) {
-                  model.setLyricSource(if (model.lyricSourcePref == LyricSourcePref.AUTO) LyricSourcePref.NETEASE else LyricSourcePref.AUTO)
                 }
                 MiniToggle("译", model.showTranslation, accent) { model.toggleTranslation() }
                 MiniToggle("音", model.showRomanization, accent) { model.toggleRomanization() }

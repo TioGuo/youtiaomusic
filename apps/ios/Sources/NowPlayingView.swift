@@ -82,11 +82,12 @@ struct NowPlayingStage: View {
                 let nextTimeMs: Int64 = idx + 1 < model.lyricLines.count ? model.lyricLines[idx + 1].timeMs : -1
                 let postWindow = nextTimeMs > 0 ? Self.interludeWindow(line, nextTimeMs: nextTimeMs) : nil
                 VStack(alignment: right ? .trailing : .leading, spacing: 4) {
-                  if idx == 0 && line.timeMs >= 4500 {
+                  if idx == 0 && line.timeMs >= 3500 {
+                    let introEnd = line.timeMs - 320
                     InterludeDotsView(
-                      progress: (activeIdx == -1 && elapsedMs >= 300 && elapsedMs < line.timeMs - 140)
-                        ? min(1, max(0, Double(elapsedMs - 300) / Double(max(1, line.timeMs - 440)))) : -1,
-                      right: right, accent: model.palette.accent, nowMs: elapsedMs
+                      progress: (activeIdx == -1 && introEnd - 300 >= 1500 && elapsedMs >= 300 && elapsedMs < introEnd)
+                        ? min(1, max(0, Double(elapsedMs - 300) / Double(max(1, introEnd - 300)))) : -1,
+                      right: right, accent: model.palette.accent
                     )
                   }
                   if isCurrent && !line.words.isEmpty {
@@ -113,7 +114,7 @@ struct NowPlayingStage: View {
                     InterludeDotsView(
                       progress: (isCurrent && elapsedMs >= win.lowerBound && elapsedMs < win.upperBound)
                         ? min(1, max(0, Double(elapsedMs - win.lowerBound) / Double(max(1, win.upperBound - win.lowerBound)))) : -1,
-                      right: right, accent: model.palette.accent, nowMs: elapsedMs
+                      right: right, accent: model.palette.accent
                     )
                   }
                 }
@@ -127,6 +128,18 @@ struct NowPlayingStage: View {
             }
             .padding(.vertical, max(100, lyGeo.size.height * 0.44))
           }
+          .mask(
+            LinearGradient(
+              stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .black, location: 0.14),
+                .init(color: .black, location: 0.84),
+                .init(color: .clear, location: 1)
+              ],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+          )
           .onAppear {
             proxy.scrollTo(max(0, activeIdx), anchor: .center)
           }
@@ -273,12 +286,6 @@ struct NowPlayingStage: View {
       VStack(spacing: 4) {
         HStack(spacing: 10) {
           Spacer()
-          Button(model.lyricSourcePref == .auto ? (model.activeLyricSource == "amll" ? "AMLL" : "自动") : "网易云") {
-            model.setLyricSource(model.lyricSourcePref == .auto ? .netease : .auto)
-          }
-          .font(.caption2.weight(.medium))
-          .foregroundStyle(model.activeLyricSource == "amll" ? model.palette.accent : AppTheme.textMuted)
-
           Button("译") { model.toggleTranslation() }
             .font(.caption.weight(model.showTranslation ? .bold : .regular))
             .foregroundStyle(model.showTranslation ? model.palette.accent : AppTheme.textFaint)
@@ -405,14 +412,6 @@ struct NowPlayingStage: View {
                   .padding(.vertical, 4)
                   .background(Color.orange.opacity(0.18), in: Capsule())
               }
-              Button { withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { model.lyricsMode = true } } label: {
-                Text(model.activeLyricSource == "amll" ? "AMLL 逐字" : "网易云歌词")
-                  .font(.caption2)
-                  .foregroundStyle(AppTheme.textSecondary)
-                  .padding(.horizontal, 9)
-                  .padding(.vertical, 4)
-                  .background(Color.adaptiveInk.opacity(0.1), in: Capsule())
-              }
               Spacer()
             }
 
@@ -450,15 +449,6 @@ struct NowPlayingStage: View {
               }
               .onTapGesture { withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { model.lyricsMode = false } }
               Spacer()
-              Button(model.lyricSourcePref == .auto ? (model.activeLyricSource == "amll" ? "AMLL" : "自动") : "网易云") {
-                model.setLyricSource(model.lyricSourcePref == .auto ? .netease : .auto)
-              }
-              .font(.caption2.bold())
-              .foregroundStyle(model.activeLyricSource == "amll" ? AppTheme.onAccent : Color.adaptiveInk)
-              .padding(.horizontal, 9)
-              .padding(.vertical, 5)
-              .background(model.activeLyricSource == "amll" ? model.palette.accent : Color.adaptiveInk.opacity(0.16), in: Capsule())
-
               Button("译") { model.toggleTranslation() }
                 .font(.caption2.bold())
                 .foregroundStyle(model.showTranslation ? AppTheme.onAccent : Color.adaptiveInk)
@@ -559,8 +549,11 @@ struct NowPlayingStage: View {
     let singEnd: Int64 = hasRealEnd
       ? max(line.endMs, line.words.last?.endMs ?? line.endMs)
       : line.timeMs + min(5200, max(2200, Int64(line.text.count) * 250))
-    guard nextTimeMs - singEnd >= 4000 else { return nil }
-    return (singEnd + 200)..<(nextTimeMs - 140)
+    guard nextTimeMs - singEnd >= 3500 else { return nil }
+    let start = singEnd + 220
+    let end = nextTimeMs - 320
+    guard end - start >= 1500 else { return nil }
+    return start..<end
   }
 
   private func wordHighlightedText(_ words: [LyricWord], elapsedMs: Int64) -> Text {
@@ -577,29 +570,30 @@ struct InterludeDotsView: View {
   let progress: Double
   let right: Bool
   let accent: Color
-  let nowMs: Int64
 
   var body: some View {
     let visible = progress >= 0
     let p = max(0, progress)
-    let envelope = p > 0.9 ? min(1, max(0, (1 - p) / 0.1)) : 1
-    HStack(spacing: 9) {
-      ForEach(0..<3, id: \.self) { i in
-        let fill = min(1, max(0, (p - Double(i) / 3) * 3))
-        let pulse = 0.06 * sin(Double(nowMs) / 360 - Double(i) * 0.85)
-        Circle()
-          .fill(Color.adaptiveInk)
-          .frame(width: 9, height: 9)
-          .scaleEffect(0.84 + 0.22 * fill + pulse)
-          .opacity(0.24 + 0.76 * fill)
-          .shadow(color: accent.opacity(fill), radius: 6 * fill)
+    HStack(spacing: 10) {
+      if visible {
+        ForEach(0..<3, id: \.self) { i in
+          let fill = min(1, max(0, (p - Double(i) / 3) * 3))
+          let sinFill = sin(fill * .pi)
+          Circle()
+            .fill(Color.adaptiveInk)
+            .frame(width: 9, height: 9)
+            .offset(y: fill > 0 ? (-3.2 * sinFill - 1.0 * fill) : 0)
+            .scaleEffect(0.85 + 0.22 * fill + 0.14 * sinFill)
+            .opacity(0.22 + 0.78 * fill)
+            .shadow(color: accent.opacity(fill < 0.96 ? fill : 0.35), radius: 8 * sinFill + 3 * fill)
+        }
       }
     }
     .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
     .frame(height: visible ? 34 : 0)
-    .opacity(visible ? envelope : 0)
-    .scaleEffect(visible ? 1 : 0.72, anchor: right ? .trailing : .leading)
+    .opacity(visible ? 1 : 0)
+    .scaleEffect(visible ? 1 : 0.65, anchor: right ? .trailing : .leading)
     .clipped()
-    .animation(.spring(response: 0.45, dampingFraction: 0.85), value: visible)
+    .animation(.easeOut(duration: 0.22), value: visible)
   }
 }

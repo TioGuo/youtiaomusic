@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  AudioLines, Captions, CaseSensitive, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Languages, ListMusic, LoaderCircle,
+  AudioLines, CaseSensitive, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Languages, ListMusic, LoaderCircle,
   ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Settings, Shuffle, SkipBack, SkipForward,
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
@@ -8,7 +8,7 @@ import { audioQualities, type Account, type ArtistCredit, type Playlist, type Tr
 import { sizedCoverUrl } from '../../shared/cover-color'
 import type { WindowAction } from '../../shared/window'
 import { playbackModes } from './player-logic'
-import { lyricSources, useLyricHighlight, useLyrics, type LyricSource } from './lyrics'
+import { lyricInterludeRange, useLyricHighlight, useLyrics } from './lyrics'
 import type { Player } from './player'
 import { clockTime } from './view-helpers'
 import { LikedSongsContext, LikeSongButton } from './song-actions'
@@ -338,10 +338,9 @@ const lyricFollowDelay = 2_000
 
 const emptyLyricLines: NonNullable<ReturnType<typeof useLyrics>['data']>['lines'] = []
 
-function Lyrics({ player, lyrics, preference, translation, romanization }: {
+function Lyrics({ player, lyrics, translation, romanization }: {
   player: Player
   lyrics: ReturnType<typeof useLyrics>
-  preference: LyricSource
   translation: boolean
   romanization: boolean
 }) {
@@ -429,8 +428,10 @@ function Lyrics({ player, lyrics, preference, translation, romanization }: {
     if (lyrics.data?.plain) return <p className="plain-lyrics">{lyrics.data.plain}</p>
     if (lyrics.loading) return <StatusView text="正在加载歌词" loading />
     if (lyrics.error) return <StatusView text={lyrics.error} retry={lyrics.retry} />
-    return <StatusView text={preference === 'amll' ? 'AMLL 未找到与当前版本匹配的歌词' : '这首歌暂无歌词'} icon={<Music2 size={24} />} />
+    return <StatusView text="这首歌暂无歌词" icon={<Music2 size={24} />} />
   }
+
+  const introInterlude = lyricInterludeRange(lines, -1)
 
   return <div className="lyric-scroll" ref={scrollRef} tabIndex={0} aria-label="同步歌词"
     onTouchMove={takeOverScroll}
@@ -440,8 +441,9 @@ function Lyrics({ player, lyrics, preference, translation, romanization }: {
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) takeOverScroll()
     }}>
     <div className={'lyric-lines' + (lines.some(line => line.isDuet) ? ' has-duet' : '')}>
-      {lines.map((line, index) =>
-        <button key={index} ref={index === active ? activeRef : undefined}
+      {lines.map((line, index) => {
+        const postInterlude = lyricInterludeRange(lines, index)
+        return <button key={index} ref={index === active ? activeRef : undefined}
           className={((index === active || index === harmony ? 'active ' : '') + (line.isDuet ? 'duet' : '')).trim()}
           aria-current={index === active ? 'true' : undefined}
           onClick={() => {
@@ -449,6 +451,10 @@ function Lyrics({ player, lyrics, preference, translation, romanization }: {
             setLastManualScroll(null)
           }}>
           <span>
+            {index === 0 && introInterlude &&
+              <span className="lyric-interlude" data-interlude-start={introInterlude[0]} data-interlude-end={introInterlude[1]} aria-hidden="true">
+                <i /><i /><i />
+              </span>}
             <span className="lyric-original">
               {line.words ? line.words.map((word, index) => word.timing
                 ? <span className="lyric-word" data-word-start={word.timing.startMs} data-word-end={word.timing.endMs}
@@ -457,9 +463,13 @@ function Lyrics({ player, lyrics, preference, translation, romanization }: {
             </span>
             {romanization && line.romanization && <span className="lyric-roman">{line.romanization}</span>}
             {translation && line.translation && <span className="lyric-translation">{line.translation}</span>}
+            {postInterlude &&
+              <span className="lyric-interlude" data-interlude-start={postInterlude[0]} data-interlude-end={postInterlude[1]} aria-hidden="true">
+                <i /><i /><i />
+              </span>}
           </span>
-        </button>,
-      )}
+        </button>
+      })}
     </div>
   </div>
 }
@@ -470,10 +480,9 @@ export function LyricsView({ player, close, openArtist }: {
   openArtist: (artist: ArtistCredit) => void
 }) {
   const track = player.selected
-  const [preference, setPreference] = useState<LyricSource>('auto')
   const [translation, setTranslation] = useState(true)
   const [romanization, setRomanization] = useState(true)
-  const lyrics = useLyrics(track?.id, preference)
+  const lyrics = useLyrics(track?.id, 'auto')
 
   return <section id="lyrics-view" className="lyrics-view" aria-labelledby="lyrics-title">
     <button id="lyrics-collapse" className="icon-button lyrics-collapse" aria-label="收起歌词" onClick={close}>
@@ -488,7 +497,6 @@ export function LyricsView({ player, close, openArtist }: {
             <span>网易云音源</span>
             {player.actualQuality && <span><AudioLines size={14} aria-hidden="true" />{audioQualities[player.actualQuality]}</span>}
             {player.trial && <span>试听</span>}
-            {lyrics.data?.lines.length ? <span>{lyrics.data.source === 'amll' ? 'AMLL TTML' : '网易云歌词'}</span> : null}
           </div>
           <div className="lyrics-metadata">
             <p><MicVocal aria-hidden="true" size={15} /><ArtistLinks track={track} openArtist={openArtist} /></p>
@@ -496,11 +504,6 @@ export function LyricsView({ player, close, openArtist }: {
             {player.playlistTitle && <p title={player.playlistTitle}><ListMusic aria-hidden="true" size={15} /><span>{player.playlistTitle}</span></p>}
           </div>
           <div className="lyrics-options" role="group" aria-label="歌词显示">
-            <PlayerOptions id="lyric-source" label="歌词源" options={lyricSources} value={preference} change={setPreference}>
-              <Captions size={16} aria-hidden="true" />
-              {{ auto: '自动', netease: '网易云', amll: 'AMLL' }[preference]}
-              <ChevronDown size={13} aria-hidden="true" />
-            </PlayerOptions>
             <button aria-pressed={translation} onClick={() => setTranslation(value => !value)}>
               <Languages size={15} aria-hidden="true" />翻译
             </button>
@@ -515,7 +518,7 @@ export function LyricsView({ player, close, openArtist }: {
         </>}
       </div>
       <div className="lyrics-content"><Lyrics key={track?.id} player={player}
-        lyrics={lyrics} preference={preference} translation={translation} romanization={romanization} /></div>
+        lyrics={lyrics} translation={translation} romanization={romanization} /></div>
     </div>
   </section>
 }

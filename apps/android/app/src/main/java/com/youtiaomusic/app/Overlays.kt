@@ -300,18 +300,7 @@ internal fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
         }
       }
 
-      Text("歌词偏好", color = appColors().textBody, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(LyricSourcePref.AUTO to "AMLL 优先", LyricSourcePref.NETEASE to "仅网易云").forEach { (pref, label) ->
-          val active = model.lyricSourcePref == pref
-          Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (active) accent else appColors().surfaceCard).clickable { model.setLyricSource(pref) }.padding(vertical = 8.dp),
-            contentAlignment = Alignment.Center
-          ) {
-            Text(label, color = if (active) appColors().onAccent else appColors().textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-          }
-        }
-      }
+      Text("歌词显示", color = appColors().textBody, fontWeight = FontWeight.Bold, fontSize = 14.sp)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
           Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (model.showTranslation) accent else appColors().surfaceCard).clickable { model.toggleTranslation() }.padding(vertical = 8.dp),

@@ -208,7 +208,7 @@ final class Player: ObservableObject {
     playQuality = prefs.playQuality
     actualQuality = prefs.playQuality
     downloadQuality = prefs.downloadQuality
-    lyricSourcePref = prefs.lyricSource
+    lyricSourcePref = .auto
     showTranslation = prefs.showTranslation
     showRomanization = prefs.showRomanization
     fadeSeconds = prefs.fadeSeconds

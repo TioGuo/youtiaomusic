@@ -425,31 +425,7 @@ export struct SettingsSheet {
             }
 
             Column({ space: 8 }) {
-              Text('歌词偏好').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')
-              Row({ space: 8 }) {
-                Text('自动 · AMLL 优先')
-                  .fontSize(12)
-                  .fontWeight(this.lyricSourcePref === 'auto' ? FontWeight.Bold : FontWeight.Medium)
-                  .fontColor(this.lyricSourcePref === 'auto' ? this.colors.onAccent : this.colors.textBody)
-                  .layoutWeight(1)
-                  .height(34)
-                  .textAlign(TextAlign.Center)
-                  .borderRadius(14)
-                  .backgroundColor(this.lyricSourcePref === 'auto' ? this.accent : this.colors.surfaceCard)
-                  .onClick(() => { this.onSetLyricSourcePref('auto') })
-                Text('仅网易云')
-                  .fontSize(12)
-                  .fontWeight(this.lyricSourcePref === 'netease' ? FontWeight.Bold : FontWeight.Medium)
-                  .fontColor(this.lyricSourcePref === 'netease' ? this.colors.onAccent : this.colors.textBody)
-                  .layoutWeight(1)
-                  .height(34)
-                  .textAlign(TextAlign.Center)
-                  .borderRadius(14)
-                  .backgroundColor(this.lyricSourcePref === 'netease' ? this.accent : this.colors.surfaceCard)
-                  .onClick(() => { this.onSetLyricSourcePref('netease') })
-              }
-              .width('100%')
-
+              Text('歌词显示').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')
               Row({ space: 8 }) {
                 Text(this.showTranslation ? '显示译文：开' : '显示译文：关')
                   .fontSize(12)

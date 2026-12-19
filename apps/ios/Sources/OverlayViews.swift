@@ -237,10 +237,7 @@ struct SettingsSheet: View {
             ForEach(AudioQuality.allCases, id: \.self) { q in Text(q.label).tag(q) }
           }
         }
-        Section("歌词设置") {
-          Picker("歌词来源", selection: Binding(get: { model.lyricSourcePref }, set: { model.setLyricSource($0) })) {
-            ForEach(LyricSourcePref.allCases, id: \.self) { s in Text(s.label).tag(s) }
-          }
+        Section("歌词显示") {
           Toggle("显示译文", isOn: Binding(get: { model.showTranslation }, set: { _ in model.toggleTranslation() }))
           Toggle("显示罗马音", isOn: Binding(get: { model.showRomanization }, set: { _ in model.toggleRomanization() }))
         }

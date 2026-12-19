@@ -245,7 +245,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     playQuality = prefs.playQuality
     actualQuality = prefs.playQuality
     downloadQuality = prefs.downloadQuality
-    lyricSourcePref = prefs.lyricSource
+    lyricSourcePref = LyricSourcePref.AUTO
     showTranslation = prefs.showTranslation
     showRomanization = prefs.showRomanization
     fadeSeconds = prefs.fadeSeconds

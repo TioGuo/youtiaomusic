@@ -41,8 +41,11 @@ function postInterludeWindow(line: LyricLine, nextLineTimeMs: number): Interlude
     singEndMs = line.timeMs + Math.min(5200, Math.max(2200, line.text.length * 250))
   }
   const gapMs = nextLineTimeMs - singEndMs
-  if (gapMs < 4000) return null
-  return { startMs: singEndMs + 200, endMs: nextLineTimeMs - 140 }
+  if (gapMs < 3500) return null
+  const startMs = singEndMs + 220
+  const endMs = nextLineTimeMs - 320
+  if (endMs - startMs < 1500) return null
+  return { startMs: startMs, endMs: endMs }
 }
 
 @Component
@@ -64,9 +67,10 @@ export struct LyricRowView {
   }
 
   private introProgress(): number {
-    if (this.index !== 0 || this.activeIndex !== -1 || this.line.timeMs < 4500) return -1
+    if (this.index !== 0 || this.activeIndex !== -1 || this.line.timeMs < 3500) return -1
     const startMs = 300
-    const endMs = this.line.timeMs - 140
+    const endMs = this.line.timeMs - 320
+    if (endMs - startMs < 1500) return -1
     if (this.smoothElapsedMs < startMs || this.smoothElapsedMs >= endMs) return -1
     return clampUnit((this.smoothElapsedMs - startMs) / Math.max(endMs - startMs, 1))
   }
@@ -80,54 +84,64 @@ export struct LyricRowView {
   }
 
   private dotFill(progress: number, dotIndex: number): number {
+    if (progress < 0) return 0
     return clampUnit((progress - dotIndex / 3) * 3)
   }
 
-  private dotFadeEnvelope(progress: number): number {
-    if (progress < 0) return 0
-    const fadeIn = clampUnit(progress / 0.08)
-    const fadeOut = progress > 0.90 ? clampUnit((1 - progress) / 0.10) : 1
-    return fadeIn * fadeOut
+  private dotScale(fill: number): number {
+    return 0.85 + 0.22 * fill + 0.14 * Math.sin(fill * Math.PI)
+  }
+
+  private dotLiftY(fill: number): number {
+    return fill > 0 ? (-3.2 * Math.sin(fill * Math.PI) - 1.0 * fill) : 0
   }
 
   @Builder
   private interludeDots(progress: number) {
-    Row({ space: 9 }) {
-      ForEach([0, 1, 2], (dotIdx: number) => {
-        Column()
-          .width(this.isLandscapePhone ? 8 : 9)
-          .height(this.isLandscapePhone ? 8 : 9)
-          .borderRadius(5)
-          .backgroundColor(this.colors.textPrimary)
-          .opacity(0.24 + 0.76 * this.dotFill(progress, dotIdx))
-          .scale({
-            x: 0.84 + 0.22 * this.dotFill(progress, dotIdx) + 0.06 * Math.sin(this.smoothElapsedMs / 360 - dotIdx * 0.85),
-            y: 0.84 + 0.22 * this.dotFill(progress, dotIdx) + 0.06 * Math.sin(this.smoothElapsedMs / 360 - dotIdx * 0.85)
-          })
-          .shadow(
-            this.dotFill(progress, dotIdx) > 0.12
-              ? { radius: 8 * this.dotFill(progress, dotIdx), color: this.accent, offsetX: 0, offsetY: 0 }
-              : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
-          )
-      }, (dotIdx: number) => 'dot-' + dotIdx)
+    Row({ space: 10 }) {
+      if (progress >= 0) {
+        ForEach([0, 1, 2], (dotIdx: number) => {
+          Column()
+            .width(this.isLandscapePhone ? 8 : 9)
+            .height(this.isLandscapePhone ? 8 : 9)
+            .borderRadius(5)
+            .backgroundColor(this.colors.textPrimary)
+            .opacity(0.22 + 0.78 * this.dotFill(progress, dotIdx))
+            .translate({ y: this.dotLiftY(this.dotFill(progress, dotIdx)) })
+            .scale({
+              x: this.dotScale(this.dotFill(progress, dotIdx)),
+              y: this.dotScale(this.dotFill(progress, dotIdx))
+            })
+            .shadow(
+              this.dotFill(progress, dotIdx) > 0.02
+                ? {
+                    radius: 10 * Math.sin(this.dotFill(progress, dotIdx) * Math.PI) + 4 * this.dotFill(progress, dotIdx),
+                    color: this.dotFill(progress, dotIdx) < 0.96 ? this.accent : this.colors.surfaceStrong,
+                    offsetX: 0,
+                    offsetY: 0
+                  }
+                : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
+            )
+        }, (dotIdx: number) => 'dot-' + dotIdx)
+      }
     }
     .width('100%')
     .justifyContent(this.line.agent === 'v2' ? FlexAlign.End : FlexAlign.Start)
     .alignItems(VerticalAlign.Center)
     .height(progress >= 0 ? 34 : 0)
-    .opacity(this.dotFadeEnvelope(progress))
+    .opacity(progress >= 0 ? 1 : 0)
     .scale({
-      x: progress >= 0 ? 1 : 0.72,
-      y: progress >= 0 ? 1 : 0.72,
+      x: progress >= 0 ? 1 : 0.65,
+      y: progress >= 0 ? 1 : 0.65,
       centerX: this.line.agent === 'v2' ? '100%' : '0%'
     })
     .clip(true)
-    .animation({ curve: curves.interpolatingSpring(0, 1, 140, 22) })
+    .animation({ duration: 220, curve: Curve.EaseOut })
   }
 
   build() {
     Column({ space: 5 }) {
-      if (this.index === 0 && this.line.timeMs >= 4500) {
+      if (this.index === 0 && this.line.timeMs >= 3500) {
         this.interludeDots(this.introProgress())
       }
 
@@ -482,12 +496,6 @@ export struct NowPlayingStageView {
           Row({ space: 10 }) {
             Blank()
 
-            Text(this.lyricSourcePref === 'auto' ? (this.activeLyricSource === 'amll' ? 'AMLL' : '自动') : '网易云')
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.activeLyricSource === 'amll' ? this.accent : this.colors.textMuted)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .onClick(() => { this.onToggleLyricSource() })
             Text('译')
               .fontSize(12)
               .fontWeight(this.showTranslation ? FontWeight.Bold : FontWeight.Normal)
@@ -507,48 +515,68 @@ export struct NowPlayingStageView {
           if (this.lyricsLoading) {
             Column({ space: 8 }) {
               LoadingProgress().width(24).height(24).color(this.accent)
-              Text('正在匹配歌词…').fontSize(12).fontColor(this.colors.textMuted)
+              Text('正在加载歌词…').fontSize(12).fontColor(this.colors.textMuted)
             }
             .layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
           } else if (this.lyricsSynced && this.lyricLines.length > 0) {
-            List({ space: 14, scroller: this.lyricScroller }) {
-              ForEach(this.lyricLines, (line: LyricLine, idx: number) => {
-                ListItem() {
-                  LyricRowView({
-                    line: line,
-                    index: idx,
-                    activeIndex: this.activeLyricIdx,
-                    nextLineTimeMs: idx + 1 < this.lyricLines.length ? this.lyricLines[idx + 1].timeMs : -1,
-                    smoothElapsedMs: (idx === this.activeLyricIdx || (this.activeLyricIdx === -1 && idx === 0)) ? this.smoothElapsedMs : 0,
-                    isLandscapePhone: true,
-                    showTranslation: this.showTranslation,
-                    showRomanization: this.showRomanization,
-                    accent: this.accent,
-                    colors: this.colors,
-                    onSeek: (timeMs: number) => { this.onSeekLyric(timeMs) }
-                  })
+            Stack() {
+              List({ space: 14, scroller: this.lyricScroller }) {
+                ForEach(this.lyricLines, (line: LyricLine, idx: number) => {
+                  ListItem() {
+                    LyricRowView({
+                      line: line,
+                      index: idx,
+                      activeIndex: this.activeLyricIdx,
+                      nextLineTimeMs: idx + 1 < this.lyricLines.length ? this.lyricLines[idx + 1].timeMs : -1,
+                      smoothElapsedMs: (idx === this.activeLyricIdx || (this.activeLyricIdx === -1 && idx === 0)) ? this.smoothElapsedMs : 0,
+                      isLandscapePhone: true,
+                      showTranslation: this.showTranslation,
+                      showRomanization: this.showRomanization,
+                      accent: this.accent,
+                      colors: this.colors,
+                      onSeek: (timeMs: number) => { this.onSeekLyric(timeMs) }
+                    })
+                  }
+                }, (line: LyricLine, idx: number) => 'lly-' + idx + '-' + line.timeMs)
+              }
+              .width('100%')
+              .height('100%')
+              .cachedCount(8)
+              .scrollBar(BarState.Off)
+              .edgeEffect(EdgeEffect.Spring)
+              .contentStartOffset(Math.max(100, Math.round(this.lyricViewportHeight * 0.40)))
+              .contentEndOffset(Math.max(120, Math.round(this.lyricViewportHeight * 0.45)))
+              .onAreaChange((_: Area, area: Area) => {
+                const h = Number(area.height)
+                if (h > 80 && Math.abs(h - this.lyricViewportHeight) > 6) {
+                  this.onLyricViewportChange(h)
                 }
-              }, (line: LyricLine, idx: number) => 'lly-' + idx + '-' + line.timeMs)
+              })
+              .onAppear(() => { this.onLyricAppear() })
+              .onTouch((event: TouchEvent) => {
+                if (event.type === TouchType.Move) {
+                  this.onManualScrollTouch()
+                }
+              })
+
+              Column()
+                .width('100%')
+                .height('100%')
+                .hitTestBehavior(HitTestMode.None)
+                .linearGradient({
+                  angle: 180,
+                  colors: [
+                    ['#00000000', 0],
+                    ['#FF000000', 0.14],
+                    ['#FF000000', 0.84],
+                    ['#00000000', 1]
+                  ]
+                })
+                .blendMode(BlendMode.DST_IN, BlendApplyType.OFFSCREEN)
             }
             .layoutWeight(1)
             .width('100%')
-            .cachedCount(8)
-            .scrollBar(BarState.Off)
-            .edgeEffect(EdgeEffect.Spring)
-            .contentStartOffset(Math.max(100, Math.round(this.lyricViewportHeight * 0.40)))
-            .contentEndOffset(Math.max(120, Math.round(this.lyricViewportHeight * 0.45)))
-            .onAreaChange((_: Area, area: Area) => {
-              const h = Number(area.height)
-              if (h > 80 && Math.abs(h - this.lyricViewportHeight) > 6) {
-                this.onLyricViewportChange(h)
-              }
-            })
-            .onAppear(() => { this.onLyricAppear() })
-            .onTouch((event: TouchEvent) => {
-              if (event.type === TouchType.Move) {
-                this.onManualScrollTouch()
-              }
-            })
+            .blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN)
           } else {
             Scroll() {
               Text(this.plainLyric || '暂无歌词')
@@ -799,14 +827,6 @@ export struct NowPlayingStageView {
                         .borderRadius(12)
                         .backgroundColor(this.colors.statusWarningBg)
                     }
-
-                    Text(this.activeLyricSource === 'amll' ? 'AMLL 逐字' : '网易云歌词')
-                      .fontSize(11)
-                      .fontColor(this.colors.textSecondary)
-                      .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-                      .borderRadius(12)
-                      .backgroundColor(this.colors.surfaceCard)
-                      .onClick(() => { this.onSetLyricsMode(true) })
                   }
                   .width('100%')
 
@@ -865,15 +885,6 @@ export struct NowPlayingStageView {
                   .onClick(() => { this.onSetLyricsMode(false) })
 
                   Row({ space: 6 }) {
-                    Text(this.lyricSourcePref === 'auto' ? (this.activeLyricSource === 'amll' ? 'AMLL' : '自动') : '网易云')
-                      .fontSize(11)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(this.activeLyricSource === 'amll' ? this.colors.onAccent : this.colors.textBody)
-                      .padding({ left: 9, right: 9, top: 5, bottom: 5 })
-                      .borderRadius(12)
-                      .backgroundColor(this.activeLyricSource === 'amll' ? this.accent : this.colors.surfaceElevated)
-                      .onClick(() => { this.onToggleLyricSource() })
-
                     Text('译')
                       .fontSize(12)
                       .fontWeight(FontWeight.Bold)
@@ -903,50 +914,70 @@ export struct NowPlayingStageView {
                 if (this.lyricsLoading) {
                   Column({ space: 10 }) {
                     LoadingProgress().width(32).height(32).color(this.accent)
-                    Text('正在匹配 AMLL / 网易云歌词…').fontSize(13).fontColor(this.colors.textSecondary)
+                    Text('正在加载歌词…').fontSize(13).fontColor(this.colors.textSecondary)
                   }
                   .layoutWeight(1)
                   .width('100%')
                   .justifyContent(FlexAlign.Center)
                 } else if (this.lyricsSynced && this.lyricLines.length > 0) {
-                  List({ space: 18, scroller: this.lyricScroller }) {
-                    ForEach(this.lyricLines, (line: LyricLine, idx: number) => {
-                      ListItem() {
-                        LyricRowView({
-                          line: line,
-                          index: idx,
-                          activeIndex: this.activeLyricIdx,
-                          nextLineTimeMs: idx + 1 < this.lyricLines.length ? this.lyricLines[idx + 1].timeMs : -1,
-                          smoothElapsedMs: (idx === this.activeLyricIdx || (this.activeLyricIdx === -1 && idx === 0)) ? this.smoothElapsedMs : 0,
-                          isLandscapePhone: false,
-                          showTranslation: this.showTranslation,
-                          showRomanization: this.showRomanization,
-                          accent: this.accent,
-                          colors: this.colors,
-                          onSeek: (timeMs: number) => { this.onSeekLyric(timeMs) }
-                        })
+                  Stack() {
+                    List({ space: 18, scroller: this.lyricScroller }) {
+                      ForEach(this.lyricLines, (line: LyricLine, idx: number) => {
+                        ListItem() {
+                          LyricRowView({
+                            line: line,
+                            index: idx,
+                            activeIndex: this.activeLyricIdx,
+                            nextLineTimeMs: idx + 1 < this.lyricLines.length ? this.lyricLines[idx + 1].timeMs : -1,
+                            smoothElapsedMs: (idx === this.activeLyricIdx || (this.activeLyricIdx === -1 && idx === 0)) ? this.smoothElapsedMs : 0,
+                            isLandscapePhone: false,
+                            showTranslation: this.showTranslation,
+                            showRomanization: this.showRomanization,
+                            accent: this.accent,
+                            colors: this.colors,
+                            onSeek: (timeMs: number) => { this.onSeekLyric(timeMs) }
+                          })
+                        }
+                      }, (line: LyricLine, idx: number) => 'ly-' + idx + '-' + line.timeMs)
+                    }
+                    .width('100%')
+                    .height('100%')
+                    .cachedCount(8)
+                    .scrollBar(BarState.Off)
+                    .edgeEffect(EdgeEffect.Spring)
+                    .contentStartOffset(Math.max(160, Math.round(this.lyricViewportHeight * 0.40)))
+                    .contentEndOffset(Math.max(180, Math.round(this.lyricViewportHeight * 0.46)))
+                    .onAreaChange((_: Area, area: Area) => {
+                      const h = Number(area.height)
+                      if (h > 80 && Math.abs(h - this.lyricViewportHeight) > 6) {
+                        this.onLyricViewportChange(h)
                       }
-                    }, (line: LyricLine, idx: number) => 'ly-' + idx + '-' + line.timeMs)
+                    })
+                    .onAppear(() => { this.onLyricAppear() })
+                    .onTouch((event: TouchEvent) => {
+                      if (event.type === TouchType.Move) {
+                        this.onManualScrollTouch()
+                      }
+                    })
+
+                    Column()
+                      .width('100%')
+                      .height('100%')
+                      .hitTestBehavior(HitTestMode.None)
+                      .linearGradient({
+                        angle: 180,
+                        colors: [
+                          ['#00000000', 0],
+                          ['#FF000000', 0.14],
+                          ['#FF000000', 0.84],
+                          ['#00000000', 1]
+                        ]
+                      })
+                      .blendMode(BlendMode.DST_IN, BlendApplyType.OFFSCREEN)
                   }
                   .layoutWeight(1)
                   .width('100%')
-                  .cachedCount(8)
-                  .scrollBar(BarState.Off)
-                  .edgeEffect(EdgeEffect.Spring)
-                  .contentStartOffset(Math.max(160, Math.round(this.lyricViewportHeight * 0.40)))
-                  .contentEndOffset(Math.max(180, Math.round(this.lyricViewportHeight * 0.46)))
-                  .onAreaChange((_: Area, area: Area) => {
-                    const h = Number(area.height)
-                    if (h > 80 && Math.abs(h - this.lyricViewportHeight) > 6) {
-                      this.onLyricViewportChange(h)
-                    }
-                  })
-                  .onAppear(() => { this.onLyricAppear() })
-                  .onTouch((event: TouchEvent) => {
-                    if (event.type === TouchType.Move) {
-                      this.onManualScrollTouch()
-                    }
-                  })
+                  .blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN)
                 } else {
                   Scroll() {
                     Text(this.plainLyric || '暂无歌词')

@@ -169,6 +169,52 @@ export function parseCommunityLyrics(xml: string): LyricLine[] {
   }))
 }
 
+export function lyricInterludeRange(lines: LyricLine[], index: number): [number, number] | null {
+  if (index === -1) {
+    const first = lines[0]
+    if (!first || first.timeMs < 3500) return null
+    const end = first.timeMs - 320
+    return end - 300 >= 1500 ? [300, end] : null
+  }
+  const line = lines[index]
+  const next = lines[index + 1]
+  if (!line || !next || next.timeMs <= line.timeMs) return null
+  const lastWordEnd = line.words?.findLast(word => word.timing)?.timing?.endMs
+  const hasRealEnd = !!line.words?.length || (line.endMs !== undefined && line.endMs > line.timeMs && line.endMs < next.timeMs - 300)
+  const singEnd = hasRealEnd
+    ? Math.max(line.endMs ?? line.timeMs, lastWordEnd ?? line.timeMs)
+    : line.timeMs + Math.min(5200, Math.max(2200, line.text.length * 250))
+  if (next.timeMs - singEnd < 3500) return null
+  const start = singEnd + 220
+  const end = next.timeMs - 320
+  return end - start >= 1500 ? [start, end] : null
+}
+
+function paintInterludeDots(container: Element, timeMs: number) {
+  for (const el of container.querySelectorAll<HTMLElement>('[data-interlude-start]')) {
+    const start = Number(el.dataset.interludeStart)
+    const end = Number(el.dataset.interludeEnd)
+    const active = timeMs >= start && timeMs < end
+    if (active) {
+      if (el.dataset.waiting !== 'true') el.dataset.waiting = 'true'
+      const p = Math.max(0, Math.min(1, (timeMs - start) / Math.max(end - start, 1)))
+      const dots = el.children
+      for (let i = 0; i < dots.length; i++) {
+        const dot = dots[i] as HTMLElement
+        const fill = Math.max(0, Math.min(1, (p - i / 3) * 3))
+        const sinFill = Math.sin(fill * Math.PI)
+        dot.style.opacity = (0.22 + 0.78 * fill).toFixed(3)
+        dot.style.transform = `translateY(${(fill > 0 ? -3.2 * sinFill - fill : 0).toFixed(2)}px) scale(${(0.85 + 0.22 * fill + 0.14 * sinFill).toFixed(3)})`
+        dot.style.boxShadow = fill > 0.02
+          ? `0 0 ${(10 * sinFill + 4 * fill).toFixed(1)}px color-mix(in srgb, var(--accent) ${fill < 0.96 ? 88 : 35}%, transparent)`
+          : 'none'
+      }
+    } else if (el.dataset.waiting === 'true') {
+      delete el.dataset.waiting
+    }
+  }
+}
+
 function paintWordProgress(scroll: HTMLDivElement | null, rows: [number, number], timeMs: number) {
   const container = scroll?.firstElementChild
   if (!container) return
@@ -181,19 +227,19 @@ function paintWordProgress(scroll: HTMLDivElement | null, rows: [number, number]
       if (word.style.getPropertyValue('--word-fill') !== fill) word.style.setProperty('--word-fill', fill)
     }
   }
+  paintInterludeDots(container, timeMs)
 }
 
 export function useLyricHighlight(lines: LyricLine[], player: Player, scroll: RefObject<HTMLDivElement | null>) {
   const { readLyricTime } = player
-  const timed = useMemo(() => lines.some(line => !!line.words), [lines])
-  const playing = timed && player.status === 'playing'
+  const playing = lines.length > 0 && player.status === 'playing'
   const [live, setLive] = useState<{ lines: LyricLine[]; rows: [number, number] }>()
   const fallbackTime = (player.position + (player.trial?.startSeconds ?? 0)) * 1000
   const rows = playing && live?.lines === lines ? live.rows : activeLyricRows(lines, fallbackTime)
 
   useLayoutEffect(() => {
-    if (timed) paintWordProgress(scroll.current, rows, playing ? readLyricTime() ?? fallbackTime : fallbackTime)
-  }, [timed, playing, scroll, rows, readLyricTime, fallbackTime])
+    if (lines.length > 0) paintWordProgress(scroll.current, rows, playing ? readLyricTime() ?? fallbackTime : fallbackTime)
+  }, [lines.length, playing, scroll, rows, readLyricTime, fallbackTime])
 
   useEffect(() => {
     if (!playing) return

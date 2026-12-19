@@ -443,8 +443,9 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+    -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent);
+    mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent);
   }
-  .lyric-scroll { mask-image: linear-gradient(transparent, #000 13%, #000 82%, transparent); }
   .lyric-lines {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -496,6 +497,34 @@
   }
   .lyric-roman { opacity: .73; }
   .lyric-translation { opacity: .87; }
+  .lyric-interlude {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 0;
+    opacity: 0;
+    overflow: hidden;
+    transform: scale(.65);
+    transform-origin: left center;
+    transition: height 220ms ease-out, opacity 220ms ease-out, transform 220ms ease-out, margin 220ms ease-out;
+  }
+  .lyric-lines button.duet .lyric-interlude { justify-content: flex-end; transform-origin: right center; }
+  .lyric-interlude[data-waiting="true"] {
+    height: 34px;
+    margin-top: 6px;
+    opacity: 1;
+    transform: scale(1);
+  }
+  .lyric-interlude i {
+    display: block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent-light);
+    opacity: .22;
+    transform: scale(.85);
+    will-change: opacity, transform;
+  }
   .plain-lyrics {
     padding: clamp(25px, 5vh, 54px) 12px 40px;
     color: var(--text);
