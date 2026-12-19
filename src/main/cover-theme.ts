@@ -1,5 +1,4 @@
 import { join } from 'node:path'
-import electron from 'electron'
 import { coverColorFromBitmap } from '../shared/cover-color.ts'
 import { day, DiskCache } from './disk-cache.ts'
 import { MemoryCache } from './memory-cache.ts'
@@ -101,30 +100,38 @@ export function createCoverStore(disk: DiskCache, decode: CoverDecoder, fetcher:
 }
 
 let defaultStore: ReturnType<typeof createCoverStore> | undefined
+let pendingStore: Promise<ReturnType<typeof createCoverStore>> | undefined
 
-function store() {
-  if (!defaultStore) {
-    const disk = new DiskCache(join(electron.app.getPath('userData'), 'covers-v1'), 128 * 1024 * 1024)
-    const decode: CoverDecoder = bytes => {
-      const image = electron.nativeImage.createFromBuffer(bytes)
-      if (image.isEmpty()) return null
-      return {
-        smallBitmap: () => image.resize({ width: 48, height: 48 }).toBitmap(),
-        toArtworkJpeg: () => (image.getSize().width > 640 ? image.resize({ width: 640 }) : image).toJPEG(90),
+async function store() {
+  if (defaultStore) return defaultStore
+  if (!pendingStore) {
+    pendingStore = import('electron').then(({ default: electron }) => {
+      const disk = new DiskCache(join(electron.app.getPath('userData'), 'covers-v1'), 128 * 1024 * 1024)
+      const decode: CoverDecoder = bytes => {
+        const image = electron.nativeImage.createFromBuffer(bytes)
+        if (image.isEmpty()) return null
+        return {
+          smallBitmap: () => image.resize({ width: 48, height: 48 }).toBitmap(),
+          toArtworkJpeg: () => (image.getSize().width > 640 ? image.resize({ width: 640 }) : image).toJPEG(90),
+        }
       }
-    }
-    const fetcher: CoverFetcher = typeof electron.net?.fetch === 'function'
-      ? (url, init) => electron.net.fetch(url, init)
-      : fetch
-    defaultStore = createCoverStore(disk, decode, fetcher)
+      const fetcher: CoverFetcher = typeof electron.net?.fetch === 'function'
+        ? (url, init) => electron.net.fetch(url, init)
+        : fetch
+      defaultStore = createCoverStore(disk, decode, fetcher)
+      return defaultStore
+    }).catch(error => {
+      pendingStore = undefined
+      throw error
+    })
   }
-  return defaultStore
+  return pendingStore
 }
 
-export function albumArtwork(input: string | null) {
-  return store().albumArtwork(input)
+export async function albumArtwork(input: string | null) {
+  return (await store()).albumArtwork(input)
 }
 
-export function coverTheme(input: unknown): Promise<string | null> {
-  return store().coverTheme(input)
+export async function coverTheme(input: unknown): Promise<string | null> {
+  return (await store()).coverTheme(input)
 }

@@ -8,7 +8,7 @@ import { errorText } from './view-helpers'
 import {
   adjacentTrack, appendQueue, clampFadeSeconds, createLatestRequest, DEFAULT_FADE_SECONDS, easeFade,
   effectivePlaybackMode, emptyQueue, endFadeFactor, extendQueue, moveQueue, pauseFadeDurationMs, playbackModes,
-  queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue, replayQueue, shuffleItems,
+  queueOrder, queueSections, reconcileShuffle, removeUpcoming, replaceQueue, replayQueue, shuffleItems,
   startTrackIndex, type PlaybackMode, type Queue,
 } from './player-logic'
 

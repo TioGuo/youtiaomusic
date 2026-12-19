@@ -13,20 +13,29 @@ async function samplesAt8k(rate) {
   }
   chunks = []
   if (rate) {
-    const pcm = new Int16Array(bytes.buffer)
+    const sampleCount = bytes.byteLength >> 1
+    const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, sampleCount)
     const mono = new Float32Array(Math.floor(pcm.length * 8000 / rate))
     for (let i = 0; i < mono.length; i++) {
       const end = Math.floor((i + 1) * rate / 8000)
       const start = Math.floor(i * rate / 8000)
       let sum = 0
       for (let j = start; j < end; j++) sum += pcm[j]
-      mono[i] = sum / (end - start) / 32768
+      mono[i] = sum / Math.max(1, end - start) / 32768
     }
     return mono
   }
   const context = new OfflineAudioContext(1, 1, 8000)
   const audio = await context.decodeAudioData(bytes.buffer)
-  return audio.getChannelData(0)
+  const channels = audio.numberOfChannels || 1
+  if (channels <= 1) return audio.getChannelData(0)
+  const mono = new Float32Array(audio.length)
+  for (let c = 0; c < channels; c++) {
+    const data = audio.getChannelData(c)
+    for (let i = 0; i < mono.length; i++) mono[i] += data[i]
+  }
+  for (let i = 0; i < mono.length; i++) mono[i] /= channels
+  return mono
 }
 
 function analyze(rate) {
