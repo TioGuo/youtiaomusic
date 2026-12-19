@@ -1126,7 +1126,7 @@ struct Index {
     const token = ++this.recognitionId
     const active = (): boolean => token === this.recognitionId
     this.recognizeBusy = true
-    this.recognizeText = source === '本地文件' ? '正在读取音频' : '正在听 · 8 秒'
+    this.recognizeText = source === '本地文件' ? '正在读取音频' : '正在听 · 12 秒'
     try {
       const bytes = await recognitionInput(context, source, active)
       if (!active()) return

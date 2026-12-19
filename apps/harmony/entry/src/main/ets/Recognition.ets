@@ -70,7 +70,7 @@ export async function recognitionInput(context: common.UIAbilityContext, source:
     },
     capturerInfo: { source: audio.SourceType.SOURCE_TYPE_MIC, capturerFlags: 0 }
   })
-  const pcm = new Uint8Array(8 * 96000)
+  const pcm = new Uint8Array(12 * 48000 * 2)
   let pos = 0
   try {
     mic.on('readData', (buffer: ArrayBuffer) => {
@@ -79,7 +79,7 @@ export async function recognitionInput(context: common.UIAbilityContext, source:
       pos += n
     })
     await mic.start()
-    for (let i = 0; i < 110 && pos < pcm.length && active(); i++) await wait(100)
+    for (let i = 0; i < 160 && pos < pcm.length && active(); i++) await wait(100)
     await mic.stop()
     return pcm.buffer.slice(0, pos) as ArrayBuffer
   } finally {

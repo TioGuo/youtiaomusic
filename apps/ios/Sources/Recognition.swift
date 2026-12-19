@@ -95,9 +95,9 @@ struct RecognitionButton: View {
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16
           ])
           defer { recorder.stop(); try? FileManager.default.removeItem(at: target) }
-          guard recorder.record(forDuration: 8) else { status = "无法开始录音"; return }
-          status = "正在听 · 8 秒"
-          try await Task.sleep(for: .seconds(8))
+          guard recorder.record(forDuration: 12) else { status = "无法开始录音"; return }
+          status = "正在听 · 12 秒"
+          try await Task.sleep(for: .seconds(12))
           recorder.stop()
           bytes = try Data(contentsOf: target)
         } else {
@@ -109,7 +109,7 @@ struct RecognitionButton: View {
           try target.lastPathComponent.write(to: ticket, atomically: true, encoding: .utf8)
           defer { try? fm.removeItem(at: ticket); try? fm.removeItem(at: target) }
           system = true
-          status = "点下方按钮授权系统广播，采集 8 秒后返回本页。仅处理应用声音。"
+          status = "点下方按钮授权系统广播，采集 12 秒后返回本页。仅处理应用声音。"
           for _ in 0..<240 {
             try await Task.sleep(for: .milliseconds(250))
             if fm.fileExists(atPath: target.path) { break }

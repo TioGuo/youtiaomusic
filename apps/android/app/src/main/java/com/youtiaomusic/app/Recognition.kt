@@ -65,7 +65,7 @@ private suspend fun captureAudio(projection: MediaProjection?): ByteArray = with
   try {
     projection?.registerCallback(callback, android.os.Handler(android.os.Looper.getMainLooper()))
     recorder.startRecording()
-    val bytes = ByteArray(8 * 96000)
+    val bytes = ByteArray(12 * 48000 * 2)
     var offset = 0
     while (offset < bytes.size) {
       ensureActive()
@@ -123,7 +123,7 @@ fun RecognitionButton(model: MusicModel, accent: Color) {
     if (!open) return
     job = scope.launch {
       try {
-        status = if (uri == null) "正在听 · 8 秒" else "正在读取音频"
+        status = if (uri == null) "正在听 · 12 秒" else "正在读取音频"
         val data = withTimeout(25000) {
           when {
             uri != null -> withContext(Dispatchers.IO) {

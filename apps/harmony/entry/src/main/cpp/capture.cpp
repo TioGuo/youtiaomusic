@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace {
-constexpr size_t target = 48000 * 2 * 8;
+constexpr size_t target = 48000 * 2 * 12;
 std::vector<uint8_t> audio;
 std::mutex dataMutex;
 std::atomic<bool> interrupted{false};

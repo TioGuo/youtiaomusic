@@ -17,7 +17,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     destination = folder.appendingPathComponent(id.uuidString)
     let task = DispatchWorkItem { [weak self] in self?.finish("未采集到足够的系统声音") }
     timeout = task
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: task)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: task)
   }
 
   private func finish(_ text: String) {
@@ -62,7 +62,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
       } else { return }
       withUnsafeBytes(of: &value) { samples.append(contentsOf: $0) }
     }
-    if samples.count >= 128000 {
+    if samples.count >= 12 * 8000 * MemoryLayout<Int16>.size {
       destination = nil
       do {
         try samples.write(to: url, options: [.atomic, .completeFileProtection])

@@ -13,9 +13,9 @@ function engine() {
   return context
 }
 
-test('mobile fingerprint accepts 48 kHz PCM in chunks and rejects silence', async () => {
+test('mobile fingerprint uses all 12 seconds of 48 kHz PCM in chunks and rejects silence', async () => {
   const context = engine()
-  const bytes = Buffer.alloc(96000 * 8)
+  const bytes = Buffer.alloc(48000 * 2 * 12)
   const identify = async () => {
     for (let i = 0; i < bytes.length; i += 192000) {
       context.appendAudio(bytes.subarray(i, i + 192000).toString('base64'))
@@ -32,7 +32,7 @@ test('mobile fingerprint accepts 48 kHz PCM in chunks and rejects silence', asyn
   for (let i = 0; i < bytes.length / 2; i++) {
     bytes.writeInt16LE(Math.round(16000 * Math.sin(i * (0.03 + 0.000001 * i))), i * 2)
   }
-  assert.match(await identify(), /^8:[a-zA-Z0-9+/]+=*$/)
+  assert.match(await identify(), /^12:[a-zA-Z0-9+/]+=*$/)
 })
 
 test('AutoMix finds the phase of a 120 BPM click track and skips short or silent clips', () => {
