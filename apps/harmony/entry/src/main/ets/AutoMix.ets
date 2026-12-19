@@ -35,16 +35,26 @@ export async function beatGrid(controller: webview.WebviewController, path: stri
         connectTimeout: 4000, readTimeout: 5000, maxLimit: limit,
         expectDataType: http.HttpDataType.ARRAY_BUFFER
       })
-      if (response.responseCode !== 206) return []
-      bytes = response.result as ArrayBuffer
+      if (response.responseCode !== 206 && response.responseCode !== 200) return []
+      const raw = response.result as ArrayBuffer
+      bytes = raw.byteLength > limit ? raw.slice(0, limit) : raw
     } finally {
       task.destroy()
     }
   } else {
     const file = await fileIo.open(path, fileIo.OpenMode.READ_ONLY)
     try {
-      const buffer = new ArrayBuffer(Math.min(limit, fileIo.statSync(file.fd).size))
-      bytes = buffer.slice(0, await fileIo.read(file.fd, buffer))
+      const target = Math.min(limit, fileIo.statSync(file.fd).size)
+      const out = new Uint8Array(target)
+      let pos = 0
+      while (pos < target) {
+        const chunk = new ArrayBuffer(Math.min(256 * 1024, target - pos))
+        const n = await fileIo.read(file.fd, chunk)
+        if (n <= 0) break
+        out.set(new Uint8Array(chunk, 0, n), pos)
+        pos += n
+      }
+      bytes = out.buffer.slice(0, pos) as ArrayBuffer
     } finally {
       fileIo.closeSync(file.fd)
     }

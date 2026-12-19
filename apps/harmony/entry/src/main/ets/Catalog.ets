@@ -495,7 +495,8 @@ async function requestFull(
   includeCookie: boolean = true,
   timeoutMs: number = 12000,
   method: http.RequestMethod = http.RequestMethod.GET,
-  extraBody: string = ''
+  extraBody: string = '',
+  cookieOverride?: string
 ): Promise<HttpResponseBox> {
   const task = http.createHttp()
   try {
@@ -509,8 +510,9 @@ async function requestFull(
     if (method === http.RequestMethod.POST) {
       headers['Content-Type'] = 'application/x-www-form-urlencoded'
     }
-    if (isNetease && includeCookie && sessionCookie) {
-      headers['Cookie'] = sessionCookie + '; os=pc; appver=3.1.3.203419'
+    const effectiveCookie = cookieOverride !== undefined ? cookieOverride : sessionCookie
+    if (isNetease && includeCookie && effectiveCookie) {
+      headers['Cookie'] = effectiveCookie + '; os=pc; appver=3.1.3.203419'
     } else if (isNetease && !includeCookie && method === http.RequestMethod.POST) {
       headers['Cookie'] = 'os=pc; appver=3.1.3.203419'
     }
@@ -536,8 +538,8 @@ async function requestFull(
   }
 }
 
-async function requestApi(path: string): Promise<string> {
-  const box = await requestFull('https://music.163.com/api/' + path, true)
+async function requestApi(path: string, cookieOverride?: string): Promise<string> {
+  const box = await requestFull('https://music.163.com/api/' + path, true, 12000, http.RequestMethod.GET, '', cookieOverride)
   return box.body
 }
 
@@ -691,24 +693,22 @@ export async function loginWithCookie(rawInput: string): Promise<CookieLoginResu
   if (!normalized) {
     return { ok: false, cookie: '', account: null, message: '未识别到有效的 MUSIC_U 凭证' }
   }
-  const previous = sessionCookie
-  setSessionCookie(normalized)
   try {
-    const account = await fetchAccount()
+    const account = await fetchAccount(normalized)
     if (!account) {
-      setSessionCookie(previous)
       return { ok: false, cookie: '', account: null, message: 'Cookie 已失效或无法验证账号' }
     }
+    setSessionCookie(normalized)
     return { ok: true, cookie: normalized, account: account, message: '' }
   } catch {
-    setSessionCookie(previous)
     return { ok: false, cookie: '', account: null, message: '验证超时，请检查网络后重试' }
   }
 }
 
-export async function fetchAccount(): Promise<AccountInfo | null> {
-  if (!sessionCookie) return null
-  const res = JSON.parse(await requestApi('nuser/account/get?timestamp=' + Date.now())) as AccountResponse
+export async function fetchAccount(cookieOverride?: string): Promise<AccountInfo | null> {
+  const effectiveCookie = cookieOverride !== undefined ? cookieOverride : sessionCookie
+  if (!effectiveCookie) return null
+  const res = JSON.parse(await requestApi('nuser/account/get?timestamp=' + Date.now(), effectiveCookie)) as AccountResponse
   const profile = res.profile
   if (!profile || !profile.userId) return null
   const vip = (profile.vipType ?? res.account?.vipType ?? 0) > 0

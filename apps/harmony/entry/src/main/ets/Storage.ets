@@ -1,6 +1,8 @@
 import { embedAudioMetadata } from './AudioTagger'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
+import { util } from '@kit.ArkTS'
+import { asset } from '@kit.AssetStoreKit'
 import { fileIo, picker } from '@kit.CoreFileKit'
 import { http } from '@kit.NetworkKit'
 import { AudioQuality, DownloadedItem, LyricSourcePref, ParsedLyrics, Song } from './Catalog'
@@ -30,6 +32,69 @@ export interface UserPrefs {
 }
 
 const PREFS_NAME = 'youtiaomusic_store'
+const COOKIE_ASSET_ALIAS = 'youtiaomusic_netease_cookie_v1'
+const TAG_PREFIX_LIMIT = 2 * 1024 * 1024
+const IO_CHUNK_BYTES = 256 * 1024
+
+function stringToUtf8(text: string): Uint8Array {
+  return new util.TextEncoder().encodeInto(text)
+}
+
+function utf8ToString(bytes: Uint8Array): string {
+  return util.TextDecoder.create('utf-8').decodeToString(bytes)
+}
+
+async function readUpToFd(fd: number, limit: number): Promise<ArrayBuffer> {
+  const chunks: Uint8Array[] = []
+  let total = 0
+  while (total < limit) {
+    const step = Math.min(IO_CHUNK_BYTES, limit - total)
+    const buf = new ArrayBuffer(step)
+    const n = await fileIo.read(fd, buf)
+    if (n <= 0) break
+    chunks.push(new Uint8Array(buf, 0, n))
+    total += n
+  }
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (let i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], offset)
+    offset += chunks[i].byteLength
+  }
+  return out.buffer as ArrayBuffer
+}
+
+async function writeAllFd(fd: number, data: ArrayBuffer): Promise<void> {
+  let offset = 0
+  while (offset < data.byteLength) {
+    const slice = offset === 0 && data.byteLength <= IO_CHUNK_BYTES
+      ? data
+      : data.slice(offset, Math.min(offset + IO_CHUNK_BYTES, data.byteLength))
+    const written = await fileIo.write(fd, slice)
+    if (written <= 0) throw new Error('写入文件失败')
+    offset += written
+  }
+}
+
+async function copyTaggedFd(srcFd: number, dstFd: number, ext: string, song: Song): Promise<number> {
+  let total = 0
+  const lower = ext.toLowerCase()
+  if (lower === 'mp3' || lower === 'flac') {
+    const prefix = await readUpToFd(srcFd, TAG_PREFIX_LIMIT)
+    const tagged = await embedAudioMetadata(prefix, lower, song)
+    await writeAllFd(dstFd, tagged)
+    total += tagged.byteLength
+  }
+  const buf = new ArrayBuffer(IO_CHUNK_BYTES)
+  while (true) {
+    const n = await fileIo.read(srcFd, buf)
+    if (n <= 0) break
+    const chunk = n === buf.byteLength ? buf : buf.slice(0, n)
+    await writeAllFd(dstFd, chunk)
+    total += n
+  }
+  return total
+}
 
 export function defaultUserPrefs(): UserPrefs {
   return {
@@ -61,7 +126,19 @@ export class LocalStore {
     try {
       this.pref = await preferences.getPreferences(context, PREFS_NAME)
       const defaults = defaultUserPrefs()
-      const cookie = (await this.pref.get('cookie', '')) as string
+      let cookie = await this.readSecureCookie()
+      if (cookie) {
+        if (await this.pref.has('cookie')) {
+          await this.pref.delete('cookie')
+          await this.pref.flush()
+        }
+      } else {
+        const legacy = (await this.pref.get('cookie', '')) as string
+        if (legacy) {
+          cookie = legacy
+          await this.saveCookie(legacy)
+        }
+      }
       const playQuality = (await this.pref.get('playQuality', defaults.playQuality)) as AudioQuality
       const downloadQuality = (await this.pref.get('downloadQuality', defaults.downloadQuality)) as AudioQuality
       const lyricSource = (await this.pref.get('lyricSource', defaults.lyricSource)) as LyricSourcePref
@@ -140,7 +217,63 @@ export class LocalStore {
     }
   }
 
+  private async readSecureCookie(): Promise<string> {
+    try {
+      const query: asset.AssetMap = new Map()
+      query.set(asset.Tag.ALIAS, stringToUtf8(COOKIE_ASSET_ALIAS))
+      query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ALL)
+      const rows = await asset.query(query)
+      if (rows.length > 0) {
+        const secret = rows[0].get(asset.Tag.SECRET) as Uint8Array | undefined
+        if (secret && secret.byteLength > 0) {
+          return utf8ToString(secret)
+        }
+      }
+    } catch {
+      // Asset not found or unavailable.
+    }
+    return ''
+  }
+
+  async saveCookie(value: string): Promise<void> {
+    if (this.pref) {
+      try {
+        if (await this.pref.has('cookie')) {
+          await this.pref.delete('cookie')
+          await this.pref.flush()
+        }
+      } catch {
+        // Ignore legacy cleanup error.
+      }
+    }
+    const clean = value.trim()
+    if (!clean) {
+      try {
+        const query: asset.AssetMap = new Map()
+        query.set(asset.Tag.ALIAS, stringToUtf8(COOKIE_ASSET_ALIAS))
+        await asset.remove(query)
+      } catch {
+        // Asset may not exist.
+      }
+      return
+    }
+    try {
+      const attr: asset.AssetMap = new Map()
+      attr.set(asset.Tag.ALIAS, stringToUtf8(COOKIE_ASSET_ALIAS))
+      attr.set(asset.Tag.SECRET, stringToUtf8(clean))
+      attr.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_FIRST_UNLOCKED)
+      attr.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.OVERWRITE)
+      await asset.add(attr)
+    } catch {
+      // Ignore secure storage error.
+    }
+  }
+
   async saveString(key: string, value: string): Promise<void> {
+    if (key === 'cookie') {
+      await this.saveCookie(value)
+      return
+    }
     if (!this.pref) return
     try {
       await this.pref.put(key, value)
@@ -177,34 +310,72 @@ export class LocalStore {
     const ext = streamUrl.toLowerCase().includes('.flac') ? 'flac'
       : streamUrl.toLowerCase().includes('.m4a') ? 'm4a' : 'mp3'
     const filePath = `${dir}/${song.id}.${ext}`
+    const rawPath = `${dir}/${song.id}.${ext}.dl`
+    const partPath = `${dir}/${song.id}.${ext}.part`
 
     const task = http.createHttp()
+    let rawFile: fileIo.File | null = null
+    let srcFile: fileIo.File | null = null
+    let dstFile: fileIo.File | null = null
+    let writeFailed = false
     try {
-      const response = await task.request(streamUrl, {
+      rawFile = fileIo.openSync(rawPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC)
+      const activeRawFd = rawFile.fd
+      task.on('dataReceive', (chunk: ArrayBuffer) => {
+        if (writeFailed || chunk.byteLength === 0) return
+        try {
+          let writtenTotal = 0
+          while (writtenTotal < chunk.byteLength) {
+            const slice = writtenTotal === 0 ? chunk : chunk.slice(writtenTotal)
+            const n = fileIo.writeSync(activeRawFd, slice)
+            if (n <= 0) {
+              writeFailed = true
+              break
+            }
+            writtenTotal += n
+          }
+        } catch {
+          writeFailed = true
+        }
+      })
+      const responseCode = await task.requestInStream(streamUrl, {
         header: { 'Referer': 'https://music.163.com/' },
         connectTimeout: 10000,
-        readTimeout: 60000,
-        maxLimit: 100 * 1024 * 1024,
-        expectDataType: http.HttpDataType.ARRAY_BUFFER
+        readTimeout: 60000
       })
-      if (response.responseCode !== 200) {
+      fileIo.closeSync(rawFile.fd)
+      rawFile = null
+      if (responseCode !== 200 || writeFailed) {
         throw new Error('下载音频流失败')
       }
-      const buffer = await embedAudioMetadata(response.result as ArrayBuffer, ext, song)
-      const file = fileIo.openSync(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC)
+      srcFile = fileIo.openSync(rawPath, fileIo.OpenMode.READ_ONLY)
+      dstFile = fileIo.openSync(partPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC)
+      const finalSize = await copyTaggedFd(srcFile.fd, dstFile.fd, ext, song)
+      fileIo.closeSync(srcFile.fd)
+      srcFile = null
+      fileIo.closeSync(dstFile.fd)
+      dstFile = null
+      if (finalSize <= 0) throw new Error('下载文件为空')
       try {
-        fileIo.writeSync(file.fd, buffer)
-      } finally {
-        fileIo.closeSync(file.fd)
+        if (fileIo.accessSync(filePath)) fileIo.unlinkSync(filePath)
+      } catch {
+        // Target may not exist yet.
       }
+      fileIo.renameSync(partPath, filePath)
       return {
         song: song,
         filePath: filePath,
         quality: quality,
-        sizeBytes: buffer.byteLength
+        sizeBytes: finalSize
       }
     } finally {
+      try { task.off('dataReceive') } catch {}
       task.destroy()
+      if (rawFile) { try { fileIo.closeSync(rawFile.fd) } catch {} }
+      if (srcFile) { try { fileIo.closeSync(srcFile.fd) } catch {} }
+      if (dstFile) { try { fileIo.closeSync(dstFile.fd) } catch {} }
+      this.removeDownloadFile(rawPath)
+      this.removeDownloadFile(partPath)
     }
   }
 
@@ -228,21 +399,16 @@ export class LocalStore {
     const viewPicker = new picker.DocumentViewPicker(context)
     const uris = await viewPicker.save(opts)
     if (!uris || uris.length === 0) return false
-    const src = fileIo.openSync(item.filePath, fileIo.OpenMode.READ_ONLY)
-    const dst = fileIo.openSync(uris[0], fileIo.OpenMode.WRITE_ONLY)
+    let src: fileIo.File | null = null
+    let dst: fileIo.File | null = null
     try {
-      if (ext === 'm4a') {
-        fileIo.copyFileSync(src.fd, dst.fd)
-      } else {
-        const bytes = new ArrayBuffer(fileIo.statSync(src.fd).size)
-        if (await fileIo.read(src.fd, bytes) !== bytes.byteLength) return false
-        const tagged = await embedAudioMetadata(bytes, ext, item.song)
-        if (await fileIo.write(dst.fd, tagged) !== tagged.byteLength) return false
-      }
-      return true
+      src = fileIo.openSync(item.filePath, fileIo.OpenMode.READ_ONLY)
+      dst = fileIo.openSync(uris[0], fileIo.OpenMode.WRITE_ONLY)
+      const written = await copyTaggedFd(src.fd, dst.fd, ext, item.song)
+      return written > 0
     } finally {
-      try { fileIo.closeSync(src.fd) } catch {}
-      try { fileIo.closeSync(dst.fd) } catch {}
+      if (src) { try { fileIo.closeSync(src.fd) } catch {} }
+      if (dst) { try { fileIo.closeSync(dst.fd) } catch {} }
     }
   }
 

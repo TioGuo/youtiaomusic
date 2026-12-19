@@ -705,14 +705,15 @@ struct Index {
       this.loginError = '未获取到登录凭证（MUSIC_U），请改用网页或 Cookie 登录'
       return
     }
-    setSessionCookie(cookie)
-    await this.store.saveString('cookie', cookie)
-    await this.restoreAccount()
-    if (this.account) {
+    const res = await loginWithCookie(cookie)
+    if (res.ok && res.account) {
+      await this.store.saveCookie(res.cookie)
+      this.account = res.account
+      this.loadAccountData(res.account.id)
       this.closeQrSheet()
-      this.showBanner(`欢迎回来，${this.account.nickname}`)
+      this.showBanner(`欢迎回来，${res.account.nickname}`)
     } else {
-      this.loginError = '登录状态校验未通过，请重试或换一种登录方式'
+      this.loginError = res.message || '登录状态校验未通过，请重试或换一种登录方式'
     }
   }
 
@@ -789,7 +790,7 @@ struct Index {
     try {
       const res = await loginWithCookie(this.cookieInput)
       if (res.ok && res.account) {
-        await this.store.saveString('cookie', res.cookie)
+        await this.store.saveCookie(res.cookie)
         this.account = res.account
         this.loadAccountData(res.account.id)
         this.closeQrSheet()
@@ -827,7 +828,12 @@ struct Index {
 
   private async logoutAccount(): Promise<void> {
     setSessionCookie('')
-    await this.store.saveString('cookie', '')
+    await this.store.saveCookie('')
+    try {
+      webview.WebCookieManager.clearAllCookiesSync()
+    } catch {
+      // Ignore WebView cookie cleanup failure if WebView not initialized.
+    }
     this.account = null
     this.dailySongs = []
     this.userPlaylists = []
@@ -1270,8 +1276,8 @@ struct Index {
     this.showBanner(`开始下载（${qualityLabel(this.downloadQuality)}）…`)
     try {
       const stream = await resolveStream(song.id, this.downloadQuality)
-      if (!stream || !stream.url) {
-        this.showBanner('当前账号暂无该曲下载音源')
+      if (!stream || !stream.url || stream.isTrial) {
+        this.showBanner(stream?.isTrial ? '当前账号无法下载完整音源（仅试听）' : '当前账号暂无该曲下载音源')
         return
       }
       const item = await this.store.downloadTrack(song, stream.url, stream.quality)
@@ -2184,6 +2190,22 @@ struct Index {
     return this.autoMix && !this.fadeSeconds ? 4 : this.fadeSeconds
   }
 
+  private setMixAudioSession(active: boolean): void {
+    try {
+      const manager = audio.getAudioManager().getSessionManager()
+      if (active) {
+        const strategy: audio.AudioSessionStrategy = {
+          concurrencyMode: audio.AudioConcurrencyMode.CONCURRENCY_MIX_WITH_OTHERS
+        }
+        manager.activateAudioSession(strategy).catch(() => {})
+      } else {
+        manager.deactivateAudioSession().catch(() => {})
+      }
+    } catch {
+      // AudioSessionManager may be unavailable on older devices.
+    }
+  }
+
   private cancelMix(): void {
     this.mixId++
     this.mixAttempt = false
@@ -2195,6 +2217,7 @@ struct Index {
     if (next) {
       next.player.release().catch(() => {}).finally(() => { this.store.closeFd(next.fd) })
     }
+    this.setMixAudioSession(false)
     try { this.player?.setVolume(1) } catch {}
   }
 
@@ -2242,6 +2265,7 @@ struct Index {
         player.prepare().catch(abort)
       } else if (state === 'prepared') {
         player.setVolume(0)
+        if (this.mixTimer >= 0) clearInterval(this.mixTimer)
         this.mixTimer = setInterval(() => { this.tickMix(next) }, 32)
       } else if (state === 'paused' || state === 'completed') {
         abort()
@@ -2273,6 +2297,7 @@ struct Index {
     if (next.window === 0) {
       if (left < 700) return
       next.window = left
+      this.setMixAudioSession(true)
       try { p.setPlaybackRate(this.playbackSpeed * next.rate) } catch {
         try { p.setSpeed(this.speedToEnum(this.playbackSpeed)) } catch {}
       }
