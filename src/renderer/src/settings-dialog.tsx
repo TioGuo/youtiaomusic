@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { AudioLines, CheckCircle2, Download, FolderOpen, X } from 'lucide-react'
+import { AudioLines, CheckCircle2, Copy, Download, FolderOpen, X } from 'lucide-react'
+import { diagnostics } from '../../shared/diagnostics'
 import { audioQualities, type AudioQuality, type BeatModelStatus } from '../../shared/music'
 import type { useDownloads } from './downloads'
 import { ModalDialog } from './modal-dialog'
@@ -198,11 +199,23 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
         </section>
 
         <section className="settings-group" aria-labelledby="settings-shortcuts">
-          <h3 id="settings-shortcuts">快捷键</h3>
+          <h3 id="settings-shortcuts">快捷键与诊断</h3>
           <div className="settings-shortcuts">
             <span><kbd>Ctrl</kbd> + <kbd>K</kbd> 搜索</span>
             <span><kbd>Space</kbd> 播放 / 暂停</span>
             <span><kbd>Esc</kbd> 关闭歌词或弹窗</span>
+          </div>
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong>诊断日志</strong>
+              <span>复制近期播放与网络异常记录，便于排查问题</span>
+            </div>
+            <button type="button" className="button secondary small"
+              onClick={() => void navigator.clipboard.writeText(diagnostics.exportText())
+                .then(() => notify('已复制诊断日志'))
+                .catch(reason => notify(errorText(reason)))}>
+              <Copy size={14} /> 复制日志
+            </button>
           </div>
         </section>
       </div>

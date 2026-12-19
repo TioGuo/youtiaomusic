@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { diagnostics } from '../../shared/diagnostics'
 import { type AudioQuality, type Stream, type Track } from '../../shared/music'
 import { useMediaSession, type PlayerStatus } from './media-session'
 import { useStreamPreload } from './stream-preload'
@@ -113,6 +114,7 @@ export function usePlayer(accountId?: string) {
     }
     if (engine.current?.context.state === 'suspended') void engine.current.context.resume()
     void audio.play().catch(reason => {
+      diagnostics.record('player', 'audio.play failed', reason)
       if (!isCurrent() || !shouldPlay.current) return
       if (reason instanceof DOMException && reason.name === 'AbortError') return
       if (reason instanceof DOMException && reason.name === 'NotAllowedError') {
@@ -170,6 +172,7 @@ export function usePlayer(accountId?: string) {
       audio.src = stream.url
       playAudio(isCurrent)
     } catch (reason) {
+      diagnostics.record('player', 'stream load failed', reason)
       if (isCurrent()) stopWith(errorText(reason))
     }
   }
@@ -362,7 +365,8 @@ export function usePlayer(accountId?: string) {
         pendingTracks.current = pendingTracks.current.slice(100)
         updateQueue(extendQueue(currentQueue.current, tracks))
       }
-    } catch {
+    } catch (reason) {
+      diagnostics.record('queue', 'append page failed', reason)
       if (isCurrent()) setQueueError('后续曲目加载失败。')
     }
   }

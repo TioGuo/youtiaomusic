@@ -47,7 +47,7 @@ interface Job {
 }
 
 self.onmessage = async ({ data: { tail, head, models, fade } }: MessageEvent<Job>) => {
-  let predictions
+  let predictions: [{ beats: number[]; downbeats: number[] }, { beats: number[]; downbeats: number[] }] | undefined
   if (models) {
     try {
       const sessions = await Promise.all(models.map(bytes => InferenceSession.create(bytes, { executionProviders: ['wasm'] })))

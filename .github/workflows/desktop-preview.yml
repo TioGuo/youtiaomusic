@@ -41,6 +41,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - name: Package for internal testing only
         run: npm run ${{ matrix.command }}
