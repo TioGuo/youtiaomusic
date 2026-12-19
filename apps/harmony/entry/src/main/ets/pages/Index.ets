@@ -1,4 +1,4 @@
-import { beatGrid, MixDeck } from '../AutoMix'
+import { beatGrid, computeBridgeRate, computeMixGains, MixDeck, planMobileMix } from '../AutoMix'
 import { audioScript, recognitionInput } from '../Recognition'
 import { matchAudio } from '../Catalog'
 import { common } from '@kit.AbilityKit'
@@ -2198,6 +2198,19 @@ struct Index {
       }
     })
     player.url = next.url
+    const outDurSec = Math.max(30, this.duration / 1000)
+    const inDurSec = song.dt > 0 ? Math.max(30, song.dt / 1000) : 180
+    const plan = await planMobileMix(this.mixWeb, this.mixSource, outDurSec, local?.filePath ?? next.url, inDurSec, this.fadeWindow(), active)
+    if (!active() || next.window > 0) return
+    if (plan) {
+      next.plan = plan
+      next.rate = computeBridgeRate(plan.outPlaybackRate, 0)
+      if (player.state === 'prepared' && plan.inStartMs > 250 && !next.inSeekApplied) {
+        next.inSeekApplied = true
+        try { player.seek(plan.inStartMs) } catch {}
+      }
+      return
+    }
     const a = await beatGrid(this.mixWeb, this.mixSource, active)
     if (a.length !== 2 || !active()) return
     const b = await beatGrid(this.mixWeb, local?.filePath ?? next.url, active)
@@ -2217,27 +2230,52 @@ struct Index {
       this.cancelMix()
       return
     }
-    const left = this.duration - current.currentTime
-    if (left > this.fadeWindow() * 1000 + next.shift) return
+    const nowMs = current.currentTime
+    const left = this.duration - nowMs
+    const plan = next.plan
     const p = next.player
+    if (plan && plan.inStartMs > 250 && !next.inSeekApplied && p.state === 'prepared') {
+      next.inSeekApplied = true
+      try { p.seek(plan.inStartMs) } catch {}
+    }
+    const shouldStart = plan
+      ? (nowMs >= plan.outStartMs || left <= this.fadeWindow() * 1000)
+      : (left <= this.fadeWindow() * 1000 + next.shift)
     if (next.window === 0) {
-      if (left < 700) return
-      next.window = left
+      if (!shouldStart || left < 700) return
+      next.window = plan ? Math.min(plan.durationMs, left) : left
+      next.startAtOutMs = nowMs
       this.setMixAudioSession(true)
-      try { p.setPlaybackRate(this.playbackSpeed * next.rate) } catch {
+      const initRate = plan ? computeBridgeRate(plan.outPlaybackRate, 0) : next.rate
+      next.lastAppliedRate = initRate
+      try { p.setPlaybackRate(this.playbackSpeed * initRate) } catch {
         try { p.setSpeed(this.speedToEnum(this.playbackSpeed)) } catch {}
       }
       p.play().catch(() => { if (this.deck === next) this.cancelMix() })
       return
     }
     if (p.state !== 'playing') return
-    const phase = Math.max(0, Math.min(1, 1 - left / next.window)) * Math.PI / 2
-    this.mixing = phase > 0
+    const progress = plan
+      ? Math.max(0, Math.min(1, (nowMs - next.startAtOutMs) / Math.max(next.window, 1)))
+      : Math.max(0, Math.min(1, 1 - left / Math.max(next.window, 1)))
+    const phase = progress * Math.PI / 2
+    this.mixing = progress > 0
+    if (plan && Math.abs(plan.outPlaybackRate - 1) > 0.004) {
+      const targetRate = computeBridgeRate(plan.outPlaybackRate, progress)
+      if (Math.abs(targetRate - next.lastAppliedRate) >= 0.008) {
+        next.lastAppliedRate = targetRate
+        try { p.setPlaybackRate(this.playbackSpeed * targetRate) } catch {}
+      }
+    }
+    const gains = computeMixGains(plan ? plan.loudnessRatio : 1, progress)
     try {
-      current.setVolume(Math.cos(phase))
-      p.setVolume(Math.sin(phase))
+      current.setVolume(Math.max(0, Math.min(1, gains.outGain * Math.cos(phase))))
+      p.setVolume(Math.max(0, Math.min(1, gains.inGain * Math.sin(phase))))
     } catch { this.cancelMix(); return }
-    if (left <= 150) this.promoteMix(next)
+    if (progress >= 0.985 || left <= 150) {
+      try { p.setPlaybackRate(this.playbackSpeed) } catch {}
+      this.promoteMix(next)
+    }
   }
 
   private promoteMix(next: MixDeck): void {

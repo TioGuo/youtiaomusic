@@ -158,6 +158,18 @@ final class Player: ObservableObject {
         }
         guard !Task.isCancelled else { return }
         deck = next
+        let outDurSec = max(30.0, duration)
+        let inDurSec = song.durationMs > 0 ? max(30.0, Double(song.durationMs) / 1000.0) : 180.0
+        if let planned = await MixDeck.plan(outUrl: source, outDurationSec: outDurSec, inUrl: next.url, inDurationSec: inDurSec, fadeSec: fadeWindow),
+           !Task.isCancelled, next.window == 0 {
+          next.plan = planned
+          next.rate = computeBridgeRate(outPlaybackRate: planned.outPlaybackRate, progress: 0)
+          if planned.inStartSec > 0.25 && !next.inSeekApplied {
+            next.inSeekApplied = true
+            await next.player.seek(to: CMTime(seconds: planned.inStartSec, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+          }
+          return
+        }
         guard let a = await MixDeck.grid(source), !Task.isCancelled,
               let b = await MixDeck.grid(next.url), !Task.isCancelled, next.window == 0 else { return }
         let ratio = b[0] / a[0]
@@ -169,17 +181,33 @@ final class Player: ObservableObject {
     }
     guard let next = deck else { return false }
     guard queue.indices.contains(next.index), queue[next.index].id == next.id else { cancelMix(); return false }
-    guard left <= window + next.shift, next.player.currentItem?.status == .readyToPlay else { return false }
+    let plan = next.plan
+    let shouldStart = plan != nil ? (elapsed >= plan!.outStartSec || left <= window) : (left <= window + next.shift)
     if next.window == 0 {
-      guard left > 0.7 else { return false }
-      next.window = left
-      next.player.playImmediately(atRate: playbackSpeed * next.rate)
+      guard shouldStart, next.player.currentItem?.status == .readyToPlay, left > 0.7 else { return false }
+      next.window = plan != nil ? min(plan!.durationSec, left) : left
+      next.startAtOutSec = elapsed
+      let initRate = plan != nil ? computeBridgeRate(outPlaybackRate: plan!.outPlaybackRate, progress: 0) : next.rate
+      next.lastAppliedRate = initRate
+      next.player.playImmediately(atRate: playbackSpeed * initRate)
     }
-    let phase = max(0, min(1, 1 - left / next.window)) * Double.pi / 2
-    mixing = next.player.timeControlStatus == .playing && phase > 0
-    audio.volume = Float(cos(phase))
-    next.player.volume = Float(sin(phase))
-    if left <= 0.12 && mixing {
+    let progress = plan != nil
+      ? max(0, min(1, (elapsed - next.startAtOutSec) / max(next.window, 0.001)))
+      : max(0, min(1, 1 - left / max(next.window, 0.001)))
+    let phase = progress * Double.pi / 2
+    mixing = next.player.timeControlStatus == .playing && progress > 0
+    if let plan, abs(plan.outPlaybackRate - 1) > 0.004 {
+      let targetRate = computeBridgeRate(outPlaybackRate: plan.outPlaybackRate, progress: progress)
+      if abs(targetRate - next.lastAppliedRate) >= 0.008 {
+        next.lastAppliedRate = targetRate
+        next.player.rate = playbackSpeed * targetRate
+      }
+    }
+    let (outGain, inGain) = computeMixGains(loudnessRatio: plan?.loudnessRatio ?? 1, progress: progress)
+    audio.volume = max(0, min(1, outGain * Float(cos(phase))))
+    next.player.volume = max(0, min(1, inGain * Float(sin(phase))))
+    if (progress >= 0.985 || left <= 0.12) && mixing {
+      next.player.rate = playbackSpeed
       deck = nil
       playAt(next.index, resumeSeconds: next.player.currentTime().seconds, promoted: next)
     }

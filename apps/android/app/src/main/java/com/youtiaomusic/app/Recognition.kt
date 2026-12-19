@@ -123,7 +123,7 @@ internal suspend fun audioScript(context: Context, bytes: ByteArray, rate: Int, 
     while (browser.js("typeof appendAudio") != "\"function\"") delay(60)
     var offset = 0
     while (offset < bytes.size) {
-      val count = minOf(192000, bytes.size - offset)
+      val count = minOf(65536, bytes.size - offset)
       val chunk = Base64.encodeToString(bytes, offset, count, Base64.NO_WRAP)
       browser.js("appendAudio('$chunk')")
       offset += count
@@ -134,6 +134,50 @@ internal suspend fun audioScript(context: Context, bytes: ByteArray, rate: Int, 
       val value = JSONTokener(browser.js("answer")).nextValue() as? String
       if (!value.isNullOrEmpty()) return value
     }
+  } finally {
+    browser.destroy()
+  }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+internal suspend fun planMixScript(
+  context: Context,
+  outBytes: ByteArray,
+  outWindowStartSec: Double,
+  outDurationSec: Double,
+  inBytes: ByteArray,
+  inDurationSec: Double,
+  fadeSec: Int
+): String {
+  val browser = WebView(context)
+  try {
+    browser.settings.javaScriptEnabled = true
+    browser.settings.blockNetworkLoads = true
+    browser.loadUrl("file:///android_asset/fingerprint.html")
+    while (browser.js("typeof planMix") != "\"function\"") delay(60)
+    suspend fun push(data: ByteArray) {
+      browser.js("chunks = []; answer = ''")
+      var offset = 0
+      while (offset < data.size) {
+        val count = minOf(65536, data.size - offset)
+        val chunk = Base64.encodeToString(data, offset, count, Base64.NO_WRAP)
+        browser.js("appendAudio('$chunk')")
+        offset += count
+      }
+    }
+    suspend fun awaitAnswer(): String {
+      while (true) {
+        delay(80)
+        val value = JSONTokener(browser.js("answer")).nextValue() as? String
+        if (!value.isNullOrEmpty()) return value
+      }
+    }
+    push(outBytes)
+    browser.js("storeOutgoing($outWindowStartSec, $outDurationSec)")
+    if (awaitAnswer() != "ok") return "none"
+    push(inBytes)
+    browser.js("planMix($inDurationSec, $fadeSec)")
+    return awaitAnswer()
   } finally {
     browser.destroy()
   }

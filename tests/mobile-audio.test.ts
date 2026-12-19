@@ -84,3 +84,51 @@ test('samplesAt8k mixes down stereo audio instead of dropping the right channel'
   assert.equal(mono.length, 16000)
   assert.ok(Math.abs(mono[0] - 0.4) < 0.001)
 })
+
+test('mobile fingerprint bundle runs shared AutoMix planner end-to-end', async () => {
+  const html = readFileSync('apps/harmony/entry/src/main/resources/rawfile/fingerprint.html', 'utf8')
+  const scripts = [...html.matchAll(/<script>\n([\s\S]*?)\n<\/script>/g)].map(m => m[1])
+  assert.equal(scripts.length, 4)
+  const makeBeatSignal = (bpm: number, seconds: number, amp = 0.7) => {
+    const rate = 22050
+    const samples = new Float32Array(rate * seconds)
+    const step = Math.round((60 / bpm) * rate)
+    for (let beat = 0; beat * step < samples.length; beat++) {
+      const start = beat * step
+      for (let i = 0; i < 600 && start + i < samples.length; i++) {
+        samples[start + i] += amp * Math.exp(-i / 180) * Math.sin((2 * Math.PI * 110 * i) / rate)
+      }
+    }
+    return samples
+  }
+  const signals = [makeBeatSignal(120, 24, 0.7), makeBeatSignal(122, 24, 0.5)]
+  let decodeIdx = 0
+  const context = createContext({
+    atob, btoa, setInterval, clearInterval, setTimeout, clearTimeout, TextDecoder,
+    OfflineAudioContext: class {
+      async decodeAudioData() {
+        const data = signals[decodeIdx++]
+        return { numberOfChannels: 1, length: data.length, getChannelData: () => data }
+      }
+    },
+  })
+  for (const script of scripts) runInContext(script, context)
+  const waitAnswer = async () => {
+    for (let i = 0; i < 100; i++) {
+      await sleep(10)
+      const val = runInContext('answer', context)
+      if (val) return val
+    }
+    throw new Error('planMix timed out')
+  }
+  context.appendAudio(Buffer.from([1, 2, 3, 4]).toString('base64'))
+  context.storeOutgoing(156, 180)
+  assert.equal(await waitAnswer(), 'ok')
+  context.appendAudio(Buffer.from([5, 6, 7, 8]).toString('base64'))
+  context.planMix(180, 4)
+  const plan = (await waitAnswer()).split(',')
+  assert.equal(plan.length, 8)
+  assert.ok(['beatmatch', 'bridge', 'crossfade'].includes(plan[0]))
+  assert.ok(Number(plan[3]) >= 2)
+  assert.ok(Number(plan[5]) > 0.5 && Number(plan[5]) < 2)
+})

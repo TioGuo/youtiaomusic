@@ -1,11 +1,20 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { dirname } from 'node:path'
 
-// Bundle the same pinned NetEase fingerprint engine used by the desktop app.
+// Bundle the pinned NetEase fingerprint engine and shared AutoMix planner used by the desktop app.
 const demo = 'node_modules/@neteasecloudmusicapienhanced/api/public/audio_match_demo'
-const scripts = [demo + '/afp.wasm.js', demo + '/afp.js', 'apps/shared/audio.js']
+const automixJs = stripTypeScriptTypes(readFileSync('src/shared/automix.ts', 'utf8'), { mode: 'transform' })
+  .replace(/^export\s+(?=(?:const|function|class|let|var)\s)/gm, '')
+const automixBundle = 'globalThis.AutoMixCore = (function() {\n' + automixJs + '\nreturn { analyzeTrackSegment, planAutoMix, mixLoudnessGains, foldTempoRatio };\n})();'
+const scripts = [
+  readFileSync(demo + '/afp.wasm.js', 'utf8'),
+  readFileSync(demo + '/afp.js', 'utf8'),
+  automixBundle,
+  readFileSync('apps/shared/audio.js', 'utf8'),
+]
 const html = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'wasm-unsafe-eval\' \'unsafe-eval\'">' +
-  scripts.map(path => '<script>\n' + readFileSync(path, 'utf8') + '\n</script>').join('\n')
+  scripts.map(code => '<script>\n' + code + '\n</script>').join('\n')
 for (const target of ['android/app/src/main/assets', 'ios/Sources', 'harmony/entry/src/main/resources/rawfile']) {
   const path = 'apps/' + target + '/fingerprint.html'
   mkdirSync(dirname(path), { recursive: true })

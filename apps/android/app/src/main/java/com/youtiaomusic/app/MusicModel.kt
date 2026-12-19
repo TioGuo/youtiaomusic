@@ -175,6 +175,19 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         val app = getApplication<Application>()
         val next = MixDeck(index, song, uri, quality, app)
         deck = next
+        val outDurSec = (durationMs / 1000.0).coerceAtLeast(30.0)
+        val inDurSec = if (song.durationMs > 0L) (song.durationMs / 1000.0).coerceAtLeast(30.0) else 180.0
+        val planned = planMobileMix(app, source, outDurSec, uri, inDurSec, fadeWindow)
+        ensureActive()
+        if (planned != null && next.windowMs == 0L) {
+          next.plan = planned
+          next.rate = computeBridgeRate(planned.outPlaybackRate, 0f)
+          if (planned.inStartMs > 250L && !next.inSeekApplied) {
+            next.inSeekApplied = true
+            next.player.seekTo(planned.inStartMs)
+          }
+          return@launch
+        }
         val a = beatGrid(app, source) ?: return@launch
         ensureActive()
         val b = beatGrid(app, uri) ?: return@launch
@@ -192,18 +205,39 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
       cancelMix()
       return false
     }
-    if (left > window + next.shiftMs || p.playbackState != Player.STATE_READY) return false
+    val plan = next.plan
+    if (plan != null && plan.inStartMs > 250L && !next.inSeekApplied && p.playbackState == Player.STATE_READY) {
+      next.inSeekApplied = true
+      p.seekTo(plan.inStartMs)
+    }
+    val shouldStart = if (plan != null) (elapsedMs >= plan.outStartMs || left <= window) else (left <= window + next.shiftMs)
     if (next.windowMs == 0L) {
-      if (left < 700) return false
-      next.windowMs = left
-      p.setPlaybackSpeed(playbackSpeed * next.rate)
+      if (!shouldStart || p.playbackState != Player.STATE_READY || left < 700L) return false
+      next.windowMs = if (plan != null) minOf(plan.durationMs, left) else left
+      next.startAtOutMs = elapsedMs
+      val initRate = if (plan != null) computeBridgeRate(plan.outPlaybackRate, 0f) else next.rate
+      next.lastAppliedRate = initRate
+      p.setPlaybackSpeed(playbackSpeed * initRate)
       p.play()
     }
-    val phase = (1.0 - left.toDouble() / next.windowMs).coerceIn(0.0, 1.0) * PI / 2
-    mixing = p.isPlaying && phase > 0
-    ctrl.volume = kotlin.math.cos(phase).toFloat()
-    p.volume = sin(phase).toFloat()
-    if (left <= 120 && mixing) promoteMix()
+    val progress = if (plan != null) {
+      ((elapsedMs - next.startAtOutMs).toDouble() / next.windowMs.coerceAtLeast(1L)).coerceIn(0.0, 1.0)
+    } else {
+      (1.0 - left.toDouble() / next.windowMs.coerceAtLeast(1L)).coerceIn(0.0, 1.0)
+    }
+    val phase = progress * PI / 2
+    mixing = p.isPlaying && progress > 0.0
+    if (plan != null && kotlin.math.abs(plan.outPlaybackRate - 1f) > 0.004f) {
+      val targetRate = computeBridgeRate(plan.outPlaybackRate, progress.toFloat())
+      if (kotlin.math.abs(targetRate - next.lastAppliedRate) >= 0.008f) {
+        next.lastAppliedRate = targetRate
+        p.setPlaybackSpeed(playbackSpeed * targetRate)
+      }
+    }
+    val (outGain, inGain) = computeMixGains(plan?.loudnessRatio ?: 1f, progress.toFloat())
+    ctrl.volume = (outGain * kotlin.math.cos(phase)).toFloat().coerceIn(0f, 1f)
+    p.volume = (inGain * sin(phase)).toFloat().coerceIn(0f, 1f)
+    if ((progress >= 0.985 || left <= 120L) && mixing) promoteMix()
     return true
   }
 

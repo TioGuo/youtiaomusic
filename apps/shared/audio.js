@@ -120,3 +120,83 @@ function beats(rate) {
     answer = grid ? grid.join(',') : 'none'
   }).catch(() => { answer = 'none' })
 }
+
+let outgoingAudio = null
+
+async function samplesAtRate(targetRate) {
+  const bytes = new Uint8Array(chunks.reduce((n, chunk) => n + chunk.length, 0))
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.length
+  }
+  chunks = []
+  const context = new OfflineAudioContext(1, 1, targetRate)
+  const audio = await context.decodeAudioData(bytes.buffer)
+  const channels = audio.numberOfChannels || 1
+  if (channels <= 1) return audio.getChannelData(0)
+  const mono = new Float32Array(audio.length)
+  for (let c = 0; c < channels; c++) {
+    const data = audio.getChannelData(c)
+    for (let i = 0; i < mono.length; i++) mono[i] += data[i]
+  }
+  for (let i = 0; i < mono.length; i++) mono[i] /= channels
+  return mono
+}
+
+function storeOutgoing(windowStartSec, trackDurationSec) {
+  answer = ''
+  samplesAtRate(22050).then(samples => {
+    outgoingAudio = {
+      samples,
+      windowStartSec: Math.max(0, Number(windowStartSec) || 0),
+      trackDurationSec: Math.max(30, Number(trackDurationSec) || 180),
+    }
+    answer = 'ok'
+  }).catch(() => {
+    outgoingAudio = null
+    answer = 'error'
+  })
+}
+
+function planMix(inTrackDurationSec, fadeSec) {
+  answer = ''
+  samplesAtRate(22050).then(incomingSamples => {
+    const out = outgoingAudio
+    outgoingAudio = null
+    if (!out || !out.samples || !incomingSamples || !globalThis.AutoMixCore) {
+      answer = 'none'
+      return
+    }
+    const outgoing = globalThis.AutoMixCore.analyzeTrackSegment(out.samples, {
+      windowStartSec: out.windowStartSec,
+      trackDurationSec: out.trackDurationSec,
+      role: 'outgoing',
+    })
+    const incoming = globalThis.AutoMixCore.analyzeTrackSegment(incomingSamples, {
+      windowStartSec: 0,
+      trackDurationSec: Math.max(30, Number(inTrackDurationSec) || 180),
+      role: 'incoming',
+    })
+    const plan = globalThis.AutoMixCore.planAutoMix(outgoing, incoming, {
+      fallbackCrossfadeSec: Math.max(2, Number(fadeSec) || 4),
+    })
+    if (!plan) {
+      answer = 'none'
+      return
+    }
+    answer = [
+      plan.kind,
+      plan.outStartSec.toFixed(3),
+      plan.inStartSec.toFixed(3),
+      plan.durationSec.toFixed(3),
+      plan.outPlaybackRate.toFixed(4),
+      plan.loudnessRatio.toFixed(4),
+      plan.bpmOut.toFixed(1),
+      plan.bpmIn.toFixed(1),
+    ].join(',')
+  }).catch(() => {
+    outgoingAudio = null
+    answer = 'none'
+  })
+}

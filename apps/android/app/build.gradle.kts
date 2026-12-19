@@ -1,12 +1,11 @@
 plugins {
-  id("com.android.application") version "8.13.2"
-  id("org.jetbrains.kotlin.android") version "2.4.20"
+  id("com.android.application") version "9.5.3"
   id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
 }
 
 android {
   namespace = "com.youtiaomusic.app"
-  compileSdk = 36
+  compileSdk = 37
   defaultConfig {
     applicationId = "com.youtiaomusic.app"
     minSdk = 29
@@ -16,12 +15,12 @@ android {
   }
   buildFeatures { compose = true }
   compileOptions {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
   }
 }
 
-kotlin { jvmToolchain(17) }
+kotlin { jvmToolchain(21) }
 
 dependencies {
   implementation(platform("androidx.compose:compose-bom:2026.12.00"))

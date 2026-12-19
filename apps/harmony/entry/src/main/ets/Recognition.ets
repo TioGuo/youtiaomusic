@@ -29,8 +29,8 @@ async function readUpTo(fd: number, limit: number): Promise<ArrayBuffer> {
   return out.buffer as ArrayBuffer
 }
 
-export async function audioScript(controller: webview.WebviewController, data: ArrayBuffer, rate: number,
-  command: string, active: () => boolean): Promise<string> {
+export async function audioCall(controller: webview.WebviewController, data: ArrayBuffer,
+  callExpr: string, active: () => boolean): Promise<string> {
   if (data.byteLength <= 0) throw new Error('没有采集到声音')
   let ready = false
   for (let i = 0; i < 120 && active(); i++) {
@@ -57,13 +57,18 @@ export async function audioScript(controller: webview.WebviewController, data: A
     await wait(0)
   }
   if (!active()) throw new Error('已取消')
-  await controller.runJavaScript(command + '(' + rate + ')')
+  await controller.runJavaScript(callExpr)
   for (let i = 0; i < 200 && active(); i++) {
     await wait(80)
     const value = await controller.runJavaScript('answer')
     if (value && value !== 'null' && value !== '""') return value.replace(/^"|"$/g, '')
   }
   throw new Error('识别超时')
+}
+
+export async function audioScript(controller: webview.WebviewController, data: ArrayBuffer, rate: number,
+  command: string, active: () => boolean): Promise<string> {
+  return await audioCall(controller, data, command + '(' + rate + ')', active)
 }
 
 export async function recognitionInput(context: common.UIAbilityContext, source: string,

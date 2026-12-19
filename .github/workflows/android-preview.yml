@@ -23,10 +23,10 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '8.13'
+          gradle-version: '9.9.4'
       - run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
         working-directory: apps/android
       - uses: actions/upload-artifact@v7

@@ -24,9 +24,9 @@ func audioScript(_ data: Data, rate: Int, command: String) async throws -> Strin
     try await Task.sleep(for: .milliseconds(50))
     if (try? await web.evaluateJavaScript("typeof appendAudio") as? String) == "function" { break }
   }
-  for offset in stride(from: 0, to: data.count, by: 192000) {
+  for offset in stride(from: 0, to: data.count, by: 65536) {
     try Task.checkCancellation()
-    let chunk = data.subdata(in: offset..<min(offset + 192000, data.count)).base64EncodedString()
+    let chunk = data.subdata(in: offset..<min(offset + 65536, data.count)).base64EncodedString()
     _ = try await web.evaluateJavaScript("appendAudio('\(chunk)')")
   }
   _ = try await web.evaluateJavaScript("\(command)(\(rate))")
@@ -35,6 +35,46 @@ func audioScript(_ data: Data, rate: Int, command: String) async throws -> Strin
     if let result = try await web.evaluateJavaScript("answer") as? String, !result.isEmpty { return result }
   }
   throw URLError(.timedOut)
+}
+
+@MainActor
+func planMixScript(
+  outData: Data,
+  outWindowStartSec: Double,
+  outDurationSec: Double,
+  inData: Data,
+  inDurationSec: Double,
+  fadeSec: Int
+) async throws -> String {
+  let web = WKWebView()
+  guard let page = Bundle.main.url(forResource: "fingerprint", withExtension: "html") else { throw URLError(.fileDoesNotExist) }
+  web.loadFileURL(page, allowingReadAccessTo: page)
+  defer { web.stopLoading() }
+  for _ in 0..<120 {
+    try await Task.sleep(for: .milliseconds(50))
+    if (try? await web.evaluateJavaScript("typeof planMix") as? String) == "function" { break }
+  }
+  func push(_ data: Data) async throws {
+    _ = try await web.evaluateJavaScript("chunks = []; answer = ''")
+    for offset in stride(from: 0, to: data.count, by: 65536) {
+      try Task.checkCancellation()
+      let chunk = data.subdata(in: offset..<min(offset + 65536, data.count)).base64EncodedString()
+      _ = try await web.evaluateJavaScript("appendAudio('\(chunk)')")
+    }
+  }
+  func awaitAnswer() async throws -> String {
+    for _ in 0..<200 {
+      try await Task.sleep(for: .milliseconds(80))
+      if let result = try await web.evaluateJavaScript("answer") as? String, !result.isEmpty { return result }
+    }
+    throw URLError(.timedOut)
+  }
+  try await push(outData)
+  _ = try await web.evaluateJavaScript("storeOutgoing(\(outWindowStartSec), \(outDurationSec))")
+  guard try await awaitAnswer() == "ok" else { return "none" }
+  try await push(inData)
+  _ = try await web.evaluateJavaScript("planMix(\(inDurationSec), \(fadeSec))")
+  return try await awaitAnswer()
 }
 
 struct RecognitionButton: View {
