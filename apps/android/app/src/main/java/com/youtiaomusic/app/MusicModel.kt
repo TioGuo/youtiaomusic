@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.net.Uri
 import android.webkit.CookieManager
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
