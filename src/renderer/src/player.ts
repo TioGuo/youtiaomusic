@@ -1,72 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { audioQualities, type AudioQuality, type Stream, type Track } from '../../shared/music'
+import { type AudioQuality, type Stream, type Track } from '../../shared/music'
 import { useMediaSession, type PlayerStatus } from './media-session'
 import { useStreamPreload } from './stream-preload'
 import { readAutoMix, useAutoMix } from './use-auto-mix'
+import { useAudioFade } from './use-audio-fade'
 import { useRecentTracks } from './recent-tracks'
 import { errorText } from './view-helpers'
 import {
-  adjacentTrack, appendQueue, clampFadeSeconds, createLatestRequest, DEFAULT_FADE_SECONDS, easeFade,
-  effectivePlaybackMode, emptyQueue, endFadeFactor, extendQueue, moveQueue, pauseFadeDurationMs, playbackModes,
-  queueOrder, queueSections, reconcileShuffle, removeUpcoming, replaceQueue, replayQueue, shuffleItems,
-  startTrackIndex, type PlaybackMode, type Queue,
+  adjacentTrack, appendQueue, createLatestRequest, effectivePlaybackMode, emptyQueue, endFadeFactor,
+  extendQueue, moveQueue, pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, removeUpcoming,
+  replaceQueue, replayQueue, shuffleItems, startTrackIndex, type PlaybackMode, type Queue,
 } from './player-logic'
-
-function readVolume(): number {
-  try {
-    const raw = localStorage.getItem('youtiao-volume')
-    const value = raw === null ? 0.72 : Number(raw)
-    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0.72
-  } catch {
-    return 0.72
-  }
-}
-
-function readMode(): PlaybackMode {
-  try {
-    const mode = localStorage.getItem('youtiao-playback-mode')
-    if (mode && Object.hasOwn(playbackModes, mode)) return mode as PlaybackMode
-  } catch { /* The default works without storage. */ }
-  return 'sequential'
-}
-
-function readQuality(): AudioQuality {
-  try {
-    const value = localStorage.getItem('youtiao-audio-quality')
-    if (value && Object.hasOwn(audioQualities, value)) return value as AudioQuality
-  } catch { /* The default works without storage. */ }
-  return 'standard'
-}
-
-function readFadeEnabled(): boolean {
-  try {
-    return localStorage.getItem('youtiao-fade-enabled') !== 'false'
-  } catch {
-    return true
-  }
-}
-
-function readFadeSeconds(): number {
-  try {
-    const raw = localStorage.getItem('youtiao-fade-seconds')
-    return raw === null ? DEFAULT_FADE_SECONDS : clampFadeSeconds(Number(raw))
-  } catch {
-    return DEFAULT_FADE_SECONDS
-  }
-}
-
-function bounds(audio: HTMLAudioElement, stream: Stream | null, fallback: number) {
-  const duration = Number.isFinite(audio.duration) ? audio.duration : fallback
-  if (!stream?.trial) return { start: 0, end: Math.max(0, duration) }
-
-  const trialLength = stream.trial.endSeconds - stream.trial.startSeconds
-  // 网易云有时返回已裁剪的试听文件，有时提供整首文件及允许试听的时间段。
-  if (Number.isFinite(audio.duration) && duration <= trialLength + 1) {
-    return { start: 0, end: Math.min(duration, trialLength) }
-  }
-  const start = stream.trial.startSeconds
-  return { start, end: Math.max(start, Math.min(duration || stream.trial.endSeconds, stream.trial.endSeconds)) }
-}
+import { readMode, readQuality, saveAutoMix, saveMode, saveQuality, streamBounds } from './player-prefs'
 
 export function usePlayer(accountId?: string) {
   const [audio] = useState(() => {
@@ -93,20 +38,7 @@ export function usePlayer(accountId?: string) {
   const [trial, setTrial] = useState<Stream['trial']>(null)
   const [position, setPosition] = useState(0)
   const [duration, setDuration] = useState(0)
-  const [volume, setVolume] = useState(readVolume)
-  const [muted, setMuted] = useState(false)
   const [autoMix, setAutoMixState] = useState(readAutoMix)
-  const [fadePreference, setFadePreference] = useState(readFadeEnabled)
-  const fadeEnabled = autoMix || fadePreference
-  const [fadeSeconds, setFadeSecondsState] = useState(readFadeSeconds)
-  const volumeRef = useRef(volume)
-  const mutedRef = useRef(muted)
-  const fadeEnabledRef = useRef(fadeEnabled)
-  const fadeSecondsRef = useRef(fadeSeconds)
-  const rampGain = useRef(1)
-  const tailGain = useRef(1)
-  const fadeFrame = useRef<number | null>(null)
-  const pendingFadeInMs = useRef(0)
   const [quality, setQuality] = useState(readQuality)
   const requestedQuality = useRef(quality)
   const [actualQuality, setActualQuality] = useState<AudioQuality | null>(null)
@@ -119,6 +51,14 @@ export function usePlayer(accountId?: string) {
   const activeMode = effectivePlaybackMode(mode, heartbeat)
   const order = useMemo(() => queueOrder(queue, !heartbeat && mode === 'shuffle' ? shuffle.current : null), [queue, mode, heartbeat])
   const sections = useMemo(() => queueSections(order, queue.index), [order, queue.index])
+
+  const fade = useAudioFade({
+    audio,
+    autoMix,
+    shouldPlay,
+    onVolumeChange: level => engine.current?.setVolume(level),
+  })
+
   const readLyricTime = useCallback(() => {
     const mixed = engine.current?.position
     if (mixed !== undefined) return mixed * 1000
@@ -127,7 +67,7 @@ export function usePlayer(accountId?: string) {
     if (!stream.trial) return audio.currentTime * 1000
     const active = currentQueue.current
     const durationMs = active.entries[active.index]?.track.durationMs ?? 0
-    const { start, end } = bounds(audio, stream, durationMs / 1000)
+    const { start, end } = streamBounds(audio, stream, durationMs / 1000)
     return (Math.max(0, Math.min(audio.currentTime, end) - start) + stream.trial.startSeconds) * 1000
   }, [audio])
 
@@ -151,85 +91,15 @@ export function usePlayer(accountId?: string) {
     currentMode.current = next
     shuffle.current = next === 'shuffle' ? reconcileShuffle(currentQueue.current, []) : []
     setMode(next)
-    try { localStorage.setItem('youtiao-playback-mode', next) } catch { /* Playback remains available. */ }
+    saveMode(next)
   }
 
   const currentEffectiveMode = () => effectivePlaybackMode(currentMode.current, isHeartbeat.current)
-  const ordered = (queue: Queue) => queueOrder(queue, !isHeartbeat.current && currentMode.current === 'shuffle' ? shuffle.current : null)
-
-  const applyAudioVolume = useCallback(() => {
-    const level = mutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current * rampGain.current * tailGain.current))
-    audio.volume = level
-    audio.muted = mutedRef.current
-    engine.current?.setVolume(level)
-  }, [audio])
-
-  const cancelFade = useCallback(() => {
-    if (fadeFrame.current !== null) {
-      cancelAnimationFrame(fadeFrame.current)
-      fadeFrame.current = null
-    }
-  }, [])
-
-  const animateRamp = useCallback((from: number, to: number, durationMs: number, onDone?: () => void) => {
-    cancelFade()
-    if (!fadeEnabledRef.current || durationMs <= 0) {
-      rampGain.current = to
-      applyAudioVolume()
-      onDone?.()
-      return
-    }
-    rampGain.current = from
-    applyAudioVolume()
-    const startedAt = performance.now()
-    const step = (now: number) => {
-      const progress = Math.max(0, Math.min(1, (now - startedAt) / durationMs))
-      rampGain.current = from + (to - from) * easeFade(progress)
-      applyAudioVolume()
-      if (progress < 1) {
-        fadeFrame.current = requestAnimationFrame(step)
-      } else {
-        fadeFrame.current = null
-        rampGain.current = to
-        applyAudioVolume()
-        onDone?.()
-      }
-    }
-    fadeFrame.current = requestAnimationFrame(step)
-  }, [applyAudioVolume, cancelFade])
-
-  useEffect(() => {
-    fadeEnabledRef.current = fadeEnabled
-    if (!fadeEnabled) {
-      cancelFade()
-      if (!shouldPlay.current) audio.pause()
-      pendingFadeInMs.current = 0
-      rampGain.current = 1
-      tailGain.current = 1
-      applyAudioVolume()
-    }
-  }, [audio, fadeEnabled, cancelFade, applyAudioVolume])
-
-  function setFadeEnabled(next: boolean) {
-    if (autoMix) return
-    setFadePreference(next)
-    try { localStorage.setItem('youtiao-fade-enabled', String(next)) } catch { /* Playback remains available. */ }
-  }
-
-  function setFadeSeconds(next: number) {
-    const clamped = clampFadeSeconds(next)
-    fadeSecondsRef.current = clamped
-    setFadeSecondsState(clamped)
-    try { localStorage.setItem('youtiao-fade-seconds', String(clamped)) } catch { /* Playback remains available. */ }
-  }
+  const ordered = (q: Queue) => queueOrder(q, !isHeartbeat.current && currentMode.current === 'shuffle' ? shuffle.current : null)
 
   function stopWith(message: string) {
     engine.current?.cancel()
-    cancelFade()
-    pendingFadeInMs.current = 0
-    rampGain.current = 1
-    tailGain.current = 1
-    applyAudioVolume()
+    fade.resetFade()
     shouldPlay.current = false
     audio.pause()
     setError(message)
@@ -257,16 +127,18 @@ export function usePlayer(accountId?: string) {
   async function load(track: Track, resumeAt = 0, isRetry = false, autoplay = true, mixed?: Stream) {
     if (!mixed) engine.current?.cancel()
     const isCurrent = requests.start()
-    cancelFade()
-    tailGain.current = 1
-    if (!mixed && autoplay && fadeEnabledRef.current) {
-      rampGain.current = 0
-      pendingFadeInMs.current = isRetry ? pauseFadeDurationMs(fadeSecondsRef.current) : fadeSecondsRef.current * 1000
+    fade.cancelFade()
+    fade.tailGain.current = 1
+    if (!mixed && autoplay && fade.fadeEnabledRef.current) {
+      fade.rampGain.current = 0
+      fade.pendingFadeInMs.current = isRetry
+        ? pauseFadeDurationMs(fade.fadeSecondsRef.current)
+        : fade.fadeSecondsRef.current * 1000
     } else {
-      rampGain.current = 1
-      pendingFadeInMs.current = 0
+      fade.rampGain.current = 1
+      fade.pendingFadeInMs.current = 0
     }
-    applyAudioVolume()
+    fade.applyAudioVolume()
     currentStream.current = null
     pendingSeek.current = null
     reachedEnd.current = false
@@ -311,7 +183,7 @@ export function usePlayer(accountId?: string) {
       stopWith('音频连接已中断，可以重试或切到下一首。')
       return
     }
-    const range = bounds(audio, stream, track.durationMs / 1000)
+    const range = streamBounds(audio, stream, track.durationMs / 1000)
     const time = pendingSeek.current ?? Math.max(0, audio.currentTime - range.start)
     retryAvailable.current = false
     void load(track, time, true, shouldPlay.current)
@@ -321,7 +193,7 @@ export function usePlayer(accountId?: string) {
     if (next === requestedQuality.current) return
     requestedQuality.current = next
     setQuality(next)
-    try { localStorage.setItem('youtiao-audio-quality', next) } catch { /* Playback remains available. */ }
+    saveQuality(next)
     const active = currentQueue.current
     const track = active.entries[active.index]?.track
     if (track) void load(track, position, false, shouldPlay.current)
@@ -349,13 +221,15 @@ export function usePlayer(accountId?: string) {
     }
   }
 
+  const { animateRamp, applyAudioVolume, cancelFade, fadeEnabledRef, fadeSecondsRef, pendingFadeInMs, tailGain } = fade
+
   useEffect(() => {
     const activeTrack = () => currentQueue.current.entries[currentQueue.current.index]?.track
     const currentMedia = () => currentStream.current !== null && audio.currentSrc === currentStream.current.url
 
     const onTime = () => {
       if (!currentMedia()) return
-      const range = bounds(audio, currentStream.current, (activeTrack()?.durationMs ?? 0) / 1000)
+      const range = streamBounds(audio, currentStream.current, (activeTrack()?.durationMs ?? 0) / 1000)
       setPosition(engine.current?.position ?? Math.max(0, Math.min(range.end, audio.currentTime) - range.start))
       const span = Math.max(0, range.end - range.start)
       if (!engine.current?.active && fadeEnabledRef.current && shouldPlay.current && span > 1) {
@@ -370,7 +244,7 @@ export function usePlayer(accountId?: string) {
     }
     const onMetadata = () => {
       if (!currentMedia()) return
-      const range = bounds(audio, currentStream.current, (activeTrack()?.durationMs ?? 0) / 1000)
+      const range = streamBounds(audio, currentStream.current, (activeTrack()?.durationMs ?? 0) / 1000)
       setDuration(Math.max(0, range.end - range.start))
       if (pendingSeek.current !== null) {
         const seconds = Math.max(0, Math.min(range.end - range.start, engine.current?.position ?? pendingSeek.current))
@@ -388,7 +262,7 @@ export function usePlayer(accountId?: string) {
         if (pendingFadeInMs.current > 0) {
           const requestedMs = pendingFadeInMs.current
           pendingFadeInMs.current = 0
-          const range = bounds(audio, currentStream.current, (track?.durationMs ?? 0) / 1000)
+          const range = streamBounds(audio, currentStream.current, (track?.durationMs ?? 0) / 1000)
           const spanMs = Math.max(0, (range.end - range.start) * 1000)
           const fadeMs = spanMs > 0 ? Math.min(requestedMs, Math.max(200, spanMs * 0.4)) : requestedMs
           animateRamp(0, 1, fadeMs)
@@ -415,7 +289,7 @@ export function usePlayer(accountId?: string) {
       cancelFade()
       audio.pause()
     }
-  }, [animateRamp, applyAudioVolume, audio, cancelFade, requests, playlistRequests, heartbeatRequests, record])
+  }, [animateRamp, applyAudioVolume, audio, cancelFade, fadeEnabledRef, fadeSecondsRef, heartbeatRequests, pendingFadeInMs, playlistRequests, record, requests, tailGain])
 
   useEffect(() => {
     heartbeatRequests.invalidate()
@@ -423,21 +297,14 @@ export function usePlayer(accountId?: string) {
     if (!accountId && isHeartbeat.current) setHeartbeatMode(false)
   }, [accountId, heartbeatRequests])
 
-  useEffect(() => {
-    volumeRef.current = volume
-    mutedRef.current = muted
-    applyAudioVolume()
-    try { localStorage.setItem('youtiao-volume', String(volume)) } catch { /* Playback remains available. */ }
-  }, [applyAudioVolume, muted, volume])
-
   function seek(seconds: number) {
     if (!currentStream.current || audio.readyState === 0) return
     engine.current?.cancel()
-    const range = bounds(audio, currentStream.current, duration)
+    const range = streamBounds(audio, currentStream.current, duration)
     const target = Math.max(0, Math.min(range.end - range.start, seconds))
     reachedEnd.current = false
-    tailGain.current = 1
-    applyAudioVolume()
+    fade.tailGain.current = 1
+    fade.applyAudioVolume()
     audio.currentTime = range.start + target
     setPosition(target)
   }
@@ -452,14 +319,14 @@ export function usePlayer(accountId?: string) {
     if (shouldPlay.current && status !== 'error') {
       engine.current?.cancel()
       shouldPlay.current = false
-      pendingFadeInMs.current = 0
+      fade.pendingFadeInMs.current = 0
       setStatus('paused')
-      if (fadeEnabledRef.current && !audio.paused && !mutedRef.current) {
-        animateRamp(rampGain.current, 0, pauseFadeDurationMs(fadeSecondsRef.current), () => {
+      if (fade.fadeEnabledRef.current && !audio.paused && !fade.mutedRef.current) {
+        fade.animateRamp(fade.rampGain.current, 0, pauseFadeDurationMs(fade.fadeSecondsRef.current), () => {
           if (!shouldPlay.current) audio.pause()
         })
       } else {
-        cancelFade()
+        fade.cancelFade()
         audio.pause()
       }
     } else if (currentStream.current && status !== 'error') {
@@ -467,16 +334,16 @@ export function usePlayer(accountId?: string) {
       if (reachedEnd.current || audio.ended) seek(0)
       if (!audio.paused) {
         setStatus('playing')
-        animateRamp(rampGain.current, 1, pauseFadeDurationMs(fadeSecondsRef.current))
+        fade.animateRamp(fade.rampGain.current, 1, pauseFadeDurationMs(fade.fadeSecondsRef.current))
       } else {
-        if (fadeEnabledRef.current) {
-          rampGain.current = 0
-          pendingFadeInMs.current = pauseFadeDurationMs(fadeSecondsRef.current)
-          applyAudioVolume()
+        if (fade.fadeEnabledRef.current) {
+          fade.rampGain.current = 0
+          fade.pendingFadeInMs.current = pauseFadeDurationMs(fade.fadeSecondsRef.current)
+          fade.applyAudioVolume()
         } else {
-          rampGain.current = 1
-          pendingFadeInMs.current = 0
-          applyAudioVolume()
+          fade.rampGain.current = 1
+          fade.pendingFadeInMs.current = 0
+          fade.applyAudioVolume()
         }
         playAudio(requests.start())
       }
@@ -520,7 +387,7 @@ export function usePlayer(accountId?: string) {
     enabled: autoMix, audio, current: currentStream.current, duration, accountId,
     next: autoNext && autoNext.id !== selected?.id ? nextStream : null,
     nextDuration: (autoNext?.durationMs ?? 0) / 1000,
-    fade: fadeSeconds,
+    fade: fade.fadeSeconds,
     advance(stream, seconds) {
       const active = currentQueue.current
       const index = adjacentTrack(active, currentEffectiveMode(), ordered(active), 1, true)
@@ -590,24 +457,24 @@ export function usePlayer(accountId?: string) {
     position,
     readLyricTime,
     duration,
-    volume,
-    muted,
+    volume: fade.volume,
+    muted: fade.muted,
     autoMix,
     setAutoMix(value: boolean) {
       setAutoMixState(value)
-      try { localStorage.setItem('youtiao-auto-mix', String(value)) } catch { /* Session only. */ }
+      saveAutoMix(value)
     },
     mixing,
     mixMessage,
-    fadeEnabled,
-    fadeSeconds,
-    setFadeEnabled,
-    setFadeSeconds,
+    fadeEnabled: fade.fadeEnabled,
+    fadeSeconds: fade.fadeSeconds,
+    setFadeEnabled: fade.setFadeEnabled,
+    setFadeSeconds: fade.setFadeSeconds,
     quality,
     actualQuality,
     changeQuality,
-    setVolume,
-    toggleMute: () => setMuted(value => !value),
+    setVolume: fade.setVolume,
+    toggleMute: fade.toggleMute,
     toggle,
     seek,
     canNext,
