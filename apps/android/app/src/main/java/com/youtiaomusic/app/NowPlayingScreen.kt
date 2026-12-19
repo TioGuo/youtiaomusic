@@ -169,7 +169,7 @@ internal fun SyncedLyricList(
           label = "lyricLineAlpha"
         )
         val nextTimeMs = model.lyricLines.getOrNull(idx + 1)?.timeMs ?: -1L
-        val introDots = idx == 0 && line.timeMs >= 3500L
+        val introDots = idx == 0 && line.timeMs >= 3000L
         val postWindow = if (nextTimeMs > 0L) interludeWindow(line, nextTimeMs) else null
         Column(
           Modifier
@@ -187,8 +187,8 @@ internal fun SyncedLyricList(
             .padding(vertical = 4.dp)
         ) {
           if (introDots) {
-            val introEnd = line.timeMs - 320L
-            val p = if (activeIdx == -1 && introEnd - 300L >= 1500L && model.elapsedMs in 300L until introEnd) {
+            val introEnd = line.timeMs - 380L
+            val p = if (activeIdx == -1 && introEnd - 300L >= 1200L && model.elapsedMs in 300L until introEnd) {
               ((model.elapsedMs - 300L).toFloat() / (introEnd - 300L).coerceAtLeast(1L)).coerceIn(0f, 1f)
             } else -1f
             InterludeDots(p, right, accent)
@@ -257,10 +257,10 @@ internal fun interludeWindow(line: LyricLine, nextTimeMs: Long): LongRange? {
   } else {
     line.timeMs + (line.text.length * 250L).coerceIn(2200L, 5200L)
   }
-  if (nextTimeMs - singEnd < 3500L) return null
-  val start = singEnd + 220L
-  val end = nextTimeMs - 320L
-  if (end - start < 1500L) return null
+  if (nextTimeMs - singEnd < 3000L) return null
+  val start = singEnd + 200L
+  val end = nextTimeMs - 380L
+  if (end - start < 1200L) return null
   return start..end
 }
 

@@ -82,10 +82,10 @@ struct NowPlayingStage: View {
                 let nextTimeMs: Int64 = idx + 1 < model.lyricLines.count ? model.lyricLines[idx + 1].timeMs : -1
                 let postWindow = nextTimeMs > 0 ? Self.interludeWindow(line, nextTimeMs: nextTimeMs) : nil
                 VStack(alignment: right ? .trailing : .leading, spacing: 4) {
-                  if idx == 0 && line.timeMs >= 3500 {
-                    let introEnd = line.timeMs - 320
+                  if idx == 0 && line.timeMs >= 3000 {
+                    let introEnd = line.timeMs - 380
                     InterludeDotsView(
-                      progress: (activeIdx == -1 && introEnd - 300 >= 1500 && elapsedMs >= 300 && elapsedMs < introEnd)
+                      progress: (activeIdx == -1 && introEnd - 300 >= 1200 && elapsedMs >= 300 && elapsedMs < introEnd)
                         ? min(1, max(0, Double(elapsedMs - 300) / Double(max(1, introEnd - 300)))) : -1,
                       right: right, accent: model.palette.accent
                     )
@@ -549,10 +549,10 @@ struct NowPlayingStage: View {
     let singEnd: Int64 = hasRealEnd
       ? max(line.endMs, line.words.last?.endMs ?? line.endMs)
       : line.timeMs + min(5200, max(2200, Int64(line.text.count) * 250))
-    guard nextTimeMs - singEnd >= 3500 else { return nil }
-    let start = singEnd + 220
-    let end = nextTimeMs - 320
-    guard end - start >= 1500 else { return nil }
+    guard nextTimeMs - singEnd >= 3000 else { return nil }
+    let start = singEnd + 200
+    let end = nextTimeMs - 380
+    guard end - start >= 1200 else { return nil }
     return start..<end
   }
 

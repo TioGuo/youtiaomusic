@@ -172,9 +172,9 @@ export function parseCommunityLyrics(xml: string): LyricLine[] {
 export function lyricInterludeRange(lines: LyricLine[], index: number): [number, number] | null {
   if (index === -1) {
     const first = lines[0]
-    if (!first || first.timeMs < 3500) return null
-    const end = first.timeMs - 320
-    return end - 300 >= 1500 ? [300, end] : null
+    if (!first || first.timeMs < 3000) return null
+    const end = first.timeMs - 380
+    return end - 300 >= 1200 ? [300, end] : null
   }
   const line = lines[index]
   const next = lines[index + 1]
@@ -184,10 +184,10 @@ export function lyricInterludeRange(lines: LyricLine[], index: number): [number,
   const singEnd = hasRealEnd
     ? Math.max(line.endMs ?? line.timeMs, lastWordEnd ?? line.timeMs)
     : line.timeMs + Math.min(5200, Math.max(2200, line.text.length * 250))
-  if (next.timeMs - singEnd < 3500) return null
-  const start = singEnd + 220
-  const end = next.timeMs - 320
-  return end - start >= 1500 ? [start, end] : null
+  if (next.timeMs - singEnd < 3000) return null
+  const start = singEnd + 200
+  const end = next.timeMs - 380
+  return end - start >= 1200 ? [start, end] : null
 }
 
 function paintInterludeDots(container: Element, timeMs: number) {

@@ -41,11 +41,74 @@ function postInterludeWindow(line: LyricLine, nextLineTimeMs: number): Interlude
     singEndMs = line.timeMs + Math.min(5200, Math.max(2200, line.text.length * 250))
   }
   const gapMs = nextLineTimeMs - singEndMs
-  if (gapMs < 3500) return null
-  const startMs = singEndMs + 220
-  const endMs = nextLineTimeMs - 320
-  if (endMs - startMs < 1500) return null
+  if (gapMs < 3000) return null
+  const startMs = singEndMs + 200
+  const endMs = nextLineTimeMs - 380
+  if (endMs - startMs < 1200) return null
   return { startMs: startMs, endMs: endMs }
+}
+
+@Component
+struct InterludeDotsView {
+  @Prop progress: number = -1
+  @Prop isLandscapePhone: boolean = false
+  @Prop right: boolean = false
+  @Prop accent: string = '#FF9EAE'
+  @Prop dotColor: string = '#FFFFFF'
+  @Prop glowColor: string = '#33FFFFFF'
+
+  private dotFill(dotIndex: number): number {
+    if (this.progress < 0) return 0
+    return clampUnit((this.progress - dotIndex / 3) * 3)
+  }
+
+  private dotScale(fill: number): number {
+    return 0.85 + 0.22 * fill + 0.14 * Math.sin(fill * Math.PI)
+  }
+
+  private dotLiftY(fill: number): number {
+    return fill > 0 ? (-3.2 * Math.sin(fill * Math.PI) - 1.0 * fill) : 0
+  }
+
+  build() {
+    Row({ space: 10 }) {
+      ForEach([0, 1, 2], (dotIdx: number) => {
+        Column()
+          .width(this.isLandscapePhone ? 8 : 9)
+          .height(this.isLandscapePhone ? 8 : 9)
+          .borderRadius(5)
+          .backgroundColor(this.dotColor)
+          .opacity(0.22 + 0.78 * this.dotFill(dotIdx))
+          .translate({ y: this.dotLiftY(this.dotFill(dotIdx)) })
+          .scale({
+            x: this.dotScale(this.dotFill(dotIdx)),
+            y: this.dotScale(this.dotFill(dotIdx))
+          })
+          .shadow(
+            this.dotFill(dotIdx) > 0.02
+              ? {
+                  radius: 10 * Math.sin(this.dotFill(dotIdx) * Math.PI) + 4 * this.dotFill(dotIdx),
+                  color: this.dotFill(dotIdx) < 0.96 ? this.accent : this.glowColor,
+                  offsetX: 0,
+                  offsetY: 0
+                }
+              : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
+          )
+      }, (dotIdx: number) => 'dot-' + dotIdx)
+    }
+    .width('100%')
+    .justifyContent(this.right ? FlexAlign.End : FlexAlign.Start)
+    .alignItems(VerticalAlign.Center)
+    .height(this.progress >= 0 ? 34 : 0)
+    .opacity(this.progress >= 0 ? 1 : 0)
+    .scale({
+      x: this.progress >= 0 ? 1 : 0.65,
+      y: this.progress >= 0 ? 1 : 0.65,
+      centerX: this.right ? '100%' : '0%'
+    })
+    .clip(true)
+    .animation({ duration: 200, curve: Curve.EaseOut })
+  }
 }
 
 @Component
@@ -67,10 +130,10 @@ export struct LyricRowView {
   }
 
   private introProgress(): number {
-    if (this.index !== 0 || this.activeIndex !== -1 || this.line.timeMs < 3500) return -1
+    if (this.index !== 0 || this.activeIndex !== -1 || this.line.timeMs < 3000) return -1
     const startMs = 300
-    const endMs = this.line.timeMs - 320
-    if (endMs - startMs < 1500) return -1
+    const endMs = this.line.timeMs - 380
+    if (endMs - startMs < 1200) return -1
     if (this.smoothElapsedMs < startMs || this.smoothElapsedMs >= endMs) return -1
     return clampUnit((this.smoothElapsedMs - startMs) / Math.max(endMs - startMs, 1))
   }
@@ -83,66 +146,17 @@ export struct LyricRowView {
     return clampUnit((this.smoothElapsedMs - win.startMs) / Math.max(win.endMs - win.startMs, 1))
   }
 
-  private dotFill(progress: number, dotIndex: number): number {
-    if (progress < 0) return 0
-    return clampUnit((progress - dotIndex / 3) * 3)
-  }
-
-  private dotScale(fill: number): number {
-    return 0.85 + 0.22 * fill + 0.14 * Math.sin(fill * Math.PI)
-  }
-
-  private dotLiftY(fill: number): number {
-    return fill > 0 ? (-3.2 * Math.sin(fill * Math.PI) - 1.0 * fill) : 0
-  }
-
-  @Builder
-  private interludeDots(progress: number) {
-    Row({ space: 10 }) {
-      if (progress >= 0) {
-        ForEach([0, 1, 2], (dotIdx: number) => {
-          Column()
-            .width(this.isLandscapePhone ? 8 : 9)
-            .height(this.isLandscapePhone ? 8 : 9)
-            .borderRadius(5)
-            .backgroundColor(this.colors.textPrimary)
-            .opacity(0.22 + 0.78 * this.dotFill(progress, dotIdx))
-            .translate({ y: this.dotLiftY(this.dotFill(progress, dotIdx)) })
-            .scale({
-              x: this.dotScale(this.dotFill(progress, dotIdx)),
-              y: this.dotScale(this.dotFill(progress, dotIdx))
-            })
-            .shadow(
-              this.dotFill(progress, dotIdx) > 0.02
-                ? {
-                    radius: 10 * Math.sin(this.dotFill(progress, dotIdx) * Math.PI) + 4 * this.dotFill(progress, dotIdx),
-                    color: this.dotFill(progress, dotIdx) < 0.96 ? this.accent : this.colors.surfaceStrong,
-                    offsetX: 0,
-                    offsetY: 0
-                  }
-                : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
-            )
-        }, (dotIdx: number) => 'dot-' + dotIdx)
-      }
-    }
-    .width('100%')
-    .justifyContent(this.line.agent === 'v2' ? FlexAlign.End : FlexAlign.Start)
-    .alignItems(VerticalAlign.Center)
-    .height(progress >= 0 ? 34 : 0)
-    .opacity(progress >= 0 ? 1 : 0)
-    .scale({
-      x: progress >= 0 ? 1 : 0.65,
-      y: progress >= 0 ? 1 : 0.65,
-      centerX: this.line.agent === 'v2' ? '100%' : '0%'
-    })
-    .clip(true)
-    .animation({ duration: 220, curve: Curve.EaseOut })
-  }
-
   build() {
     Column({ space: 5 }) {
-      if (this.index === 0 && this.line.timeMs >= 3500) {
-        this.interludeDots(this.introProgress())
+      if (this.index === 0 && this.line.timeMs >= 3000) {
+        InterludeDotsView({
+          progress: this.introProgress(),
+          isLandscapePhone: this.isLandscapePhone,
+          right: this.line.agent === 'v2',
+          accent: this.accent,
+          dotColor: this.colors.textPrimary,
+          glowColor: this.colors.surfaceStrong
+        })
       }
 
       if (this.index === this.activeIndex && this.line.words.length > 0) {
@@ -214,7 +228,14 @@ export struct LyricRowView {
       }
 
       if (this.nextLineTimeMs > 0 && postInterludeWindow(this.line, this.nextLineTimeMs) !== null) {
-        this.interludeDots(this.postProgress())
+        InterludeDotsView({
+          progress: this.postProgress(),
+          isLandscapePhone: this.isLandscapePhone,
+          right: this.line.agent === 'v2',
+          accent: this.accent,
+          dotColor: this.colors.textPrimary,
+          glowColor: this.colors.surfaceStrong
+        })
       }
     }
     .width('100%')
