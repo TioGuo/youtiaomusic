@@ -589,8 +589,9 @@ struct InterludeDotsView: View {
         }
       }
     }
+    .padding(.horizontal, 4)
     .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
-    .frame(height: visible ? 34 : 0)
+    .frame(height: visible ? 38 : 0)
     .opacity(visible ? 1 : 0)
     .scaleEffect(visible ? 1 : 0.65, anchor: right ? .trailing : .leading)
     .clipped()

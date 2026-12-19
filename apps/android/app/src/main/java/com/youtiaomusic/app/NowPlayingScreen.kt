@@ -195,7 +195,7 @@ internal fun SyncedLyricList(
           }
           if (isCurrent && line.words.isNotEmpty()) {
             FlowRow(
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp, start = 2.dp, end = 2.dp),
               horizontalArrangement = if (right) Arrangement.End else Arrangement.Start
             ) {
               line.words.forEach { w ->
@@ -272,7 +272,8 @@ private fun InterludeDots(progress: Float, right: Boolean, accent: Color) {
   Row(
     Modifier
       .fillMaxWidth()
-      .height((34f * reveal).dp)
+      .height((38f * reveal).dp)
+      .padding(horizontal = 4.dp)
       .graphicsLayer {
         alpha = reveal
         scaleX = 0.65f + 0.35f * reveal

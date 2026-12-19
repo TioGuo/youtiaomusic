@@ -99,14 +99,15 @@ struct InterludeDotsView {
     .width('100%')
     .justifyContent(this.right ? FlexAlign.End : FlexAlign.Start)
     .alignItems(VerticalAlign.Center)
-    .height(this.progress >= 0 ? 34 : 0)
+    .padding({ left: 4, right: 4, top: 6, bottom: 4 })
+    .height(this.progress >= 0 ? 38 : 0)
     .opacity(this.progress >= 0 ? 1 : 0)
     .scale({
       x: this.progress >= 0 ? 1 : 0.65,
       y: this.progress >= 0 ? 1 : 0.65,
       centerX: this.right ? '100%' : '0%'
     })
-    .clip(true)
+    .clip(this.progress < 0)
     .animation({ duration: 200, curve: Curve.EaseOut })
   }
 }
@@ -170,7 +171,8 @@ export struct LyricRowView {
               .fontSize(this.isLandscapePhone ? 20 : 23)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.colors.textPrimary)
-              .lineHeight(this.isLandscapePhone ? 29 : 33)
+              .lineHeight(this.isLandscapePhone ? 32 : 36)
+              .padding({ top: 3, bottom: 2 })
               .opacity(0.36 + 0.64 * this.wp(word))
               .translate({
                 y: this.wp(word) > 0
@@ -194,12 +196,15 @@ export struct LyricRowView {
           }, (word: LyricWord, wi: number) => 'w-' + this.index + '-' + wi + '-' + word.startMs)
         }
         .width('100%')
+        .padding({ top: 6, bottom: 4, left: 2, right: 2 })
+        .clip(false)
       } else {
         Text(this.line.text)
           .fontSize(this.isLandscapePhone ? 20 : 23)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.index === this.activeIndex ? this.colors.textPrimary : this.colors.textLyricInactive)
-          .lineHeight(this.isLandscapePhone ? 29 : 33)
+          .lineHeight(this.isLandscapePhone ? 32 : 36)
+          .padding({ top: 3, bottom: 2 })
           .width('100%')
           .textAlign(this.line.agent === 'v2' ? TextAlign.End : TextAlign.Start)
           .textShadow(
@@ -239,7 +244,8 @@ export struct LyricRowView {
       }
     }
     .width('100%')
-    .padding({ left: this.isLandscapePhone ? 16 : 24, right: this.isLandscapePhone ? 16 : 24, top: 6, bottom: 6 })
+    .padding({ left: this.isLandscapePhone ? 18 : 26, right: this.isLandscapePhone ? 18 : 26, top: 10, bottom: 8 })
+    .clip(false)
     .opacity(
       this.index === this.activeIndex
         ? 1
@@ -558,6 +564,7 @@ export struct NowPlayingStageView {
                       onSeek: (timeMs: number) => { this.onSeekLyric(timeMs) }
                     })
                   }
+                  .clip(false)
                 }, (line: LyricLine, idx: number) => 'lly-' + idx + '-' + line.timeMs)
               }
               .width('100%')
@@ -959,6 +966,7 @@ export struct NowPlayingStageView {
                             onSeek: (timeMs: number) => { this.onSeekLyric(timeMs) }
                           })
                         }
+                        .clip(false)
                       }, (line: LyricLine, idx: number) => 'ly-' + idx + '-' + line.timeMs)
                     }
                     .width('100%')
