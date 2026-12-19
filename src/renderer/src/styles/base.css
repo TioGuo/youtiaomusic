@@ -1,0 +1,131 @@
+@layer base, layout, pages, playback, responsive;
+
+@property --theme-tone {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #000;
+}
+
+@property --theme-seed {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #dedede;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    font-family: "Segoe UI Variable", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    color: #f2f2f2;
+    background: #080808;
+    --text: #f2f2f2;
+    --muted: #b6b6b6;
+    --ink: #101010;
+    --sidebar-width: 216px;
+    --bar-height: 95px;
+    --titlebar-height: 73px;
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    color: #16161a;
+    background: #f6f6f7;
+    --text: #16161a;
+    --muted: #5c5c66;
+    --ink: #ffffff;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; }
+  button, input { font: inherit; }
+  button { cursor: pointer; color: inherit; border: 0; background: none; }
+  button:disabled { cursor: default; }
+  input { color: inherit; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  button:focus:not(:focus-visible), input:focus:not(:focus-visible) { outline: 0; }
+  h1, h2, h3, p { margin: 0; }
+  h1, h2, h3 { line-height: 1.2; }
+  ::selection { color: var(--ink); background: var(--accent); }
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--range); border: 3px solid transparent; background-clip: padding-box; border-radius: 20px; }
+
+  .icon-button {
+    display: inline-grid;
+    place-items: center;
+    width: 35px;
+    height: 35px;
+    flex: 0 0 auto;
+    padding: 0;
+    border-radius: 9px;
+    color: var(--muted);
+  }
+  .icon-button:enabled:hover { color: var(--text); background: var(--hover); }
+  .icon-button:disabled { opacity: .39; }
+  .icon-button.is-active { color: var(--accent); background: var(--selected); }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 0 16px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .button.primary { background: var(--accent); color: var(--ink); }
+  .button.primary:enabled:hover { background: var(--accent-light); }
+  .button.primary:disabled, .button.secondary:disabled, .button.danger:disabled { opacity: .45; }
+  .button.secondary { color: var(--text); background: var(--surface-raised); border: 1px solid var(--line-strong); }
+  .button.secondary:enabled:hover { background: var(--hover); }
+  .button.secondary.is-saved { color: var(--accent-light); border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); }
+  .button.secondary.danger-outline:enabled:hover { color: #ffb4ac; border-color: #c42b1c88; background: #c42b1c24; }
+  :root[data-theme="light"] .button.secondary.danger-outline:enabled:hover { color: #c42b1c; border-color: #c42b1c66; background: #c42b1c14; }
+  .button.danger { background: #c42b1c; color: #fff; }
+  .button.danger:enabled:hover { background: #dc3827; }
+  .button.small { min-height: 34px; padding-inline: 12px; font-size: 12px; }
+
+  .cover {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    overflow: hidden;
+    color: var(--accent);
+    background: linear-gradient(145deg, var(--selected), var(--surface-raised) 70%);
+    border-radius: 7px;
+  }
+  .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .spin { animation: spin 2s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .status-view {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    align-content: center;
+    gap: 11px;
+    min-height: 167px;
+    padding: 25px 16px;
+    color: var(--muted);
+    text-align: center;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  .status-icon { display: grid; place-items: center; color: var(--accent); }
+
+  .tabs { display: flex; gap: 5px; }
+  .tabs button {
+    padding: 7px 10px;
+    border-radius: 7px;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .tabs button:hover { color: var(--text); background: var(--hover); }
+  .tabs button.active { color: var(--accent-light); background: var(--selected); }
+}
+

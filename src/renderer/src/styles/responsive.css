@@ -1,0 +1,66 @@
+@layer responsive {
+  @container (max-width: 950px) { .playlist-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @container (max-width: 690px) {
+    .playlist-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .hero { min-height: 248px; }
+    .hero-content { padding-left: 21px; }
+    .hero p { max-width: 220px; }
+  }
+  @container (max-width: 530px) {
+    .track-heading, .track-row { grid-template-columns: 33px minmax(0, 1fr) var(--track-actions-width, 70px) 41px; }
+    .album-column { display: none; }
+    .playlist-grid { gap: 9px; }
+    .playlist-card { padding: 7px 7px 9px; }
+  }
+  @media (max-width: 1050px) {
+    :root { --sidebar-width: 188px; }
+    .now-playing { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; }
+    .now-playing .lyrics-toggle { grid-row: 1 / 3; }
+    .now-playing .song-actions { grid-column: 2; margin-left: -5px; }
+    .now-playing .song-actions .icon-button { width: 27px; height: 26px; }
+    .now-playing-info { gap: 1px; }
+  }
+  @media (max-width: 810px) {
+    :root { --sidebar-width: 162px; --bar-height: 84px; --titlebar-height: 61px; }
+    .sidebar { padding: 15px 9px; }
+    .sidebar nav button:not(.icon-button) { gap: 8px; padding: 0 9px; font-size: 13px; }
+    .sidebar nav .sidebar-liked-row > button:not(.icon-button) { padding-right: 34px; }
+    .sidebar-heartbeat { right: 4px; width: 26px; height: 26px; }
+    .brand { gap: 8px; margin: 0 0 24px 4px; font-size: 17px; }
+    .brand-mark { width: 33px; height: 33px; }
+    .playlist-link { gap: 6px; padding-inline: 5px; }
+    .playlist-link .cover { width: 26px; height: 26px; }
+    .titlebar, .navigation-tools { gap: 7px; }
+    .account-button { max-width: 146px; min-height: 34px; }
+    .settings-toggle { width: 34px; height: 34px; }
+    .window-controls button { width: 37px; }
+    .main-content { padding-top: 16px; }
+    .lyrics-stage { gap: 20px; padding-inline: 24px; }
+    .lyrics-collapse { left: 8px; width: 32px; height: 32px; }
+    .lyrics-album { max-width: calc(100% - 40px); }
+    .lyrics-toggle { width: 39px; height: 39px; }
+    .automix-indicator { transform: translate(-50%, -50%); }
+    .lyric-lines button { padding-inline: 6px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin { animation: none; }
+    .application { transition-property: --theme-tone, --theme-seed; }
+    *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; }
+    *:not(.application, .lyric-lines button > span, .queue-popover, .player-options), *::before, *::after { transition: none !important; }
+    /* 保留用户指定的方向，减少过渡位移和时间。 */
+    :root { --route-distance: 34px; --route-duration: 215ms; }
+    .song-notice:not([hidden]) { animation-duration: 160ms !important; }
+    .queue-popover, .player-options { transform: translateY(18px); transition-duration: 190ms; }
+    .queue-popover:popover-open, .player-options:popover-open { transform: none; }
+    @starting-style {
+      .queue-popover:popover-open, .player-options:popover-open { transform: translateY(18px); }
+    }
+    :root { --lyrics-arrive-distance: 29px; --lyrics-exit-distance: 24px; }
+    :root:active-view-transition-type(lyrics-expand)::view-transition-new(root) { animation-duration: 235ms; }
+    :root:active-view-transition-type(lyrics-collapse)::view-transition-old(root) { animation-duration: 195ms; }
+    .lyric-lines button > span {
+      transform: none;
+      transition-property: opacity, color, text-shadow;
+    }
+  }
+}
