@@ -10,10 +10,38 @@ import android.util.Base64
 import android.webkit.WebView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.*
 import org.json.JSONTokener
 import kotlin.coroutines.resume
@@ -188,16 +216,131 @@ fun RecognitionButton(model: MusicModel, accent: Color) {
     else start()
   }
   fun close() { open = false; job?.cancel() }
-  TextButton(onClick = { status = ""; open = true }) { Text("识曲", color = accent) }
-  if (open) AlertDialog(onDismissRequest = { close() }, title = { Text("听歌识曲") },
-    text = {
-      androidx.compose.foundation.layout.Column {
-        Text(status.ifEmpty { "在设备上提取指纹，仅将指纹发送至网易云音乐。" })
-        if (job == null) {
-          TextButton(onClick = { system = true; permission.launch(android.Manifest.permission.RECORD_AUDIO) }) { Text("系统声音") }
-          TextButton(onClick = { system = false; permission.launch(android.Manifest.permission.RECORD_AUDIO) }) { Text("麦克风") }
-          TextButton(onClick = { file.launch(arrayOf("audio/*")) }) { Text("本地文件") }
+  IconButton(
+    onClick = { status = ""; open = true },
+    modifier = Modifier.size(34.dp)
+  ) {
+    Icon(Icons.Rounded.GraphicEq, contentDescription = "听歌识曲", tint = accent, modifier = Modifier.size(21.dp))
+  }
+  if (open) {
+    val busy = job != null
+    val pulse by rememberInfiniteTransition(label = "recPulse").animateFloat(
+      initialValue = 0.94f,
+      targetValue = 1.18f,
+      animationSpec = infiniteRepeatable(tween(820), RepeatMode.Reverse),
+      label = "recScale"
+    )
+    Dialog(onDismissRequest = { close() }) {
+      Column(
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(28.dp))
+          .background(appColors().bgSecondary)
+          .border(0.9.dp, appColors().borderStrong, RoundedCornerShape(28.dp))
+          .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+      ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Column(Modifier.weight(1f)) {
+            Text("听歌识曲", color = appColors().textPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("设备端提取声纹，仅上传指纹匹配", color = appColors().textMuted, fontSize = 12.sp)
+          }
+          IconButton(
+            onClick = { close() },
+            modifier = Modifier.size(32.dp).clip(CircleShape).background(appColors().surfaceSubtle)
+          ) {
+            Icon(Icons.Rounded.Close, null, tint = appColors().textMuted, modifier = Modifier.size(18.dp))
+          }
+        }
+
+        Box(Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+          Box(
+            Modifier
+              .size(104.dp)
+              .scale(if (busy) pulse else 1f)
+              .clip(CircleShape)
+              .background(accent.copy(alpha = if (busy) 0.22f else 0.10f))
+          )
+          Box(
+            Modifier
+              .size(76.dp)
+              .shadow(if (busy) 24.dp else 14.dp, CircleShape, false, accent, accent)
+              .clip(CircleShape)
+              .background(accent)
+              .clickable(enabled = !busy) { system = true; permission.launch(android.Manifest.permission.RECORD_AUDIO) },
+            contentAlignment = Alignment.Center
+          ) {
+            if (busy) CircularProgressIndicator(Modifier.size(30.dp), color = appColors().onAccent, strokeWidth = 3.dp)
+            else Icon(Icons.Rounded.GraphicEq, null, tint = appColors().onAccent, modifier = Modifier.size(32.dp))
+          }
+        }
+
+        Text(
+          status.ifEmpty { "选择下方音源开始识别，或点音波直接内录" },
+          color = if (busy) appColors().textPrimary else appColors().textSecondary,
+          fontSize = 13.sp,
+          textAlign = TextAlign.Center
+        )
+
+        if (busy) {
+          Box(
+            Modifier
+              .fillMaxWidth()
+              .height(44.dp)
+              .clip(RoundedCornerShape(22.dp))
+              .background(appColors().statusDangerBg)
+              .clickable { close() },
+            contentAlignment = Alignment.Center
+          ) {
+            Text("停止识别", color = appColors().statusDanger, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+          }
+        } else {
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            RecognizeSourceCard(Icons.Rounded.VolumeUp, "系统声音", "内录识别", accent, Modifier.weight(1f)) {
+              system = true; permission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+            RecognizeSourceCard(Icons.Rounded.Mic, "麦克风", "环境听歌", accent, Modifier.weight(1f)) {
+              system = false; permission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+            RecognizeSourceCard(Icons.Rounded.MusicNote, "本地文件", "音频文件", accent, Modifier.weight(1f)) {
+              file.launch(arrayOf("audio/*"))
+            }
+          }
         }
       }
-    }, confirmButton = { TextButton(onClick = { close() }) { Text("取消") } })
+    }
+  }
+}
+
+@Composable
+private fun RecognizeSourceCard(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  accent: Color,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit
+) {
+  Column(
+    modifier
+      .clip(RoundedCornerShape(18.dp))
+      .background(appColors().surfaceSubtle)
+      .border(0.7.dp, appColors().borderSubtle, RoundedCornerShape(18.dp))
+      .clickable(onClick = onClick)
+      .padding(vertical = 14.dp, horizontal = 6.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(8.dp)
+  ) {
+    Box(
+      Modifier.size(40.dp).clip(CircleShape).background(appColors().surfaceElevated),
+      contentAlignment = Alignment.Center
+    ) {
+      Icon(icon, null, tint = accent, modifier = Modifier.size(20.dp))
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(title, color = appColors().textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+      Text(subtitle, color = appColors().textMuted, fontSize = 11.sp)
+    }
+  }
 }

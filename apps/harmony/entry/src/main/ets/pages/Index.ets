@@ -74,6 +74,7 @@ import {
   PlaylistPickerSheet,
   QrLoginSheet,
   QualityPickerSheet,
+  RecognizeSheet,
   SettingsSheet
 } from '../components/OverlaySheets'
 
@@ -3189,6 +3190,24 @@ struct Index {
 
       if (this.qualitySheetOpen) {
         this.qualityPickerOverlay()
+      }
+
+      if (this.recognizeOpen) {
+        RecognizeSheet({
+          busy: this.recognizeBusy,
+          statusText: this.recognizeText,
+          safeBottom: this.safeBottom,
+          accent: this.accent(),
+          sheetTint: this.sheetTint(),
+          blurMode: this.blurMode(),
+          colors: this.colors(),
+          onIdentify: (source: string) => { this.identify(source) },
+          onClose: () => {
+            this.recognitionId++
+            this.recognizeOpen = false
+            this.recognizeText = ''
+          }
+        })
       }
 
       Web({ src: $rawfile('fingerprint.html'), controller: this.fingerprint })

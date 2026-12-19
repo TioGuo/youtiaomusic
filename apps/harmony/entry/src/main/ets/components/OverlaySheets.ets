@@ -881,3 +881,205 @@ export struct QualityPickerSheet {
     .height('100%')
   }
 }
+
+
+interface RecognizeSourceOption {
+  key: string
+  sub: string
+  icon: Resource
+}
+
+const RECOGNIZE_SOURCES: RecognizeSourceOption[] = [
+  { key: '系统声音', sub: '内录识别', icon: $r('sys.symbol.speaker_wave_2_fill') },
+  { key: '麦克风', sub: '环境听歌', icon: $r('sys.symbol.mic_fill') },
+  { key: '本地文件', sub: '音频文件', icon: $r('sys.symbol.music_fill') }
+]
+
+@Component
+export struct RecognizeSheet {
+  @Prop busy: boolean = false
+  @Prop statusText: string = ''
+  @Prop safeBottom: number = 20
+  @Prop accent: string = '#FF9EAE'
+  @Prop sheetTint: string = '#EB16131D'
+  @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
+  @Prop colors: ThemeColors = DARK_THEME_COLORS
+  @State private pulseUp: boolean = false
+  private pulseTimer: number = -1
+  onIdentify: (source: string) => void = () => {}
+  onClose: () => void = () => {}
+
+  aboutToAppear(): void {
+    this.pulseTimer = setInterval(() => {
+      if (this.busy) {
+        this.pulseUp = !this.pulseUp
+      } else if (this.pulseUp) {
+        this.pulseUp = false
+      }
+    }, 850)
+  }
+
+  aboutToDisappear(): void {
+    if (this.pulseTimer >= 0) {
+      clearInterval(this.pulseTimer)
+      this.pulseTimer = -1
+    }
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.colors.scrimMedium)
+        .onClick(() => { this.onClose() })
+
+      Column({ space: 18 }) {
+        Column()
+          .width(38)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor(this.colors.surfaceStrong)
+          .margin({ top: 10 })
+
+        Row() {
+          Column({ space: 2 }) {
+            Text('听歌识曲')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.textPrimary)
+            Text('设备端提取声纹，仅上传指纹匹配')
+              .fontSize(12)
+              .fontColor(this.colors.textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Column() {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(16)
+              .fontColor([this.colors.textMuted])
+          }
+          .width(32)
+          .height(32)
+          .borderRadius(16)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor(this.colors.surfaceSubtle)
+          .onClick(() => { this.onClose() })
+        }
+        .width('100%')
+        .padding({ left: 22, right: 20 })
+
+        Column({ space: 14 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            Column()
+              .width(108)
+              .height(108)
+              .borderRadius(54)
+              .backgroundColor(this.accent)
+              .opacity(this.busy ? (this.pulseUp ? 0.08 : 0.24) : 0.1)
+              .scale({
+                x: this.busy ? (this.pulseUp ? 1.2 : 0.94) : 1,
+                y: this.busy ? (this.pulseUp ? 1.2 : 0.94) : 1
+              })
+              .animation({ duration: 820, curve: Curve.EaseInOut })
+
+            Column() {
+              if (this.busy) {
+                LoadingProgress().width(34).height(34).color(this.colors.onAccent)
+              } else {
+                SymbolGlyph($r('sys.symbol.waveform'))
+                  .fontSize(32)
+                  .fontColor([this.colors.onAccent])
+              }
+            }
+            .width(76)
+            .height(76)
+            .borderRadius(38)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.accent)
+            .shadow({ radius: this.busy ? 28 : 18, color: this.accent, offsetY: 4 })
+            .onClick(() => {
+              if (!this.busy) this.onIdentify('系统声音')
+            })
+          }
+          .width(128)
+          .height(128)
+
+          Text(this.statusText || '选择下方音源开始识别，或点音波直接内录')
+            .fontSize(13)
+            .fontWeight(this.busy ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.busy ? this.colors.textPrimary : this.colors.textSecondary)
+            .textAlign(TextAlign.Center)
+            .padding({ left: 20, right: 20 })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
+
+        if (this.busy) {
+          Row() {
+            Text('停止识别')
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.statusDanger)
+              .width('100%')
+              .height(44)
+              .textAlign(TextAlign.Center)
+              .borderRadius(22)
+              .backgroundColor(this.colors.statusDangerBg)
+              .onClick(() => { this.onClose() })
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, bottom: this.safeBottom + 20 })
+        } else {
+          Row({ space: 10 }) {
+            ForEach(RECOGNIZE_SOURCES, (item: RecognizeSourceOption) => {
+              Column({ space: 8 }) {
+                Column() {
+                  SymbolGlyph(item.icon)
+                    .fontSize(20)
+                    .fontColor([this.accent])
+                }
+                .width(42)
+                .height(42)
+                .borderRadius(21)
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor(this.colors.surfaceElevated)
+
+                Column({ space: 2 }) {
+                  Text(item.key)
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.colors.textPrimary)
+                  Text(item.sub)
+                    .fontSize(11)
+                    .fontColor(this.colors.textMuted)
+                }
+                .alignItems(HorizontalAlign.Center)
+              }
+              .layoutWeight(1)
+              .padding({ top: 14, bottom: 14, left: 6, right: 6 })
+              .borderRadius(18)
+              .backgroundColor(this.colors.surfaceSubtle)
+              .border({ width: 0.7, color: this.colors.borderSubtle })
+              .onClick(() => { this.onIdentify(item.key) })
+            }, (item: RecognizeSourceOption) => 'rec-' + item.key)
+          }
+          .width('100%')
+          .padding({ left: 18, right: 18, bottom: this.safeBottom + 20 })
+        }
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: 440 })
+      .borderRadius({ topLeft: 28, topRight: 28 })
+      .clip(true)
+      .backgroundColor(this.sheetTint)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
+      .border({ width: 0.9, color: this.colors.borderStrong })
+      .shadow({ radius: 34, color: this.colors.scrimMedium, offsetY: -8 })
+      .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+    }
+    .width('100%')
+    .height('100%')
+  }
+}

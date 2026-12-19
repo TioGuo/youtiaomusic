@@ -135,8 +135,17 @@ export struct HomeTabView {
               .enterKeyType(EnterKeyType.Search)
               .onChange((val: string) => { this.onQueryChange(val) })
               .onSubmit(() => { this.onRunSearch() })
-            Text('识曲').fontColor(this.accent).fontSize(14).fontWeight(FontWeight.Bold)
-              .onClick(() => { this.onToggleRecognize() })
+            Column() {
+              SymbolGlyph($r('sys.symbol.waveform'))
+                .fontSize(17)
+                .fontColor([this.recognizeOpen ? this.colors.onAccent : this.accent])
+            }
+            .width(30)
+            .height(30)
+            .borderRadius(15)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.recognizeOpen ? this.accent : Color.Transparent)
+            .onClick(() => { this.onToggleRecognize() })
             if (this.query.length > 0) {
               SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
                 .fontSize(17)
@@ -146,24 +155,9 @@ export struct HomeTabView {
           }
           .width('100%')
           .height(42)
-          .padding({ left: 14, right: 14 })
+          .padding({ left: 14, right: 10 })
           .borderRadius(21)
           .backgroundColor(this.colors.surfaceSubtle)
-
-          if (this.recognizeOpen) {
-            Column({ space: 12 }) {
-              Text(this.recognizeText || '在设备上提取指纹，仅将指纹发送至网易云音乐。')
-                .fontColor(this.colors.textSecondary).fontSize(12)
-              Row({ space: 12 }) {
-                if (!this.recognizeBusy) {
-                  ForEach(['系统声音', '麦克风', '本地文件'], (source: string) => {
-                    Text(source).fontSize(14).fontColor(this.accent).onClick(() => { this.onIdentify(source) })
-                  })
-                }
-                Text('取消').fontSize(14).fontColor(this.colors.textSecondary).onClick(() => { this.onCancelRecognize() })
-              }
-            }.padding({ top: 14 })
-          }
         }
         .width('100%')
         .padding({ left: 20, right: 20 })

@@ -44,29 +44,118 @@ struct RecognitionButton: View {
   @State private var system = false
   @State private var status = ""
   @State private var task: Task<Void, Never>?
+  @State private var pulse = false
 
   var body: some View {
-    Button("识曲") { open = true }
-      .font(.subheadline.bold()).foregroundStyle(model.palette.accent)
-      .sheet(isPresented: $open, onDismiss: { task?.cancel(); status = "" }) {
-        VStack(spacing: 20) {
-          Text("听歌识曲").font(.title2.bold())
-          Text(status.isEmpty ? "在设备上提取指纹，仅将指纹发送至网易云音乐。" : status)
-            .font(.footnote).foregroundStyle(.secondary)
-          if system {
-            BroadcastPicker().frame(width: 52, height: 52)
-          } else if task == nil {
-            Button("系统声音") { begin(source: 2) }
-            Button("麦克风") { begin(source: 1) }
-            Button("本地文件") { file = true }
+    Button { open = true } label: {
+      Image(systemName: "waveform")
+        .font(.system(size: 16, weight: .semibold))
+        .foregroundStyle(model.palette.accent)
+        .frame(width: 30, height: 30)
+    }
+    .accessibilityLabel("听歌识曲")
+    .sheet(isPresented: $open, onDismiss: { task?.cancel(); status = ""; pulse = false }) {
+      let busy = task != nil
+      VStack(spacing: 18) {
+        HStack {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("听歌识曲").font(.headline.bold()).foregroundStyle(AppTheme.textPrimary)
+            Text("设备端提取声纹，仅上传指纹匹配").font(.caption).foregroundStyle(AppTheme.textMuted)
           }
-          Button("取消", role: .cancel) { task?.cancel(); open = false }
+          Spacer()
+          Button { task?.cancel(); open = false } label: {
+            Image(systemName: "xmark")
+              .font(.footnote.bold())
+              .foregroundStyle(AppTheme.textMuted)
+              .frame(width: 30, height: 30)
+              .background(Color.adaptiveInk.opacity(0.08), in: Circle())
+          }
         }
-        .padding().presentationDetents([.medium])
-        .fileImporter(isPresented: $file, allowedContentTypes: [.audio]) { result in
-          if case let .success(url) = result { begin(source: 0, url: url) }
+
+        ZStack {
+          Circle()
+            .fill(model.palette.accent.opacity(busy ? 0.22 : 0.10))
+            .frame(width: 108, height: 108)
+            .scaleEffect(busy && pulse ? 1.18 : 0.96)
+            .animation(busy ? .easeInOut(duration: 0.85).repeatForever(autoreverses: true) : .default, value: pulse)
+
+          Button {
+            if !busy { begin(source: 1) }
+          } label: {
+            Group {
+              if busy {
+                ProgressView().tint(AppTheme.onAccent).scaleEffect(1.2)
+              } else {
+                Image(systemName: "waveform")
+                  .font(.system(size: 30, weight: .semibold))
+                  .foregroundStyle(AppTheme.onAccent)
+              }
+            }
+            .frame(width: 76, height: 76)
+            .background(model.palette.accent, in: Circle())
+            .shadow(color: model.palette.accent.opacity(busy ? 0.55 : 0.35), radius: busy ? 22 : 12, y: 4)
+          }
+          .disabled(busy)
+        }
+        .padding(.top, 4)
+
+        Text(status.isEmpty ? "选择下方音源开始识别，或点音波听歌" : status)
+          .font(.footnote)
+          .foregroundStyle(busy ? AppTheme.textPrimary : AppTheme.textSecondary)
+          .multilineTextAlignment(.center)
+          .padding(.horizontal, 12)
+
+        if system {
+          VStack(spacing: 8) {
+            BroadcastPicker().frame(width: 56, height: 56)
+            Text("轻点开始系统广播采集").font(.caption2).foregroundStyle(AppTheme.textMuted)
+          }
+        } else if busy {
+          Button { task?.cancel(); open = false } label: {
+            Text("停止识别")
+              .font(.subheadline.bold())
+              .foregroundStyle(.red)
+              .frame(maxWidth: .infinity)
+              .frame(height: 44)
+              .background(Color.red.opacity(0.14), in: Capsule())
+          }
+        } else {
+          HStack(spacing: 10) {
+            sourceCard(icon: "speaker.wave.2.fill", title: "系统声音", sub: "内录识别") { begin(source: 2) }
+            sourceCard(icon: "mic.fill", title: "麦克风", sub: "环境听歌") { begin(source: 1) }
+            sourceCard(icon: "music.note", title: "本地文件", sub: "音频文件") { file = true }
+          }
         }
       }
+      .padding(20)
+      .presentationDetents([.height(370)])
+      .presentationDragIndicator(.visible)
+      .onChange(of: task != nil) { _, active in pulse = active }
+      .fileImporter(isPresented: $file, allowedContentTypes: [.audio]) { result in
+        if case let .success(url) = result { begin(source: 0, url: url) }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func sourceCard(icon: String, title: String, sub: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      VStack(spacing: 8) {
+        Image(systemName: icon)
+          .font(.system(size: 18, weight: .semibold))
+          .foregroundStyle(model.palette.accent)
+          .frame(width: 40, height: 40)
+          .background(Color.adaptiveInk.opacity(0.12), in: Circle())
+        VStack(spacing: 2) {
+          Text(title).font(.caption.bold()).foregroundStyle(AppTheme.textPrimary)
+          Text(sub).font(.caption2).foregroundStyle(AppTheme.textMuted)
+        }
+      }
+      .frame(maxWidth: .infinity)
+      .padding(.vertical, 14)
+      .background(Color.adaptiveInk.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
+      .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.adaptiveInk.opacity(0.10), lineWidth: 0.7))
+    }
   }
 
   func begin(source: Int, url: URL? = nil) {
