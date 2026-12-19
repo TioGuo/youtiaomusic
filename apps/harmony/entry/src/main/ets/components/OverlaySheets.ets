@@ -79,6 +79,7 @@ export struct QrLoginSheet {
         .width('100%')
         .height('100%')
         .backgroundColor(this.colors.scrimHeavy)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         .onClick(() => { this.onClose() })
 
       Column({ space: 14 }) {
@@ -258,9 +259,20 @@ export struct QrLoginSheet {
       .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
       .border({ width: 0.9, color: this.colors.borderStrong })
       .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: 12 })
+      .transition(
+        TransitionEffect.asymmetric(
+          TransitionEffect.scale({ x: 0.92, y: 0.92 })
+            .combine(TransitionEffect.OPACITY)
+            .animation({ curve: curves.interpolatingSpring(0, 1, 260, 26) }),
+          TransitionEffect.scale({ x: 0.94, y: 0.94 })
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 180, curve: Curve.EaseIn })
+        )
+      )
     }
     .width('100%')
     .height('100%')
+    .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
   }
 }
 
@@ -306,6 +318,7 @@ export struct SettingsSheet {
         .width('100%')
         .height('100%')
         .backgroundColor(this.colors.scrimHeavy)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         .onClick(() => { this.onClose() })
 
       Column() {
@@ -559,10 +572,20 @@ export struct SettingsSheet {
       .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
       .border({ width: 0.9, color: this.colors.borderStrong })
       .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: -8 })
-      .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+      .transition(
+        TransitionEffect.asymmetric(
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ curve: curves.interpolatingSpring(0, 1, 240, 26) }),
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 220, curve: Curve.EaseIn })
+        )
+      )
     }
     .width('100%')
     .height('100%')
+    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut }))
   }
 }
 
@@ -585,6 +608,7 @@ export struct CreatePlaylistSheet {
         .width('100%')
         .height('100%')
         .backgroundColor(this.colors.scrimHeavy)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         .onClick(() => { this.onClose() })
 
       Column({ space: 14 }) {
@@ -658,9 +682,20 @@ export struct CreatePlaylistSheet {
       .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
       .border({ width: 0.9, color: this.colors.borderStrong })
       .shadow({ radius: 40, color: this.colors.scrimMedium, offsetY: 16 })
+      .transition(
+        TransitionEffect.asymmetric(
+          TransitionEffect.scale({ x: 0.92, y: 0.92 })
+            .combine(TransitionEffect.OPACITY)
+            .animation({ curve: curves.interpolatingSpring(0, 1, 260, 26) }),
+          TransitionEffect.scale({ x: 0.94, y: 0.94 })
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 180, curve: Curve.EaseIn })
+        )
+      )
     }
     .width('100%')
     .height('100%')
+    .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
   }
 }
 
@@ -684,6 +719,7 @@ export struct PlaylistPickerSheet {
         .width('100%')
         .height('100%')
         .backgroundColor(this.colors.scrimHeavy)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         .onClick(() => { this.onClose() })
 
       Column({ space: 12 }) {
@@ -781,9 +817,20 @@ export struct PlaylistPickerSheet {
       .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
       .border({ width: 0.9, color: this.colors.borderStrong })
       .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: -8 })
+      .transition(
+        TransitionEffect.asymmetric(
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ curve: curves.interpolatingSpring(0, 1, 240, 26) }),
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 220, curve: Curve.EaseIn })
+        )
+      )
     }
     .width('100%')
     .height('100%')
+    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut }))
   }
 }
 
