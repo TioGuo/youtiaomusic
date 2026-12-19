@@ -11,8 +11,8 @@ android {
     applicationId = "com.youtiaomusic.app"
     minSdk = 29
     targetSdk = 35
-    versionCode = 20001
-    versionName = "0.2.0-alpha.1"
+    versionCode = 20002
+    versionName = "0.2.0"
   }
   buildFeatures { compose = true }
   compileOptions {
