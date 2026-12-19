@@ -32,6 +32,8 @@ export class BackgroundMediaController {
   private session?: avSession.AVSession
   private context?: common.UIAbilityContext
   private bgRunning: boolean = false
+  private playbackBg: boolean = false
+  private recordingBg: boolean = false
   private lastFavorite: boolean = false
   private lastLoopMode: avSession.LoopMode = avSession.LoopMode.LOOP_MODE_LIST
   private lastPlaying: boolean = false
@@ -70,41 +72,82 @@ export class BackgroundMediaController {
     }
   }
 
-  async startBackgroundTask(): Promise<void> {
-    if (this.bgRunning || !this.context) return
-    try {
-      const wantAgentInfo: wantAgent.WantAgentInfo = {
-        wants: [
-          {
-            bundleName: this.context.abilityInfo.bundleName,
-            abilityName: this.context.abilityInfo.name
-          }
-        ],
-        actionType: wantAgent.OperationType.START_ABILITY,
-        requestCode: 0,
-        actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+  private async buildLaunchAgent(): Promise<wantAgent.WantAgent | undefined> {
+    if (!this.context) return undefined
+    const wantAgentInfo: wantAgent.WantAgentInfo = {
+      wants: [
+        {
+          bundleName: this.context.abilityInfo.bundleName,
+          abilityName: this.context.abilityInfo.name
+        }
+      ],
+      actionType: wantAgent.OperationType.START_ABILITY,
+      requestCode: 0,
+      actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+    }
+    return await wantAgent.getWantAgent(wantAgentInfo)
+  }
+
+  private async syncBackgroundModes(): Promise<void> {
+    if (!this.context) return
+    const modes: string[] = []
+    if (this.playbackBg) modes.push('audioPlayback')
+    if (this.recordingBg) modes.push('audioRecording')
+    if (modes.length === 0) {
+      if (!this.bgRunning) return
+      try {
+        await backgroundTaskManager.stopBackgroundRunning(this.context)
+      } catch {
+        // Ignore stop error.
+      } finally {
+        this.bgRunning = false
       }
-      const agent = await wantAgent.getWantAgent(wantAgentInfo)
-      await backgroundTaskManager.startBackgroundRunning(
-        this.context,
-        backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK,
-        agent
-      )
+      return
+    }
+    try {
+      if (this.bgRunning) {
+        try {
+          await backgroundTaskManager.updateBackgroundRunning(this.context, modes)
+          return
+        } catch {
+          try { await backgroundTaskManager.stopBackgroundRunning(this.context) } catch {}
+          this.bgRunning = false
+        }
+      }
+      const agent = await this.buildLaunchAgent()
+      if (!agent) return
+      try {
+        await backgroundTaskManager.startBackgroundRunning(this.context, modes, agent)
+      } catch {
+        const primary = this.recordingBg
+          ? backgroundTaskManager.BackgroundMode.AUDIO_RECORDING
+          : backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK
+        await backgroundTaskManager.startBackgroundRunning(this.context, primary, agent)
+      }
       this.bgRunning = true
     } catch {
       // Background task may not be available in all preview environments.
     }
   }
 
+  async startBackgroundTask(): Promise<void> {
+    this.playbackBg = true
+    await this.syncBackgroundModes()
+  }
+
   async stopBackgroundTask(): Promise<void> {
-    if (!this.bgRunning || !this.context) return
-    try {
-      await backgroundTaskManager.stopBackgroundRunning(this.context)
-    } catch {
-      // Ignore stop error.
-    } finally {
-      this.bgRunning = false
-    }
+    this.playbackBg = false
+    await this.syncBackgroundModes()
+  }
+
+  async startRecordingTask(): Promise<void> {
+    this.recordingBg = true
+    await this.syncBackgroundModes()
+  }
+
+  async stopRecordingTask(): Promise<void> {
+    this.recordingBg = false
+    await this.syncBackgroundModes()
   }
 
   async updateMetadata(song: Song, durationMs: number): Promise<void> {

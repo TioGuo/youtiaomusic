@@ -1025,8 +1025,13 @@ struct Index {
     if (!context || this.recognizeBusy) return
     const token = ++this.recognitionId
     const active = (): boolean => token === this.recognitionId
+    const needBgRecording = source !== '本地文件'
     this.recognizeBusy = true
-    this.recognizeText = source === '本地文件' ? '正在读取音频' : '正在听 · 12 秒'
+    this.recognizeText = source === '本地文件' ? '正在读取音频' : '正在听 · 12 秒（可切后台播放目标歌曲）'
+    if (needBgRecording) {
+      if (this.playing) this.togglePlay()
+      await this.bgMedia.startRecordingTask()
+    }
     try {
       const bytes = await recognitionInput(context, source, active)
       if (!active()) return
@@ -1051,6 +1056,7 @@ struct Index {
     } catch {
       if (active()) this.recognizeText = '识别未完成，请检查授权、音源或网络'
     } finally {
+      if (needBgRecording) await this.bgMedia.stopRecordingTask()
       this.recognizeBusy = false
     }
   }

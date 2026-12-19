@@ -21,7 +21,8 @@
         "startWindowBackground": "$color:background",
         "orientation": "auto_rotation_restricted",
         "backgroundModes": [
-          "audioPlayback"
+          "audioPlayback",
+          "audioRecording"
         ],
         "exported": true,
         "skills": [
