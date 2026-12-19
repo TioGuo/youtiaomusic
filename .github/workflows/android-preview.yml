@@ -3,7 +3,9 @@ name: Android internal build
 on:
   workflow_dispatch:
   push:
-    branches: [dev/v0.2.0-clients]
+    branches: [master, dev/v0.2.0-clients]
+    paths: ['apps/shared/**', 'scripts/mobile-audio.mjs', 'apps/android/**', '.github/workflows/android-preview.yml']
+  pull_request:
     paths: ['apps/shared/**', 'scripts/mobile-audio.mjs', 'apps/android/**', '.github/workflows/android-preview.yml']
 
 permissions:
@@ -17,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/mobile-audio.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/mobile-audio.mjs && test -s apps/android/app/src/main/assets/fingerprint.html
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
