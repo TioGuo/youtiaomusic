@@ -3,7 +3,7 @@ name: Android internal build
 on:
   workflow_dispatch:
   push:
-    branches: [master, dev/v0.2.0-clients]
+    branches: [master]
     paths: ['apps/shared/**', 'scripts/mobile-audio.mjs', 'apps/android/**', '.github/workflows/android-preview.yml']
   pull_request:
     paths: ['apps/shared/**', 'scripts/mobile-audio.mjs', 'apps/android/**', '.github/workflows/android-preview.yml']

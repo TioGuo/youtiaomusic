@@ -3,7 +3,7 @@ name: Desktop internal builds
 on:
   workflow_dispatch:
   push:
-    branches: [master, dev/v0.2.0-clients]
+    branches: [master]
     paths:
       - 'src/**'
       - 'tests/**'

@@ -3,7 +3,7 @@ name: Mobile launch checks
 on:
   workflow_dispatch:
   push:
-    branches: [dev/v0.2.0-clients]
+    branches: [master]
     paths: ['.github/workflows/mobile-smoke.yml', 'scripts/android-smoke.py']
 
 permissions:
