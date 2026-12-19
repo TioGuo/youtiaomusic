@@ -1,3 +1,4 @@
+import { curves } from '@kit.ArkUI'
 import { webview } from '@kit.ArkWeb'
 import {
   AccountInfo,
@@ -805,6 +806,7 @@ export struct QualityPickerSheet {
         .width('100%')
         .height('100%')
         .backgroundColor(this.colors.scrimMedium)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         .onClick(() => { this.onClose() })
 
       Column({ space: 10 }) {
@@ -875,10 +877,20 @@ export struct QualityPickerSheet {
       .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
       .border({ width: 0.9, color: this.colors.borderStrong })
       .shadow({ radius: 34, color: this.colors.scrimMedium, offsetY: -8 })
-      .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+      .transition(
+        TransitionEffect.asymmetric(
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ curve: curves.interpolatingSpring(0, 1, 240, 26) }),
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 220, curve: Curve.EaseIn })
+        )
+      )
     }
     .width('100%')
     .height('100%')
+    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut }))
   }
 }
 
@@ -932,6 +944,7 @@ export struct RecognizeSheet {
         .width('100%')
         .height('100%')
         .backgroundColor(this.colors.scrimMedium)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         .onClick(() => { this.onClose() })
 
       Column({ space: 18 }) {
@@ -1077,9 +1090,19 @@ export struct RecognizeSheet {
       .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
       .border({ width: 0.9, color: this.colors.borderStrong })
       .shadow({ radius: 34, color: this.colors.scrimMedium, offsetY: -8 })
-      .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+      .transition(
+        TransitionEffect.asymmetric(
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ curve: curves.interpolatingSpring(0, 1, 240, 26) }),
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 220, curve: Curve.EaseIn })
+        )
+      )
     }
     .width('100%')
     .height('100%')
+    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut }))
   }
 }

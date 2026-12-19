@@ -1053,7 +1053,9 @@ struct Index {
       this.query = '听歌识曲'
       this.searchKind = 'tracks'
       this.songResults = matches
-      this.recognizeOpen = false
+      animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+        this.recognizeOpen = false
+      })
     } catch {
       if (active()) this.recognizeText = '识别未完成，请检查授权、音源或网络'
     } finally {
@@ -2650,14 +2652,19 @@ struct Index {
         if (this.query.trim()) this.runSearch()
       },
       onToggleRecognize: () => {
+        const nextOpen = !this.recognizeOpen
+        if (!nextOpen) this.recognitionId++
         this.recognizeText = ''
-        this.recognizeOpen = !this.recognizeOpen
-        if (!this.recognizeOpen) this.recognitionId++
+        animateTo({ curve: curves.interpolatingSpring(0, 1, 240, 26) }, () => {
+          this.recognizeOpen = nextOpen
+        })
       },
       onIdentify: (source: string) => { this.identify(source) },
       onCancelRecognize: () => {
         this.recognitionId++
-        this.recognizeOpen = false
+        animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+          this.recognizeOpen = false
+        })
       },
       onOpenDaily: () => { this.openDailyPlaylist() },
       onStartHeartbeat: () => { this.startHeartbeatMode() },
@@ -3204,7 +3211,9 @@ struct Index {
           onIdentify: (source: string) => { this.identify(source) },
           onClose: () => {
             this.recognitionId++
-            this.recognizeOpen = false
+            animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+              this.recognizeOpen = false
+            })
             this.recognizeText = ''
           }
         })
