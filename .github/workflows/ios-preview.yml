@@ -15,8 +15,8 @@ jobs:
   simulator:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/mobile-audio.mjs && test -s apps/ios/Sources/fingerprint.html
@@ -32,7 +32,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO build
           ditto -c -k --keepParent DerivedData/Build/Products/Debug-iphonesimulator/YoutiaoMusic.app simulator.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ios-simulator-${{ github.sha }}
           path: apps/ios/simulator.zip
