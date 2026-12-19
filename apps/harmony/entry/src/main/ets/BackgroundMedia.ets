@@ -72,22 +72,6 @@ export class BackgroundMediaController {
     }
   }
 
-  private async buildLaunchAgent(): Promise<wantAgent.WantAgent | undefined> {
-    if (!this.context) return undefined
-    const wantAgentInfo: wantAgent.WantAgentInfo = {
-      wants: [
-        {
-          bundleName: this.context.abilityInfo.bundleName,
-          abilityName: this.context.abilityInfo.name
-        }
-      ],
-      actionType: wantAgent.OperationType.START_ABILITY,
-      requestCode: 0,
-      actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
-    }
-    return await wantAgent.getWantAgent(wantAgentInfo)
-  }
-
   private async syncBackgroundModes(): Promise<void> {
     if (!this.context) return
     const modes: string[] = []
@@ -114,8 +98,18 @@ export class BackgroundMediaController {
           this.bgRunning = false
         }
       }
-      const agent = await this.buildLaunchAgent()
-      if (!agent) return
+      const wantAgentInfo: wantAgent.WantAgentInfo = {
+        wants: [
+          {
+            bundleName: this.context.abilityInfo.bundleName,
+            abilityName: this.context.abilityInfo.name
+          }
+        ],
+        actionType: wantAgent.OperationType.START_ABILITY,
+        requestCode: 0,
+        actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+      }
+      const agent = await wantAgent.getWantAgent(wantAgentInfo)
       try {
         await backgroundTaskManager.startBackgroundRunning(this.context, modes, agent)
       } catch {
