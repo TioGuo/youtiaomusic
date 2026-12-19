@@ -26,17 +26,17 @@ class ProjectionService : Service() {
 
   override fun onBind(intent: Intent?) = null
   override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
+    val channel = "recognition"
+    getSystemService(NotificationManager::class.java).createNotificationChannel(
+      NotificationChannel(channel, "听歌识曲", NotificationManager.IMPORTANCE_LOW))
+    startForeground(71, Notification.Builder(this, channel)
+      .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("正在识别系统声音").build())
     val pending = ready
     if (intent == null || pending == null || !pending.isActive) {
       stopSelf()
       return START_NOT_STICKY
     }
     try {
-      val channel = "recognition"
-      getSystemService(NotificationManager::class.java).createNotificationChannel(
-        NotificationChannel(channel, "听歌识曲", NotificationManager.IMPORTANCE_LOW))
-      startForeground(71, Notification.Builder(this, channel)
-        .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("正在识别系统声音").build())
       val projection = getSystemService(MediaProjectionManager::class.java)
         .getMediaProjection(Activity.RESULT_OK, intent) ?: error("系统声音授权失败")
       if (!pending.complete(projection)) projection.stop()
@@ -127,7 +127,8 @@ fun RecognitionButton(model: MusicModel, accent: Color) {
         val data = withTimeout(25000) {
           when {
             uri != null -> withContext(Dispatchers.IO) {
-              context.contentResolver.openInputStream(uri)!!.use { input ->
+              val stream = context.contentResolver.openInputStream(uri) ?: error("无法读取所选音频")
+              stream.use { input ->
                 val result = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(65536)
                 while (true) {

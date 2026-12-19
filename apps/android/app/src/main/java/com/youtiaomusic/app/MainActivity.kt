@@ -243,10 +243,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         val local = findDownload(song.id)?.takeIf { File(it.filePath).exists() }
         val stream = if (local == null) runCatching { Catalog.resolveStream(song.id, playQuality) }.getOrNull() else null
         ensureActive()
-        if (local == null && (stream == null || stream.isTrial)) return@launch
-        val uri = local?.let { Uri.fromFile(File(it.filePath)) } ?: Uri.parse(stream!!.url)
+        val (uri, quality) = when {
+          local != null -> Uri.fromFile(File(local.filePath)) to local.quality
+          stream != null && !stream.isTrial -> Uri.parse(stream.url) to stream.quality
+          else -> return@launch
+        }
         val app = getApplication<Application>()
-        val next = MixDeck(index, song, uri, local?.quality ?: stream!!.quality, app)
+        val next = MixDeck(index, song, uri, quality, app)
         deck = next
         val a = beatGrid(app, source) ?: return@launch
         ensureActive()
@@ -512,14 +515,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
       loginError = "未获取到登录凭证（MUSIC_U），请改用网页或 Cookie 登录"
       return
     }
-    Catalog.setSessionCookie(cookie)
-    store.saveCookie(cookie)
-    restoreAccount()
-    if (account != null) {
+    val res = runCatching { Catalog.loginWithCookie(cookie) }
+      .getOrElse { CookieLoginResult(false, message = "账号状态校验未通过，请重试") }
+    val validated = res.account
+    if (res.ok && validated != null) {
+      store.saveCookie(res.cookie)
+      account = validated
+      restoreAccount()
       closeQrLogin()
-      showBanner("欢迎回来，${account!!.nickname}")
+      showBanner("欢迎回来，${validated.nickname}")
     } else {
-      loginError = "账号状态校验未通过，请重试"
+      loginError = res.message.ifBlank { "账号状态校验未通过，请重试" }
     }
   }
 
@@ -601,6 +607,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   fun logout() {
     Catalog.setSessionCookie("")
     store.saveCookie("")
+    runCatching {
+      val cm = CookieManager.getInstance()
+      cm.removeAllCookies(null)
+      cm.flush()
+    }
     account = null
     dailySongs = emptyList()
     userPlaylists = emptyList()
@@ -1139,8 +1150,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     viewModelScope.launch {
       try {
         val stream = Catalog.resolveStream(song.id, downloadQuality)
-        if (stream == null) {
-          showBanner("暂无可下载音源")
+        if (stream == null || stream.isTrial) {
+          showBanner(if (stream?.isTrial == true) "当前账号无法下载完整音源（仅试听）" else "暂无可下载音源")
           return@launch
         }
         val item = store.downloadTrack(song, stream.url, stream.quality)
@@ -1609,9 +1620,11 @@ private fun MainBrowser(
     )
 
     val bottomPad = if (!wide && model.currentSong != null) 168.dp else 96.dp
+    val activeArtist = model.activeArtist
+    val activePlaylist = model.activePlaylist
     when {
-      model.activeArtist != null -> ArtistDetailScreen(model, model.activeArtist!!, accent, bottomPad)
-      model.activePlaylist != null -> PlaylistDetailScreen(model, model.activePlaylist!!, accent, bottomPad)
+      activeArtist != null -> ArtistDetailScreen(model, activeArtist, accent, bottomPad)
+      activePlaylist != null -> PlaylistDetailScreen(model, activePlaylist, accent, bottomPad)
       model.activeTab == 0 -> HomeTab(model, accent, glassTint, bottomPad)
       else -> LibraryTab(model, accent, bottomPad)
     }
@@ -1655,13 +1668,15 @@ private fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPa
         horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         Text(greeting(), color = tc(Color.White), fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        if (model.account != null) {
+        val currentAccount = model.account
+        if (currentAccount != null) {
           IconButton(
             onClick = { model.settingsOpen = true },
             modifier = Modifier.size(34.dp).clip(CircleShape).background(tc(Color(0x1AFFFFFF)))
           ) {
-            if (model.account?.avatar != null) {
-              AsyncImage(model.account!!.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            val avatar = currentAccount.avatar
+            if (avatar != null) {
+              AsyncImage(avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
               Icon(Icons.Rounded.Settings, null, tint = tc(Color.White), modifier = Modifier.size(18.dp))
             }
@@ -2323,8 +2338,9 @@ private fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.com
             Icon(Icons.Rounded.Add, null, tint = tc(Color(0xFFECE8F3)), modifier = Modifier.size(15.dp))
             Text("新建", color = tc(Color(0xFFECE8F3)), fontSize = 13.sp, fontWeight = FontWeight.Medium)
           }
-          if (model.account?.avatar != null) {
-            AsyncImage(model.account!!.avatar, null, Modifier.size(34.dp).clip(CircleShape).clickable { model.settingsOpen = true }, contentScale = ContentScale.Crop)
+          val avatar = model.account?.avatar
+          if (avatar != null) {
+            AsyncImage(avatar, null, Modifier.size(34.dp).clip(CircleShape).clickable { model.settingsOpen = true }, contentScale = ContentScale.Crop)
           }
         }
       }

@@ -1,8 +1,16 @@
 package com.youtiaomusic.app
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import java.io.File
 import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,8 +36,59 @@ data class UserPrefs(
 class LocalStore(private val context: Context) {
   private val prefs = context.getSharedPreferences("youtiaomusic_store", Context.MODE_PRIVATE)
 
+  private fun secretKey(): SecretKey {
+    val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    val existing = ks.getKey(COOKIE_KEY_ALIAS, null) as? SecretKey
+    if (existing != null) return existing
+    val spec = KeyGenParameterSpec.Builder(
+      COOKIE_KEY_ALIAS,
+      KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+    )
+      .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+      .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+      .setKeySize(256)
+      .build()
+    return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+      init(spec)
+      generateKey()
+    }
+  }
+
+  private fun encryptCookie(plain: String): String? = runCatching {
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+    val iv = cipher.iv
+    val body = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+    val combined = ByteArray(iv.size + body.size)
+    System.arraycopy(iv, 0, combined, 0, iv.size)
+    System.arraycopy(body, 0, combined, iv.size, body.size)
+    Base64.encodeToString(combined, Base64.NO_WRAP)
+  }.getOrNull()
+
+  private fun decryptCookie(encoded: String): String = runCatching {
+    val raw = Base64.decode(encoded, Base64.NO_WRAP)
+    if (raw.size <= 12) return ""
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, raw, 0, 12))
+    String(cipher.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+  }.getOrDefault("")
+
+  private fun loadCookie(): String {
+    val enc = prefs.getString("cookie_enc", "").orEmpty()
+    if (enc.isNotEmpty()) {
+      if (prefs.contains("cookie")) prefs.edit().remove("cookie").apply()
+      return decryptCookie(enc)
+    }
+    val legacy = prefs.getString("cookie", "").orEmpty()
+    if (legacy.isNotEmpty()) {
+      saveCookie(legacy)
+      return legacy
+    }
+    return ""
+  }
+
   fun load(): UserPrefs {
-    val cookie = prefs.getString("cookie", "").orEmpty()
+    val cookie = loadCookie()
     val playQuality = AudioQuality.fromKey(prefs.getString("playQuality", null))
     val downloadQuality = AudioQuality.fromKey(prefs.getString("downloadQuality", AudioQuality.LOSSLESS.apiLevel))
     val lyricSource = LyricSourcePref.fromKey(prefs.getString("lyricSource", null))
@@ -48,7 +107,14 @@ class LocalStore(private val context: Context) {
     return UserPrefs(cookie, playQuality, downloadQuality, lyricSource, showTranslation, showRomanization, recent, liked, downloads, lastQueue, lastIdx, fadeSec, themeMode)
   }
 
-  fun saveCookie(value: String) { prefs.edit().putString("cookie", value).apply() }
+  fun saveCookie(value: String) {
+    if (value.isBlank()) {
+      prefs.edit().remove("cookie_enc").remove("cookie").apply()
+      return
+    }
+    val encrypted = encryptCookie(value) ?: return
+    prefs.edit().putString("cookie_enc", encrypted).remove("cookie").apply()
+  }
   fun savePlayQuality(q: AudioQuality) { prefs.edit().putString("playQuality", q.apiLevel).apply() }
   fun saveDownloadQuality(q: AudioQuality) { prefs.edit().putString("downloadQuality", q.apiLevel).apply() }
   fun saveLyricSource(s: LyricSourcePref) { prefs.edit().putString("lyricSource", s.key).apply() }
@@ -76,6 +142,7 @@ class LocalStore(private val context: Context) {
         else -> "mp3"
       }
       val outFile = File(dir, "${song.id}.$ext")
+      val tmpFile = File(dir, "${song.id}.$ext.part")
       val conn = URL(url).openConnection() as HttpsURLConnection
       try {
         conn.connectTimeout = 10_000
@@ -83,9 +150,19 @@ class LocalStore(private val context: Context) {
         conn.setRequestProperty("Referer", "https://music.163.com/")
         if (conn.responseCode != 200) throw IllegalStateException("HTTP ${conn.responseCode}")
         conn.inputStream.use { input ->
-          outFile.outputStream().use { output -> AudioTagger.copyTagged(input, output, ext, song) }
+          tmpFile.outputStream().use { output -> AudioTagger.copyTagged(input, output, ext, song) }
+        }
+        val expected = conn.contentLengthLong
+        if (tmpFile.length() == 0L || (expected > 0L && ext == "m4a" && tmpFile.length() != expected)) {
+          throw IllegalStateException("音频下载不完整")
+        }
+        if (outFile.exists()) outFile.delete()
+        if (!tmpFile.renameTo(outFile)) {
+          tmpFile.copyTo(outFile, overwrite = true)
+          tmpFile.delete()
         }
       } finally {
+        runCatching { if (tmpFile.exists()) tmpFile.delete() }
         conn.disconnect()
       }
       DownloadedItem(song, outFile.absolutePath, quality, outFile.length())
@@ -109,11 +186,22 @@ class LocalStore(private val context: Context) {
       put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, "$safeName.$ext")
       put(android.provider.MediaStore.Audio.Media.MIME_TYPE, mime)
       put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_MUSIC + "/YoutiaoMusic")
+      put(android.provider.MediaStore.Audio.Media.IS_PENDING, 1)
     }
     val resolver = context.contentResolver
     val uri = resolver.insert(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return false
-    resolver.openOutputStream(uri)?.use { out -> src.inputStream().use { AudioTagger.copyTagged(it, out, ext, item.song) } } ?: return false
-    true
+    try {
+      val stream = resolver.openOutputStream(uri) ?: throw IllegalStateException("无法打开导出流")
+      stream.use { out -> src.inputStream().use { AudioTagger.copyTagged(it, out, ext, item.song) } }
+      val done = android.content.ContentValues().apply {
+        put(android.provider.MediaStore.Audio.Media.IS_PENDING, 0)
+      }
+      resolver.update(uri, done, null, null)
+      true
+    } catch (t: Throwable) {
+      runCatching { resolver.delete(uri, null, null) }
+      throw t
+    }
   }.getOrDefault(false)
 
   private fun lyricCacheDir(): File = File(context.cacheDir, "lyrics_cache").apply { mkdirs() }
@@ -238,4 +326,8 @@ class LocalStore(private val context: Context) {
       else DownloadedItem(song, path, AudioQuality.fromKey(o.optString("quality")), o.optLong("sizeBytes"))
     }
   }.getOrDefault(emptyList())
+
+  companion object {
+    private const val COOKIE_KEY_ALIAS = "youtiaomusic_cookie_v1"
+  }
 }

@@ -1,7 +1,7 @@
 plugins {
   id("com.android.application") version "8.9.2"
-  id("org.jetbrains.kotlin.android") version "2.1.20"
-  id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
+  id("org.jetbrains.kotlin.android") version "2.4.20"
+  id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
 }
 
 android {
@@ -33,6 +33,6 @@ dependencies {
   implementation("androidx.media3:media3-exoplayer:1.6.1")
   implementation("androidx.media3:media3-session:1.6.1")
   implementation("io.coil-kt:coil-compose:2.7.0")
-  implementation("com.google.zxing:core:3.5.3")
+  implementation("com.google.zxing:core:3.5.4")
   testImplementation("junit:junit:4.13.2")
 }

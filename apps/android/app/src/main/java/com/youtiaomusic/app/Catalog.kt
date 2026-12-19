@@ -218,7 +218,8 @@ object Catalog {
     withCookie: Boolean = true,
     timeoutMs: Int = 12000,
     method: String = "GET",
-    formBody: String? = null
+    formBody: String? = null,
+    cookieOverride: String? = null
   ): HttpBox =
     withContext(Dispatchers.IO) {
       val conn = URL(fullUrl).openConnection() as HttpsURLConnection
@@ -230,8 +231,9 @@ object Catalog {
         if (isNetease) {
           conn.setRequestProperty("Referer", "https://music.163.com/")
           conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-          if (withCookie && sessionCookie.isNotEmpty()) {
-            conn.setRequestProperty("Cookie", "$sessionCookie; os=pc; appver=3.1.3.203419")
+          val effectiveCookie = cookieOverride ?: sessionCookie
+          if (withCookie && effectiveCookie.isNotEmpty()) {
+            conn.setRequestProperty("Cookie", "$effectiveCookie; os=pc; appver=3.1.3.203419")
           } else if (!withCookie && method == "POST") {
             conn.setRequestProperty("Cookie", "os=pc; appver=3.1.3.203419")
           }
@@ -256,8 +258,8 @@ object Catalog {
       }
     }
 
-  private suspend fun fetchApi(path: String): JSONObject =
-    JSONObject(fetchFull("https://music.163.com/api/$path", withCookie = true).body)
+  private suspend fun fetchApi(path: String, cookieOverride: String? = null): JSONObject =
+    JSONObject(fetchFull("https://music.163.com/api/$path", withCookie = true, cookieOverride = cookieOverride).body)
 
   fun formatTime(ms: Long): String {
     val safe = ms.coerceAtLeast(0L) / 1000L
@@ -383,19 +385,16 @@ object Catalog {
   suspend fun loginWithCookie(rawInput: String): CookieLoginResult {
     val normalized = normalizeAuthCookie(rawInput)
     if (normalized.isEmpty()) return CookieLoginResult(false, message = "未识别到有效的 MUSIC_U 凭证")
-    val previous = sessionCookie
+    val account = runCatching { fetchAccount(cookieOverride = normalized) }.getOrNull()
+      ?: return CookieLoginResult(false, message = "Cookie 已失效或无法验证账号")
     setSessionCookie(normalized)
-    val account = runCatching { fetchAccount() }.getOrNull()
-    if (account == null) {
-      setSessionCookie(previous)
-      return CookieLoginResult(false, message = "Cookie 已失效或无法验证账号")
-    }
     return CookieLoginResult(true, cookie = normalized, account = account)
   }
 
-  suspend fun fetchAccount(): AccountInfo? {
-    if (sessionCookie.isEmpty()) return null
-    val json = fetchApi("nuser/account/get?timestamp=${System.currentTimeMillis()}")
+  suspend fun fetchAccount(cookieOverride: String? = null): AccountInfo? {
+    val effectiveCookie = cookieOverride ?: sessionCookie
+    if (effectiveCookie.isEmpty()) return null
+    val json = fetchApi("nuser/account/get?timestamp=${System.currentTimeMillis()}", cookieOverride = effectiveCookie)
     val profile = json.optJSONObject("profile") ?: return null
     val id = profile.optLong("userId", 0L)
     if (id <= 0L) return null
