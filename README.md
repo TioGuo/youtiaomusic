@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/icon.png" width="88" height="88" alt="">
   <h1>油条音乐</h1>
-  <p>为 Windows 打造的第三方网易云音乐客户端</p>
+  <p>跨平台第三方网易云音乐客户端（Windows / macOS / Linux / 鸿蒙 / Android / iOS）</p>
   <p>
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/youtiaostudio-motion-dark.svg">
@@ -10,10 +10,20 @@
     </picture>
   </p>
   <p>
-    <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-3578CE?style=flat-square">
+    <img alt="Windows" src="https://img.shields.io/badge/Windows-3578CE?style=flat-square&amp;logo=windows&amp;logoColor=white">
+    <img alt="macOS" src="https://img.shields.io/badge/macOS-242938?style=flat-square&amp;logo=apple&amp;logoColor=white">
+    <img alt="Linux" src="https://img.shields.io/badge/Linux-242938?style=flat-square&amp;logo=linux&amp;logoColor=FCC624">
+    <img alt="HarmonyOS" src="https://img.shields.io/badge/HarmonyOS-0A59F7?style=flat-square&amp;logo=huawei&amp;logoColor=white">
+    <img alt="Android" src="https://img.shields.io/badge/Android-242938?style=flat-square&amp;logo=android&amp;logoColor=3DDC84">
+    <img alt="iOS" src="https://img.shields.io/badge/iOS-242938?style=flat-square&amp;logo=ios&amp;logoColor=white">
+  </p>
+  <p>
     <img alt="Electron" src="https://img.shields.io/badge/Electron-242938?style=flat-square&amp;logo=electron&amp;logoColor=9FEAF9">
-    <img alt="React" src="https://img.shields.io/badge/React-242938?style=flat-square&amp;logo=react">
-    <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-242938?style=flat-square&amp;logo=typescript">
+    <img alt="React" src="https://img.shields.io/badge/React-242938?style=flat-square&amp;logo=react&amp;logoColor=61DAFB">
+    <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-242938?style=flat-square&amp;logo=typescript&amp;logoColor=3178C6">
+    <img alt="ArkTS" src="https://img.shields.io/badge/ArkTS-242938?style=flat-square&amp;logoColor=white">
+    <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-242938?style=flat-square&amp;logo=kotlin&amp;logoColor=7F52FF">
+    <img alt="Swift" src="https://img.shields.io/badge/Swift-242938?style=flat-square&amp;logo=swift&amp;logoColor=F05138">
   </p>
   <p>
     <a href="#全屏歌词">全屏歌词</a>　·　<a href="#播放与下载">播放与下载</a>　·　<a href="#从源码运行">从源码运行</a>　·　<a href="AGENTS.md">贡献指南</a>
