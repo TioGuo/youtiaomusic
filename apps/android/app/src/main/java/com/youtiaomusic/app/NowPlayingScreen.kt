@@ -395,14 +395,25 @@ internal fun LandscapeNowPlayingContent(
 
         Column {
           if (model.mixing) Text("AutoMix", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-          Slider(
-            modifier = if (model.mixing) Modifier.shadow(12.dp, CircleShape, false, accent, accent) else Modifier,
-            value = shownPos.coerceIn(0f, model.durationMs.coerceAtLeast(1L).toFloat()),
-            onValueChange = { dragging = true; dragPos = it },
-            valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
-            onValueChangeFinished = { model.seekTo(dragPos.toLong()); dragging = false },
-            colors = SliderDefaults.colors(thumbColor = appColors().textPrimary, activeTrackColor = appColors().textPrimary, inactiveTrackColor = appColors().surfaceElevated)
-          )
+          Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (model.mixing) {
+              Box(
+                Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 10.dp)
+                  .height(4.dp)
+                  .shadow(14.dp, CircleShape, false, accent, accent)
+                  .background(accent.copy(alpha = 0.7f), CircleShape)
+              )
+            }
+            Slider(
+              value = shownPos.coerceIn(0f, model.durationMs.coerceAtLeast(1L).toFloat()),
+              onValueChange = { dragging = true; dragPos = it },
+              valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
+              onValueChangeFinished = { model.seekTo(dragPos.toLong()); dragging = false },
+              colors = SliderDefaults.colors(thumbColor = appColors().textPrimary, activeTrackColor = if (model.mixing) accent else appColors().textPrimary, inactiveTrackColor = appColors().surfaceElevated)
+            )
+          }
           Row(Modifier.fillMaxWidth()) {
             Text(Catalog.formatTime(shownPos.toLong()), color = appColors().textMuted, fontSize = 10.sp)
             Spacer(Modifier.weight(1f))
@@ -704,14 +715,25 @@ internal fun NowPlayingStage(
 
         Column {
           if (model.mixing) Text("AutoMix", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-          Slider(
-            modifier = if (model.mixing) Modifier.shadow(12.dp, CircleShape, false, accent, accent) else Modifier,
-            value = shownPos.coerceIn(0f, model.durationMs.coerceAtLeast(1L).toFloat()),
-            onValueChange = { dragging = true; dragPos = it },
-            valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
-            onValueChangeFinished = { model.seekTo(dragPos.toLong()); dragging = false },
-            colors = SliderDefaults.colors(thumbColor = appColors().textPrimary, activeTrackColor = accent, inactiveTrackColor = appColors().borderStrong)
-          )
+          Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (model.mixing) {
+              Box(
+                Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 10.dp)
+                  .height(4.dp)
+                  .shadow(14.dp, CircleShape, false, accent, accent)
+                  .background(accent.copy(alpha = 0.7f), CircleShape)
+              )
+            }
+            Slider(
+              value = shownPos.coerceIn(0f, model.durationMs.coerceAtLeast(1L).toFloat()),
+              onValueChange = { dragging = true; dragPos = it },
+              valueRange = 0f..model.durationMs.coerceAtLeast(1L).toFloat(),
+              onValueChangeFinished = { model.seekTo(dragPos.toLong()); dragging = false },
+              colors = SliderDefaults.colors(thumbColor = appColors().textPrimary, activeTrackColor = accent, inactiveTrackColor = appColors().borderStrong)
+            )
+          }
           Row(Modifier.fillMaxWidth()) {
             Text(Catalog.formatTime(shownPos.toLong()), color = appColors().textSecondary, fontSize = 11.sp)
             Spacer(Modifier.weight(1f))

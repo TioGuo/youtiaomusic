@@ -279,11 +279,6 @@ export struct NowPlayingStageView {
   @Prop actualQuality: AudioQuality = 'exhigh'
   @Prop heartbeatActive: boolean = false
   @Prop playMode: PlayMode = 'loop'
-  @Prop autoMix: boolean = false
-  @Prop mixWebReady: boolean = false
-  @Prop mixState: string = 'idle'
-  @Prop mixProgress: number = 0
-  @Prop mixStatusText: string = ''
   @Prop mixing: boolean = false
   @Prop seeking: boolean = false
   @Prop seekValue: number = 0
@@ -443,18 +438,34 @@ export struct NowPlayingStageView {
               if (this.mixing) {
                 Text('AutoMix').fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.accent)
               }
-              Slider({
-                value: this.seeking ? this.seekValue : this.elapsedMs,
-                min: 0,
-                max: Math.max(this.duration, 1),
-                style: SliderStyle.OutSet
-              })
-                .shadow({ radius: this.mixing ? 10 : 0, color: this.accent })
-                .trackColor(this.colors.surfaceElevated)
-                .selectedColor(this.colors.textPrimary)
-                .blockColor(this.colors.textPrimary)
-                .trackThickness(3)
-                .onChange((value: number, mode: SliderChangeMode) => { this.onSliderChange(value, mode) })
+              Stack({ alignContent: Alignment.Center }) {
+                if (this.mixing) {
+                  Row() {
+                    Row()
+                      .layoutWeight(1)
+                      .height(3)
+                      .borderRadius(2)
+                      .backgroundColor(this.accent)
+                      .shadow({ radius: 12, color: this.accent, offsetX: 0, offsetY: 0 })
+                  }
+                  .width('100%')
+                  .padding({ left: 10, right: 10 })
+                  .hitTestBehavior(HitTestMode.None)
+                  .transition(TransitionEffect.OPACITY.animation({ duration: 280, curve: Curve.EaseInOut }))
+                }
+                Slider({
+                  value: this.seeking ? this.seekValue : this.elapsedMs,
+                  min: 0,
+                  max: Math.max(this.duration, 1),
+                  style: SliderStyle.OutSet
+                })
+                  .trackColor(this.colors.surfaceElevated)
+                  .selectedColor(this.mixing ? this.accent : this.colors.textPrimary)
+                  .blockColor(this.colors.textPrimary)
+                  .trackThickness(3)
+                  .onChange((value: number, mode: SliderChangeMode) => { this.onSliderChange(value, mode) })
+              }
+              .width('100%')
               Row() {
                 Text(formatTime(this.seeking ? this.seekValue : this.elapsedMs)).fontSize(10).fontColor(this.colors.textMuted)
                 Blank()
@@ -862,51 +873,8 @@ export struct NowPlayingStageView {
                         .borderRadius(12)
                         .backgroundColor(this.colors.statusWarningBg)
                     }
-
-                    if (this.autoMix) {
-                      Row({ space: 5 }) {
-                        if (this.mixState === 'preparing') {
-                          LoadingProgress().width(11).height(11).color(this.accent)
-                        } else if (this.mixState === 'ready' || this.mixState === 'mixing' || this.mixWebReady) {
-                          SymbolGlyph($r('sys.symbol.checkmark_circle_fill_1'))
-                            .fontSize(11)
-                            .fontColor([this.mixState === 'ready' || this.mixState === 'mixing' ? this.colors.statusSuccess : this.accent])
-                        }
-                        Text(
-                          this.mixing
-                            ? 'AutoMix 混音中'
-                            : this.mixState === 'ready'
-                              ? 'AutoMix 已就位'
-                              : this.mixState === 'preparing'
-                                ? `AutoMix ${Math.round(this.mixProgress)}%`
-                                : this.mixWebReady
-                                  ? 'AutoMix 待命'
-                                  : 'AutoMix 初始化'
-                        )
-                          .fontSize(11)
-                          .fontWeight(FontWeight.Medium)
-                          .fontColor(
-                            this.mixState === 'ready' || this.mixState === 'mixing'
-                              ? this.colors.statusSuccess
-                              : this.accent
-                          )
-                      }
-                      .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-                      .borderRadius(12)
-                      .backgroundColor(this.colors.surfaceElevated)
-                      .alignItems(VerticalAlign.Center)
-                      .onClick(() => { this.onOpenSettings() })
-                    }
                   }
                   .width('100%')
-
-                  if (this.autoMix && this.mixState === 'preparing') {
-                    Progress({ value: Math.max(4, Math.min(99, this.mixProgress)), total: 100, type: ProgressType.Linear })
-                      .width('100%')
-                      .height(3)
-                      .color(this.accent)
-                      .backgroundColor(this.colors.surfaceCard)
-                  }
 
                   Column({ space: 3 }) {
                     Text(this.lyricPreview)
@@ -1089,18 +1057,34 @@ export struct NowPlayingStageView {
               if (this.mixing) {
                 Text('AutoMix').fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.accent)
               }
-              Slider({
-                value: this.seeking ? this.seekValue : this.elapsedMs,
-                min: 0,
-                max: Math.max(this.duration, 1),
-                style: SliderStyle.OutSet
-              })
-                .shadow({ radius: this.mixing ? 10 : 0, color: this.accent })
-                .trackColor(this.colors.borderStrong)
-                .selectedColor(this.accent)
-                .blockColor(this.colors.textPrimary)
-                .trackThickness(4)
-                .onChange((value: number, mode: SliderChangeMode) => { this.onSliderChange(value, mode) })
+              Stack({ alignContent: Alignment.Center }) {
+                if (this.mixing) {
+                  Row() {
+                    Row()
+                      .layoutWeight(1)
+                      .height(4)
+                      .borderRadius(2)
+                      .backgroundColor(this.accent)
+                      .shadow({ radius: 14, color: this.accent, offsetX: 0, offsetY: 0 })
+                  }
+                  .width('100%')
+                  .padding({ left: 10, right: 10 })
+                  .hitTestBehavior(HitTestMode.None)
+                  .transition(TransitionEffect.OPACITY.animation({ duration: 280, curve: Curve.EaseInOut }))
+                }
+                Slider({
+                  value: this.seeking ? this.seekValue : this.elapsedMs,
+                  min: 0,
+                  max: Math.max(this.duration, 1),
+                  style: SliderStyle.OutSet
+                })
+                  .trackColor(this.colors.borderStrong)
+                  .selectedColor(this.accent)
+                  .blockColor(this.colors.textPrimary)
+                  .trackThickness(4)
+                  .onChange((value: number, mode: SliderChangeMode) => { this.onSliderChange(value, mode) })
+              }
+              .width('100%')
 
               Row() {
                 Text(formatTime(this.seeking ? this.seekValue : this.elapsedMs)).fontSize(11).fontColor(this.colors.textSecondary)
