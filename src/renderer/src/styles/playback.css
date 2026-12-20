@@ -292,7 +292,9 @@
     z-index: 2;
     inset: 0;
     overflow: hidden;
-    background: radial-gradient(ellipse at 23% 30%, var(--selected), var(--surface) 58%, var(--background));
+    background:
+      radial-gradient(ellipse at 23% 30%, var(--selected), var(--surface) 58%, var(--background)),
+      var(--background);
     pointer-events: none;
   }
   .lyrics-backdrop > .cover {
