@@ -65,6 +65,14 @@ struct NowPlayingStage: View {
         .presentationDetents([.height(340)])
         .presentationDragIndicator(.visible)
     }
+    .sheet(isPresented: Binding(
+      get: { !isSplitPane && model.syncOpen },
+      set: { if !$0 { model.syncOpen = false } }
+    )) {
+      SyncDeviceSheet(model: model)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
   }
 
   @ViewBuilder
@@ -174,6 +182,24 @@ struct NowPlayingStage: View {
               .frame(width: 34, height: 34)
           }
           Spacer()
+          let remoteActive = model.syncRole == "client" && model.syncConnected
+          let syncActive = remoteActive || !model.syncPeers.isEmpty
+          Button { model.openSyncSheet() } label: {
+            HStack(spacing: 5) {
+              Image(systemName: "hifispeaker.2.fill")
+                .font(.footnote)
+                .foregroundStyle(syncActive ? .green : AppTheme.textSecondary)
+              if remoteActive {
+                Text(model.syncHostName.isEmpty ? "其他设备" : model.syncHostName)
+                  .font(.caption2.bold())
+                  .foregroundStyle(.green)
+                  .lineLimit(1)
+              }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(remoteActive ? Color.adaptiveInk.opacity(0.12) : Color.clear, in: Capsule())
+          }
         }
 
         Spacer(minLength: 0)
@@ -341,7 +367,14 @@ struct NowPlayingStage: View {
         .padding(4)
         .background(.ultraThinMaterial, in: Capsule())
         Spacer()
-        Spacer().frame(width: 38)
+        let syncActive = (model.syncRole == "client" && model.syncConnected) || !model.syncPeers.isEmpty
+        Button { model.openSyncSheet() } label: {
+          Image(systemName: "hifispeaker.2.fill")
+            .font(.subheadline)
+            .foregroundStyle(syncActive ? .green : Color.adaptiveInk)
+            .frame(width: 38, height: 38)
+            .background(.ultraThinMaterial, in: Circle())
+        }
       }
 
       if let song = model.selected {
@@ -403,6 +436,20 @@ struct NowPlayingStage: View {
                   .padding(.horizontal, 10)
                   .padding(.vertical, 4)
                   .background(Color.adaptiveInk.opacity(0.14), in: Capsule())
+              }
+              if model.syncRole == "client" && model.syncConnected {
+                Button { model.openSyncSheet() } label: {
+                  HStack(spacing: 4) {
+                    Image(systemName: "hifispeaker.2.fill").font(.caption2)
+                    Text("正在 \(model.syncHostName.isEmpty ? "其他设备" : model.syncHostName) 播放 ▾")
+                      .font(.caption2.bold())
+                      .lineLimit(1)
+                  }
+                  .foregroundStyle(.green)
+                  .padding(.horizontal, 9)
+                  .padding(.vertical, 4)
+                  .background(Color.green.opacity(0.16), in: Capsule())
+                }
               }
               if model.isTrialStream {
                 Text("试听片段")

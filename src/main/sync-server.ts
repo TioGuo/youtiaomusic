@@ -504,6 +504,8 @@ export class SyncManager {
         platform,
         listenTogether: msg.listenTogether === true,
         rttMs: client.peer.rttMs,
+        hostUrl: typeof msg.hostUrl === 'string' ? msg.hostUrl : '',
+        quickToken: typeof msg.quickToken === 'string' ? normalizeSyncRoomCode(msg.quickToken) : '',
       }
       this.sendWelcome(client)
       this.emitStatus()
@@ -517,6 +519,19 @@ export class SyncManager {
       sendWsText(client, JSON.stringify({ type: 'pong', clientSentMs, serverNowMs: Date.now() }))
     } else if (type === 'cmd' && typeof msg.action === 'string') {
       const cmd = msg as unknown as SyncCommand
+      if (cmd.action === 'followHost' && typeof cmd.hostUrl === 'string' && cmd.hostUrl) {
+        const redirectMsg = JSON.stringify({
+          type: 'redirect',
+          hostUrl: cmd.hostUrl,
+          quickToken: typeof cmd.quickToken === 'string' ? cmd.quickToken : '',
+          hostName: typeof cmd.hostName === 'string' ? cmd.hostName : '',
+        })
+        for (const other of this.clients.values()) {
+          if (other.id !== client.id) sendWsText(other, redirectMsg)
+        }
+        this.onCommand(cmd, client.peer)
+        return
+      }
       if (this.status.role === 'client' && (cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')) {
         this.stopClientOnly()
       }
@@ -711,6 +726,8 @@ export class SyncManager {
         name: opts.clientName,
         platform: 'desktop',
         listenTogether: this.status.listenTogether,
+        hostUrl: this.localHostInfo?.hostUrl ?? '',
+        quickToken: this.localHostInfo?.allowLanQuickJoin ? (this.localHostInfo.roomCode ?? '') : '',
       }))
       ws.send(JSON.stringify({ type: 'ping', clientSentMs: Date.now() }))
       if (opts.initialCommand) {
@@ -751,6 +768,16 @@ export class SyncManager {
         } else if (msg.type === 'peers' && Array.isArray(msg.peers)) {
           this.status = { ...this.status, peers: msg.peers as SyncPeer[] }
           this.emitStatus()
+        } else if (msg.type === 'redirect' && typeof msg.hostUrl === 'string' && msg.hostUrl) {
+          const nextUrl = msg.hostUrl
+          const nextToken = typeof msg.quickToken === 'string' ? msg.quickToken : ''
+          if (nextUrl !== this.localHostInfo?.hostUrl) {
+            this.joinRoom({
+              target: nextUrl,
+              roomCode: nextToken,
+              listenTogether: this.status.listenTogether,
+            })
+          }
         } else if (msg.type === 'pong') {
           const sent = typeof msg.clientSentMs === 'number' ? msg.clientSentMs : 0
           const serverNow = typeof msg.serverNowMs === 'number' ? msg.serverNowMs : 0

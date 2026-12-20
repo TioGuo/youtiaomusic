@@ -1,0 +1,118 @@
+package com.youtiaomusic.app
+
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SyncEngineTest {
+  @Test
+  fun parseAndFormatShareLinksAndEstimatePosition() {
+    val link = SyncProtocol.formatShareLink("ws://192.168.1.9:41826/sync", "482913", "Studio-PC")
+    val parsed = SyncProtocol.parseTarget(link)
+    assertNotNull(parsed)
+    assertEquals("ws://192.168.1.9:41826/sync", parsed?.wsUrl)
+    assertEquals("482913", parsed?.token)
+
+    val state = SyncRoomStateDto(
+      revision = 1,
+      hostId = "h1",
+      hostName = "PC",
+      playing = true,
+      track = SyncTrackDto("1", "Song", "Artist", "Album", null, 200_000L),
+      queue = emptyList(),
+      currentIndex = 0,
+      positionMs = 10_000L,
+      positionAtMs = 1_000_000L,
+      playMode = PlayMode.LOOP,
+      heartbeat = true,
+      quality = AudioQuality.LOSSLESS,
+      volume = 0.8f
+    )
+    assertEquals(12_600L, SyncProtocol.estimatePositionMs(state, 1_002_500L, 100L))
+    assertEquals(10_000L, SyncProtocol.estimatePositionMs(state.copy(playing = false), 1_005_000L, 0L))
+  }
+
+  @Test
+  fun hostAndClientExchangeStateTransferQualityAndHeartbeat() {
+    val receivedCmds = mutableListOf<SyncCommandDto>()
+    val cmdLatch = CountDownLatch(3)
+    val host = AndroidSyncHost(
+      onPeersChanged = {},
+      onCommand = { cmd, _ ->
+        synchronized(receivedCmds) { receivedCmds.add(cmd) }
+        cmdLatch.countDown()
+      }
+    )
+    val client = AndroidSyncClient()
+    try {
+      val info = host.start("Android-Host", "654321", "", true, preferredPort = 0)
+      assertTrue(info.port > 0)
+      val stateLatch = CountDownLatch(1)
+      val lastState = AtomicReference<SyncRoomStateDto?>()
+
+      host.publishState(
+        SyncRoomStateDto(
+          revision = 1,
+          hostId = host.hostId,
+          hostName = "Android-Host",
+          playing = true,
+          track = SyncTrackDto("42", "Midnight", "Band", "LP", null, 180_000L),
+          queue = listOf(SyncTrackDto("42", "Midnight", "Band", "LP", null, 180_000L)),
+          currentIndex = 0,
+          positionMs = 15_000L,
+          positionAtMs = System.currentTimeMillis(),
+          playMode = PlayMode.LOOP,
+          heartbeat = true,
+          quality = AudioQuality.HIRES,
+          volume = 1f
+        )
+      )
+
+      val initCmd = SyncCommandDto(
+        action = "playTracks",
+        positionMs = 33_000L,
+        index = 0,
+        mode = PlayMode.LOOP,
+        tracks = listOf(SyncTrackDto("77", "Handoff", "A", "B", null, 200_000L))
+      )
+      val ok = client.connect(
+        "ws://127.0.0.1:${info.port}/sync",
+        "654321",
+        "Test-Client",
+        false,
+        object : AndroidSyncClientListener {
+          override fun onConnected(hostName: String) {}
+          override fun onDisconnected(reason: String, reconnecting: Boolean) {}
+          override fun onState(state: SyncRoomStateDto, clockOffsetMs: Long) {
+            lastState.set(state)
+            stateLatch.countDown()
+          }
+          override fun onMetrics(clockOffsetMs: Long, rttMs: Long) {}
+        },
+        initialCmd = initCmd
+      )
+      assertTrue(ok)
+      assertTrue(stateLatch.await(4, TimeUnit.SECONDS))
+      assertEquals("Midnight", lastState.get()?.track?.title)
+      assertEquals(true, lastState.get()?.heartbeat)
+      assertEquals(AudioQuality.HIRES, lastState.get()?.quality)
+
+      client.sendCommand(SyncCommandDto("setQuality", quality = AudioQuality.LOSSLESS))
+      client.sendCommand(SyncCommandDto("setHeartbeat", heartbeat = false))
+      assertTrue(cmdLatch.await(4, TimeUnit.SECONDS))
+      synchronized(receivedCmds) {
+        assertEquals("playTracks", receivedCmds[0].action)
+        assertEquals(33_000L, receivedCmds[0].positionMs)
+        assertTrue(receivedCmds.any { it.action == "setQuality" && it.quality == AudioQuality.LOSSLESS })
+        assertTrue(receivedCmds.any { it.action == "setHeartbeat" && it.heartbeat == false })
+      }
+    } finally {
+      client.dispose()
+      host.dispose()
+    }
+  }
+}

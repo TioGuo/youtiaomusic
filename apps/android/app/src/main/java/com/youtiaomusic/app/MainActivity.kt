@@ -151,8 +151,9 @@ fun YoutiaoApp(model: MusicModel = viewModel()) {
       val isLandscapePhone = maxWidth > maxHeight && maxHeight < 520.dp
       val wide = maxWidth >= 700.dp && maxHeight >= 520.dp
 
-      BackHandler(enabled = model.qualitySheetOpen || model.playlistPickerSong != null || model.playlistPickerBatch.isNotEmpty() || model.qrOpen || model.settingsOpen || model.queueSheetOpen || (!wide && model.expanded) || model.activeArtist != null || model.activePlaylist != null || (model.activeTab == 0 && model.query.isNotBlank()) || model.activeTab != 0) {
+      BackHandler(enabled = model.syncOpen || model.qualitySheetOpen || model.playlistPickerSong != null || model.playlistPickerBatch.isNotEmpty() || model.qrOpen || model.settingsOpen || model.queueSheetOpen || (!wide && model.expanded) || model.activeArtist != null || model.activePlaylist != null || (model.activeTab == 0 && model.query.isNotBlank()) || model.activeTab != 0) {
         when {
+          model.syncOpen -> model.syncOpen = false
           model.qualitySheetOpen -> model.qualitySheetOpen = false
           model.playlistPickerSong != null || model.playlistPickerBatch.isNotEmpty() -> {
             model.playlistPickerSong = null
@@ -195,6 +196,7 @@ fun YoutiaoApp(model: MusicModel = viewModel()) {
       }
 
       if (model.settingsOpen) SettingsDialog(model, accent, dockTint)
+      if (model.syncOpen) SyncDeviceDialog(model, accent, dockTint)
       if (model.qrOpen) QrLoginDialog(model, accent, dockTint)
       if (model.createPlaylistOpen) CreatePlaylistDialog(model, accent, dockTint)
       if (model.qualitySheetOpen) QualityPickerDialog(model, accent, dockTint)

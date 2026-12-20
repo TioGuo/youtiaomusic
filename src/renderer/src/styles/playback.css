@@ -966,17 +966,31 @@
     font-weight: 600;
   }
   .sync-device-row:hover .sync-switch-hint { background: var(--accent); color: var(--ink); }
-  .device-connect-toggle { gap: 5px; width: auto; padding: 0 7px; border-radius: 999px; }
+  .device-connect-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: auto;
+    min-width: 34px;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .device-connect-toggle svg { flex-shrink: 0; }
   .device-connect-toggle.is-remote {
+    padding: 0 10px;
     color: #3dd68c;
     background: rgba(61, 214, 140, 0.14);
   }
   .device-connect-label {
-    max-width: 92px;
+    max-width: 96px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 11px;
+    line-height: 1;
     font-weight: 620;
   }
 }

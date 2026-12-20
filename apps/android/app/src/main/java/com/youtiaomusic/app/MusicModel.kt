@@ -1,8 +1,12 @@
 package com.youtiaomusic.app
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.webkit.CookieManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -264,6 +268,39 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var playbackSpeed by mutableFloatStateOf(1f)
   var themeMode by mutableStateOf("system")
 
+  // Multi-device Sync (Spotify-Connect style)
+  var syncOpen by mutableStateOf(false)
+  var syncRole by mutableStateOf("off")
+  var syncLocalHostReady by mutableStateOf(false)
+  var syncConnected by mutableStateOf(false)
+  var syncConnecting by mutableStateOf(false)
+  var syncHostName by mutableStateOf("")
+  var syncActiveRemoteUrl by mutableStateOf("")
+  var syncHostUrl by mutableStateOf("")
+  var syncHostRoomCode by mutableStateOf(SyncProtocol.generateCode())
+  var syncHostShareLink by mutableStateOf("")
+  var syncHostRelayInput by mutableStateOf("")
+  var syncHostAllowLanQuick by mutableStateOf(true)
+  var syncPeers by mutableStateOf<List<SyncPeerDto>>(emptyList())
+  var syncDiscovered by mutableStateOf<List<SyncDiscoveredHostDto>>(emptyList())
+  var syncTargetInput by mutableStateOf("")
+  var syncCodeInput by mutableStateOf("")
+  var syncListenTogether by mutableStateOf(false)
+  var syncRttMs by mutableLongStateOf(0L)
+  var syncError by mutableStateOf("")
+  var syncRemoteState by mutableStateOf<SyncRoomStateDto?>(null)
+
+  private var syncHostRevision = 0
+  private var syncClockOffsetMs = 0L
+  private var syncApplyingRemote = false
+  private var syncDriftTicks = 0
+  private var syncHostHeartbeatJob: Job? = null
+  private val syncClient = AndroidSyncClient()
+  private val syncHost = AndroidSyncHost(
+    onPeersChanged = { peers -> viewModelScope.launch { syncPeers = peers } },
+    onCommand = { cmd, peer -> viewModelScope.launch { handleSyncHostCommand(cmd, peer) } }
+  )
+
   private var playJob: Job? = null
   private var lyricJob: Job? = null
   private var themeJob: Job? = null
@@ -314,27 +351,59 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }, app.mainExecutor)
 
     loadHome()
+    syncClient.setSelfHost(syncHost.hostId) { syncHost.sendBeaconNow() }
+    syncClient.startDiscovery { hosts -> viewModelScope.launch { syncDiscovered = hosts } }
+    startSyncHost(silent = true)
+
     viewModelScope.launch {
       while (true) {
-        val ctrl = controller
-        if (ctrl != null && currentSong != null) {
-          playing = ctrl.isPlaying
-          elapsedMs = ctrl.currentPosition.coerceAtLeast(0L)
-          if (ctrl.duration > 0L) durationMs = ctrl.duration
-          if (!tickMix(ctrl) && fadeWindow > 0 && playing && fadeJob?.isActive != true && durationMs > fadeWindow * 2000L) {
-            val remaining = durationMs - elapsedMs
-            val windowMs = fadeWindow * 1000L
-            if (remaining in 1L..windowMs) {
-              ctrl.volume = (remaining.toFloat() / windowMs).coerceIn(0.04f, 1f)
+        if (syncRole == "client" && syncConnected) {
+          val state = syncRemoteState
+          if (state != null) {
+            val liveMs = SyncProtocol.estimatePositionMs(state, System.currentTimeMillis(), syncClockOffsetMs)
+            if (!syncListenTogether) {
+              elapsedMs = liveMs
+            } else {
+              val ctrl = controller
+              if (ctrl != null && currentSong != null) {
+                playing = ctrl.isPlaying
+                elapsedMs = ctrl.currentPosition.coerceAtLeast(0L)
+                if (ctrl.duration > 0L) durationMs = ctrl.duration
+                syncDriftTicks++
+                if (syncDriftTicks % 8 == 0 && state.playing && ctrl.isPlaying) {
+                  val diff = liveMs - elapsedMs
+                  val absDiff = kotlin.math.abs(diff)
+                  if (absDiff > 650L) ctrl.seekTo(liveMs)
+                  else if (absDiff > 200L) ctrl.setPlaybackSpeed(playbackSpeed * if (diff > 0) 1.04f else 0.96f)
+                  else ctrl.setPlaybackSpeed(playbackSpeed)
+                }
+              }
+            }
+          }
+        } else {
+          val ctrl = controller
+          if (ctrl != null && currentSong != null) {
+            playing = ctrl.isPlaying
+            elapsedMs = ctrl.currentPosition.coerceAtLeast(0L)
+            if (ctrl.duration > 0L) durationMs = ctrl.duration
+            if (!tickMix(ctrl) && fadeWindow > 0 && playing && fadeJob?.isActive != true && durationMs > fadeWindow * 2000L) {
+              val remaining = durationMs - elapsedMs
+              val windowMs = fadeWindow * 1000L
+              if (remaining in 1L..windowMs) {
+                ctrl.volume = (remaining.toFloat() / windowMs).coerceIn(0.04f, 1f)
+              }
             }
           }
         }
-        delay(if (deck != null || playing && lyricsSynced && (expanded || lyricsMode)) 16L else 220L)
+        delay(if (deck != null || playing && lyricsSynced && (expanded || lyricsMode)) 16L else 200L)
       }
     }
   }
 
   override fun onCleared() {
+    syncHostHeartbeatJob?.cancel()
+    syncClient.dispose()
+    syncHost.dispose()
     cancelMix()
     controller?.removeListener(this)
     MediaController.releaseFuture(connection)
@@ -363,8 +432,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   override fun onIsPlayingChanged(isPlaying: Boolean) {
     if (!isPlaying && controller?.playbackState != Player.STATE_ENDED && deck != null) cancelMix()
-    playing = isPlaying
+    if (!isSyncClientActive() || syncListenTogether) {
+      playing = isPlaying
+    }
     if (isPlaying) consecutiveFailures = 0
+    publishSyncHostState()
   }
 
   override fun onPlayerError(error: PlaybackException) {
@@ -579,6 +651,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   fun startHeartbeat() {
+    if (isSyncClientActive()) {
+      val next = !heartbeatActive
+      syncClient.sendCommand(SyncCommandDto("setHeartbeat", heartbeat = next))
+      showBanner(if (next) "已请求主设备开启心动模式" else "已请求主设备退出心动模式")
+      return
+    }
     val acc = account
     if (acc == null) {
       showBanner("请先登录以使用心动模式")
@@ -613,6 +691,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         heartbeatActive = true
         playMode = PlayMode.LOOP
         playFromList(tracks, 0, shuffleStart = false, keepHeartbeat = true)
+        publishSyncHostState()
         showBanner("心动模式已开启 · ${tracks.size} 首")
       }
     }
@@ -1131,7 +1210,400 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     showBanner("已删除本地下载")
   }
 
+  // --- Multi-Device Sync (Spotify-Connect style) ---
+
+  fun isSyncClientActive(): Boolean = syncRole == "client" && syncConnected && !syncApplyingRemote
+
+  fun openSyncSheet() {
+    syncOpen = true
+    syncError = ""
+    syncClient.startDiscovery { hosts -> viewModelScope.launch { syncDiscovered = hosts } }
+  }
+
+  fun refreshSyncDiscovery() {
+    syncClient.sendProbe()
+  }
+
+  fun copySyncShareLink() {
+    if (syncHostShareLink.isEmpty()) return
+    runCatching {
+      val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+      cm.setPrimaryClip(ClipData.newPlainText("youtiao-sync", syncHostShareLink))
+      showBanner("已复制配对口令")
+    }
+  }
+
+  fun publishSyncHostState(overridePosMs: Long? = null) {
+    if (!syncHost.isRunning() || syncRole == "client") return
+    val curIdx = currentIndex
+    val windowStart = (curIdx - 15).coerceAtLeast(0)
+    val slice = queue.drop(windowStart).take(80).mapIndexed { i, s ->
+      val fallback = if (windowStart + i == curIdx && durationMs > 1L) durationMs else 0L
+      SyncProtocol.songToSync(s, fallback)
+    }
+    val mappedIdx = if (curIdx >= 0) (curIdx - windowStart).coerceAtLeast(0) else -1
+    val curTrack = currentSong?.let { SyncProtocol.songToSync(it, if (durationMs > 1L) durationMs else 0L) }
+    val posMs = overridePosMs ?: controller?.currentPosition?.coerceAtLeast(0L) ?: elapsedMs
+    val snapshot = SyncRoomStateDto(
+      revision = ++syncHostRevision,
+      hostId = syncHost.hostId,
+      hostName = syncHostName.ifBlank { Build.MODEL ?: "Android 手机" },
+      playing = playing,
+      track = curTrack,
+      queue = slice,
+      currentIndex = mappedIdx,
+      positionMs = posMs.coerceAtLeast(0L),
+      positionAtMs = System.currentTimeMillis(),
+      playMode = playMode,
+      heartbeat = heartbeatActive,
+      quality = actualQuality,
+      volume = controller?.volume ?: 1f
+    )
+    syncHost.publishState(snapshot)
+  }
+
+  private fun handleSyncHostCommand(cmd: SyncCommandDto, peer: SyncPeerDto) {
+    if (!syncHost.isRunning()) return
+    if (syncRole == "client" && (cmd.action == "playTracks" || cmd.action == "play" || cmd.action == "playIndex")) {
+      disconnectSyncClientOnly(silent = true)
+    }
+    when (cmd.action) {
+      "play" -> if (!playing) togglePlay()
+      "pause" -> if (playing) togglePlay()
+      "toggle" -> togglePlay()
+      "next" -> stepTrack(1)
+      "prev" -> stepTrack(-1)
+      "seek" -> cmd.positionMs?.let { pos ->
+        seekTo(pos)
+        publishSyncHostState(pos)
+      }
+      "playIndex" -> cmd.index?.let { idx -> if (idx in queue.indices) playAt(idx) }
+      "playTracks" -> {
+        val list = cmd.tracks?.map { SyncProtocol.syncToSong(it) }.orEmpty()
+        if (list.isNotEmpty()) {
+          val idx = (cmd.index ?: 0).coerceIn(0, list.lastIndex)
+          val resumeMs = (cmd.positionMs ?: 0L).coerceAtLeast(0L)
+          heartbeatActive = false
+          cmd.mode?.let { playMode = it }
+          queue = list
+          playAt(idx, resumeMs = resumeMs)
+          showBanner("已切换至本机播放 · 来自 ${peer.name}")
+        }
+      }
+      "enqueue" -> cmd.track?.let { enqueueNext(SyncProtocol.syncToSong(it)) }
+      "setMode" -> cmd.mode?.let { m ->
+        heartbeatActive = false
+        cancelMix()
+        playMode = m
+        publishSyncHostState()
+      }
+      "setQuality" -> cmd.quality?.let { q -> updatePlayQuality(q) }
+      "setHeartbeat" -> {
+        if (cmd.heartbeat == true) startHeartbeat()
+        else {
+          heartbeatActive = false
+          publishSyncHostState()
+        }
+      }
+      "setVolume" -> cmd.volume?.let { v -> controller?.volume = v.coerceIn(0f, 1f) }
+      "followHost" -> {
+        val nextUrl = cmd.hostUrl.orEmpty()
+        if (nextUrl.isNotEmpty() && nextUrl != syncHostUrl) {
+          controller?.pause()
+          syncTargetInput = nextUrl
+          syncCodeInput = cmd.quickToken.orEmpty()
+          if (!cmd.hostName.isNullOrBlank()) syncHostName = cmd.hostName
+          connectSync()
+        }
+      }
+    }
+  }
+
+  fun startSyncHost(silent: Boolean = false) {
+    syncError = ""
+    val label = account?.nickname?.let { "${it}的手机" } ?: (Build.MODEL ?: "Android 手机")
+    viewModelScope.launch(Dispatchers.IO) {
+      val info = runCatching {
+        syncHost.start(label, syncHostRoomCode, syncHostRelayInput, syncHostAllowLanQuick)
+      }.getOrNull()
+      withContext(Dispatchers.Main) {
+        if (info == null) {
+          syncLocalHostReady = false
+          if (!silent) syncError = "开启本机发现失败，请确认已连接 Wi-Fi"
+          return@withContext
+        }
+        syncLocalHostReady = true
+        if (syncRole != "client") {
+          syncRole = "host"
+          syncConnected = true
+          syncConnecting = false
+          syncHostName = info.hostName
+        }
+        syncHostUrl = info.hostUrl
+        syncHostRoomCode = info.roomCode
+        syncHostShareLink = info.shareLink
+        syncClient.setSelfAdvertise(info.hostUrl, if (syncHostAllowLanQuick) info.roomCode else "")
+        syncPeers = emptyList()
+        syncHostHeartbeatJob?.cancel()
+        syncHostHeartbeatJob = viewModelScope.launch {
+          while (syncHost.isRunning()) {
+            publishSyncHostState()
+            delay(1500L)
+          }
+        }
+        if (!silent) showBanner("已开启附近设备发现")
+      }
+    }
+  }
+
+  fun stopSyncHost(silent: Boolean = false) {
+    syncHostHeartbeatJob?.cancel()
+    syncHostHeartbeatJob = null
+    syncHost.stop()
+    syncLocalHostReady = false
+    syncClient.setSelfAdvertise("", "")
+    syncPeers = emptyList()
+    if (syncRole == "host") {
+      syncRole = "off"
+      syncConnected = false
+    }
+    if (!silent) showBanner("已关闭附近设备发现")
+  }
+
+  fun disconnectSyncClientOnly(silent: Boolean = false) {
+    val wasListening = syncListenTogether
+    syncClient.disconnect()
+    syncRole = if (syncHost.isRunning()) "host" else "off"
+    syncConnected = syncHost.isRunning()
+    syncConnecting = false
+    syncListenTogether = false
+    syncRemoteState = null
+    syncActiveRemoteUrl = ""
+    if (wasListening) controller?.pause()
+    if (!silent) showBanner("已断开远端设备连接")
+  }
+
+  fun switchToDevice(host: SyncDiscoveredHostDto) {
+    if (syncRole == "client" && syncActiveRemoteUrl == host.wsUrl) {
+      syncOpen = false
+      return
+    }
+    syncTargetInput = host.wsUrl
+    syncHostName = host.hostName
+    if (host.quickToken.isEmpty()) {
+      syncCodeInput = ""
+      showBanner("已填入 ${host.hostName}，请在下方输入 6 位配对码")
+      return
+    }
+    var initCmd: SyncCommandDto? = null
+    val remote = syncRemoteState
+    if (syncRole == "client" && syncConnected && remote?.track != null && remote.playing) {
+      val liveMs = SyncProtocol.estimatePositionMs(remote, System.currentTimeMillis(), syncClockOffsetMs)
+      val list = (if (remote.queue.isNotEmpty()) remote.queue else listOf(remote.track)).take(60)
+      val idx = remote.currentIndex.coerceIn(0, list.lastIndex)
+      initCmd = SyncCommandDto("playTracks", positionMs = liveMs, index = idx, mode = remote.playMode, tracks = list)
+      syncClient.sendCommand(SyncCommandDto("pause"))
+    } else if (!isSyncClientActive() && currentSong != null && playing) {
+      val curIdx = currentIndex
+      val start = (curIdx - 15).coerceAtLeast(0)
+      val slice = queue.drop(start).take(60).mapIndexed { i, s ->
+        val fallback = if (start + i == curIdx && durationMs > 1L) durationMs else 0L
+        SyncProtocol.songToSync(s, fallback)
+      }.ifEmpty { listOf(SyncProtocol.songToSync(currentSong!!, durationMs)) }
+      val mappedIdx = if (curIdx >= 0) (curIdx - start).coerceIn(0, slice.lastIndex) else 0
+      val curPosMs = controller?.currentPosition?.coerceAtLeast(0L) ?: elapsedMs
+      initCmd = SyncCommandDto("playTracks", positionMs = curPosMs, index = mappedIdx, mode = playMode, tracks = slice)
+      controller?.pause()
+    }
+    syncCodeInput = host.quickToken
+    syncOpen = false
+    connectSync(initCmd)
+  }
+
+  fun connectSync(initialCmd: SyncCommandDto? = null) {
+    val raw = syncTargetInput.trim()
+    if (raw.isEmpty()) {
+      syncError = "请输入局域网地址、中继地址或粘贴配对口令"
+      return
+    }
+    syncError = ""
+    syncRole = "client"
+    syncConnecting = true
+    syncActiveRemoteUrl = raw
+    val label = account?.nickname?.let { "${it}的 Android" } ?: (Build.MODEL ?: "Android 手机")
+    val ok = syncClient.connect(raw, syncCodeInput, label, syncListenTogether, object : AndroidSyncClientListener {
+      override fun onConnected(hostName: String) {
+        viewModelScope.launch {
+          syncRole = "client"
+          syncConnected = true
+          syncConnecting = false
+          heartbeatActive = false
+          if (hostName.isNotEmpty()) syncHostName = hostName
+          syncError = ""
+          if (!syncListenTogether) controller?.pause()
+          showBanner("已切换至 ${syncHostName.ifBlank { "主设备" }} 播放")
+        }
+      }
+
+      override fun onDisconnected(reason: String, reconnecting: Boolean) {
+        viewModelScope.launch {
+          syncConnected = if (reconnecting) false else syncHost.isRunning()
+          syncConnecting = reconnecting
+          syncError = reason
+          if (!reconnecting) {
+            syncRole = if (syncHost.isRunning()) "host" else "off"
+            syncActiveRemoteUrl = ""
+          }
+        }
+      }
+
+      override fun onState(state: SyncRoomStateDto, clockOffsetMs: Long) {
+        viewModelScope.launch { applyRemoteSyncState(state, clockOffsetMs) }
+      }
+
+      override fun onMetrics(clockOffsetMs: Long, rttMs: Long) {
+        viewModelScope.launch {
+          syncClockOffsetMs = clockOffsetMs
+          syncRttMs = rttMs
+        }
+      }
+
+      override fun onRedirect(hostUrl: String, quickToken: String, hostName: String) {
+        viewModelScope.launch {
+          if (hostUrl.isNotEmpty() && hostUrl != syncHostUrl) {
+            syncTargetInput = hostUrl
+            syncCodeInput = quickToken
+            if (hostName.isNotBlank()) syncHostName = hostName
+            connectSync()
+          }
+        }
+      }
+    }, initialCmd)
+    if (!ok) {
+      syncRole = if (syncHost.isRunning()) "host" else "off"
+      syncActiveRemoteUrl = ""
+      syncConnecting = false
+      syncError = "协同地址格式无效，请检查后重试"
+    }
+  }
+
+  private fun applyRemoteSyncState(state: SyncRoomStateDto, offsetMs: Long) {
+    syncRemoteState = state
+    syncClockOffsetMs = offsetMs
+    heartbeatActive = state.heartbeat
+    if (state.hostName.isNotEmpty()) syncHostName = state.hostName
+    playMode = state.playMode
+    state.quality?.let { q ->
+      actualQuality = q
+      if (!syncListenTogether) playQuality = q
+    }
+    val track = state.track ?: return
+    val mappedQueue = state.queue.map { SyncProtocol.syncToSong(it) }.ifEmpty { listOf(SyncProtocol.syncToSong(track)) }
+    val targetSong = SyncProtocol.syncToSong(track)
+    val targetIdx = state.currentIndex.coerceIn(0, mappedQueue.lastIndex)
+    val liveMs = SyncProtocol.estimatePositionMs(state, System.currentTimeMillis(), offsetMs)
+    val prevId = currentSong?.id
+
+    syncApplyingRemote = true
+    try {
+      queue = mappedQueue
+      currentIndex = targetIdx
+      if (!syncListenTogether) {
+        if (controller?.isPlaying == true) controller?.pause()
+        currentSong = targetSong
+        playing = state.playing
+        durationMs = targetSong.durationMs.coerceAtLeast(1L)
+        elapsedMs = liveMs
+        if (prevId != targetSong.id) {
+          loadLyricsFor(targetSong)
+          themeJob?.cancel()
+          themeJob = viewModelScope.launch { palette = CoverThemeExtractor.extract(targetSong.cover) }
+        }
+      } else {
+        if (prevId != targetSong.id) {
+          playAt(targetIdx, resumeMs = liveMs)
+        } else {
+          val ctrl = controller
+          if (ctrl != null) {
+            if (state.playing && !ctrl.isPlaying) ctrl.play()
+            else if (!state.playing && ctrl.isPlaying) ctrl.pause()
+            if (kotlin.math.abs(liveMs - ctrl.currentPosition) > 650L) ctrl.seekTo(liveMs)
+          }
+        }
+      }
+    } finally {
+      syncApplyingRemote = false
+    }
+  }
+
+  fun toggleSyncListenTogether(enabled: Boolean) {
+    syncListenTogether = enabled
+    if (syncRole != "client" || !syncConnected) return
+    syncClient.setListenTogether(enabled)
+    if (enabled && syncRemoteState?.track != null) {
+      val liveMs = SyncProtocol.estimatePositionMs(syncRemoteState!!, System.currentTimeMillis(), syncClockOffsetMs)
+      val idx = currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+      if (queue.isNotEmpty()) playAt(idx, resumeMs = liveMs)
+      showBanner("已开启本机同步出声（一起听）")
+    } else if (!enabled) {
+      controller?.pause()
+      showBanner("已切换为纯遥控模式")
+    }
+  }
+
+  fun handoffSyncToLocal(pauseHost: Boolean) {
+    val state = syncRemoteState
+    val offset = syncClockOffsetMs
+    val wasListening = syncListenTogether
+    if (pauseHost && syncRole == "client" && syncConnected) {
+      if (syncLocalHostReady && syncHostUrl.isNotEmpty()) {
+        syncClient.sendCommand(
+          SyncCommandDto(
+            "followHost",
+            hostUrl = syncHostUrl,
+            quickToken = if (syncHostAllowLanQuick) syncHostRoomCode else "",
+            hostName = Build.MODEL ?: "Android 手机"
+          )
+        )
+      } else {
+        syncClient.sendCommand(SyncCommandDto("pause"))
+      }
+    }
+    disconnectSyncClientOnly(silent = true)
+    heartbeatActive = false
+    syncOpen = false
+    if (state?.track != null) {
+      val targetMs = SyncProtocol.estimatePositionMs(state, System.currentTimeMillis(), offset)
+      val list = state.queue.map { SyncProtocol.syncToSong(it) }.ifEmpty { listOf(SyncProtocol.syncToSong(state.track)) }
+      val idx = state.currentIndex.coerceIn(0, list.lastIndex)
+      queue = list
+      if (wasListening && currentSong?.id == list[idx].id && controller?.currentMediaItem != null) {
+        controller?.setPlaybackSpeed(playbackSpeed)
+        seekTo(targetMs)
+        if (controller?.isPlaying != true) controller?.play()
+      } else {
+        playAt(idx, resumeMs = targetMs)
+      }
+      showBanner(if (pauseHost) "已切换回本机播放" else "已退出协同，本机独立续播")
+    } else {
+      showBanner("已切换回本机播放")
+    }
+  }
+
+  fun playFromQueue(index: Int) {
+    if (isSyncClientActive()) {
+      syncClient.sendCommand(SyncCommandDto("playIndex", index = index))
+    } else {
+      playFromList(queue, index, shuffleStart = false)
+    }
+  }
+
   fun enqueueNext(song: Song) {
+    if (isSyncClientActive()) {
+      syncClient.sendCommand(SyncCommandDto("enqueue", track = SyncProtocol.songToSync(song)))
+      showBanner("已添加到主设备待播队列")
+      return
+    }
     if (queue.isEmpty()) {
       playFromList(listOf(song), 0)
       return
@@ -1139,6 +1611,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
     queue = queue.toMutableList().apply { add(insertAt, song) }
     persistQueueState()
+    publishSyncHostState()
     showBanner("已加入下一首：${song.title}")
   }
 
@@ -1147,6 +1620,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     queue = queue.filterIndexed { i, _ -> i != index }
     if (index < currentIndex) currentIndex--
     persistQueueState()
+    publishSyncHostState()
   }
 
   fun cyclePlayMode() {
@@ -1158,14 +1632,28 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val values = PlayMode.entries
     playMode = values[(values.indexOf(playMode) + 1) % values.size]
     showBanner("播放方式：${playMode.label}")
+    if (isSyncClientActive()) {
+      syncClient.sendCommand(SyncCommandDto("setMode", mode = playMode))
+    } else {
+      publishSyncHostState()
+    }
   }
 
   fun updatePlayQuality(quality: AudioQuality) {
+    if (isSyncClientActive()) {
+      playQuality = quality
+      actualQuality = quality
+      syncClient.sendCommand(SyncCommandDto("setQuality", quality = quality))
+      showBanner("已切换主设备音质：${quality.label}")
+      return
+    }
     playQuality = quality
     store.savePlayQuality(quality)
     showBanner("默认播放音质：${quality.label}")
     if (currentSong != null && !isLocalPlayback && currentIndex >= 0) {
       playAt(currentIndex, resumeMs = elapsedMs)
+    } else {
+      publishSyncHostState()
     }
   }
 
@@ -1194,6 +1682,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   fun playFromList(songs: List<Song>, startIndex: Int, shuffleStart: Boolean = false, keepHeartbeat: Boolean = false) {
     if (songs.isEmpty()) return
+    if (isSyncClientActive()) {
+      val slice = songs.take(40).map { SyncProtocol.songToSync(it) }
+      val idx = if (shuffleStart) slice.indices.random() else startIndex.coerceIn(0, slice.lastIndex)
+      syncClient.sendCommand(SyncCommandDto("playTracks", index = idx, tracks = slice))
+      return
+    }
     if (!keepHeartbeat) heartbeatActive = false
     queue = songs.toList()
     if (shuffleStart) {
@@ -1219,6 +1713,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   fun stepTrack(delta: Int) {
+    if (isSyncClientActive()) {
+      syncClient.sendCommand(SyncCommandDto(if (delta >= 0) "next" else "prev"))
+      return
+    }
     val target = nextIndex(delta, automatic = false)
     if (target >= 0) playAt(target)
   }
@@ -1272,6 +1770,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     themeJob = viewModelScope.launch {
       palette = CoverThemeExtractor.extract(song.cover)
     }
+    publishSyncHostState(resumeMs)
 
     playJob?.cancel()
     if (promoted != null) {
@@ -1333,6 +1832,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   fun togglePlay() {
+    if (isSyncClientActive()) {
+      syncClient.sendCommand(SyncCommandDto("toggle"))
+      return
+    }
     val ctrl = controller ?: return
     if (ctrl.isPlaying) {
       fadeJob?.cancel()
@@ -1344,10 +1847,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   fun seekTo(ms: Long) {
-    cancelMix()
     val clamped = ms.coerceIn(0L, durationMs.coerceAtLeast(1L))
+    if (isSyncClientActive()) {
+      elapsedMs = clamped
+      syncClient.sendCommand(SyncCommandDto("seek", positionMs = clamped))
+      return
+    }
+    cancelMix()
     elapsedMs = clamped
     controller?.seekTo(clamped)
+    publishSyncHostState(clamped)
   }
 }
 

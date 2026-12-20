@@ -131,6 +131,41 @@ export function SyncDialog({ sync, notify, close }: {
   const localPlayingTitle = sync.effectivePlayer.selected?.title
   const currentHostLabel = isClient ? (status.hostName || '其他设备') : '此电脑'
 
+  // Merge LAN-discovered hosts + connected peers that advertise their own hostUrl + active remote host
+  const deviceMap = new Map<string, SyncDiscoveredHost>()
+  for (const h of status.discovered) deviceMap.set(h.wsUrl, h)
+  for (const p of status.peers) {
+    if (p.hostUrl && !deviceMap.has(p.hostUrl)) {
+      deviceMap.set(p.hostUrl, {
+        hostId: p.id,
+        hostName: p.name,
+        platform: p.platform,
+        address: p.hostUrl,
+        port: 41826,
+        wsUrl: p.hostUrl,
+        quickToken: p.quickToken || '',
+        trackTitle: p.listenTogether ? '一起听中' : '已连接',
+        playing: false,
+        lastSeenMs: Date.now(),
+      })
+    }
+  }
+  if (isClient && activeRemoteUrl && !deviceMap.has(activeRemoteUrl)) {
+    deviceMap.set(activeRemoteUrl, {
+      hostId: 'active-remote',
+      hostName: status.hostName || activeRemoteUrl,
+      platform: 'harmony',
+      address: activeRemoteUrl,
+      port: 41826,
+      wsUrl: activeRemoteUrl,
+      quickToken: status.roomCode,
+      trackTitle: status.remoteState?.track?.title || '',
+      playing: status.remoteState?.playing || false,
+      lastSeenMs: Date.now(),
+    })
+  }
+  const allRemoteDevices = Array.from(deviceMap.values())
+
   return (
     <ModalDialog heading="sync-heading" className="settings-dialog sync-dialog" close={close}>
       <div className="dialog-content settings-body">
@@ -178,7 +213,7 @@ export function SyncDialog({ sync, notify, close }: {
               )}
             </li>
 
-            {status.discovered.map(host => {
+            {allRemoteDevices.map(host => {
               const active = isClient && host.wsUrl === activeRemoteUrl
               return (
                 <li
@@ -205,7 +240,7 @@ export function SyncDialog({ sync, notify, close }: {
             })}
           </ul>
 
-          {status.discovered.length === 0 && (
+          {allRemoteDevices.length === 0 && (
             <p className="sync-empty sync-hint-row">
               <Wifi size={14} /> 同一 Wi-Fi 下打开手机端油条音乐，会自动出现在这里，点一下即可切换。
             </p>

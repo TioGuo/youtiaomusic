@@ -102,7 +102,8 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
 
     for (let i = 0; i < 60; i++) {
       const s = client.getStatus()
-      if (s.connected && s.remoteState?.track?.id === '42') break
+      const h = host.getStatus()
+      if (s.connected && s.remoteState?.track?.id === '42' && h.peers[0]?.name === 'Mate-80') break
       await sleep(25)
     }
     const cs = client.getStatus()

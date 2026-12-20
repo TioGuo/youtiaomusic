@@ -43,6 +43,15 @@ struct HomeTab: View {
 
             Spacer(minLength: 0)
 
+            let syncActive = (model.syncRole == "client" && model.syncConnected) || !model.syncPeers.isEmpty
+            Button { model.openSyncSheet() } label: {
+              Image(systemName: "hifispeaker.2.fill")
+                .font(.footnote)
+                .foregroundStyle(syncActive ? .green : Color.adaptiveInk)
+                .frame(width: 34, height: 34)
+                .background(Color.adaptiveInk.opacity(0.12), in: Circle())
+            }
+
             if model.account != nil {
               Button { model.settingsOpen = true } label: {
                 if let avatar = model.account?.avatar {
@@ -73,6 +82,14 @@ struct HomeTab: View {
             .font(.title.bold())
             .foregroundStyle(Color.adaptiveInk)
           Spacer()
+          let syncActive = (model.syncRole == "client" && model.syncConnected) || !model.syncPeers.isEmpty
+          Button { model.openSyncSheet() } label: {
+            Image(systemName: "hifispeaker.2.fill")
+              .font(.footnote)
+              .foregroundStyle(syncActive ? .green : Color.adaptiveInk)
+              .frame(width: 34, height: 34)
+              .background(Color.adaptiveInk.opacity(0.12), in: Circle())
+          }
           if model.account != nil {
             Button { model.settingsOpen = true } label: {
               if let avatar = model.account?.avatar {

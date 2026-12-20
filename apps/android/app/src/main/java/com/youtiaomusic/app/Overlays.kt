@@ -544,3 +544,306 @@ internal fun PlaylistPickerDialog(model: MusicModel, song: Song?, batch: List<So
     }
   }
 }
+
+@Composable
+internal fun SyncDeviceDialog(model: MusicModel, accent: Color, dockTint: Color) {
+  var showAdvanced by remember { mutableStateOf(false) }
+  val isRemote = model.syncRole == "client" && (model.syncConnected || model.syncConnecting)
+  val qrImage = remember(model.syncHostShareLink) {
+    if (model.syncHostShareLink.isNotBlank()) generateQrBitmap(model.syncHostShareLink, 280) else null
+  }
+
+  Dialog(onDismissRequest = { model.syncOpen = false }) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .heightIn(max = 620.dp)
+        .clip(RoundedCornerShape(24.dp))
+        .background(dockTint)
+        .border(0.9.dp, appColors().borderStrong, RoundedCornerShape(24.dp))
+        .padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(
+          Icons.Rounded.Devices,
+          null,
+          tint = if (isRemote || model.syncPeers.isNotEmpty()) appColors().statusSuccess else accent,
+          modifier = Modifier.size(22.dp)
+        )
+        Column(Modifier.weight(1f)) {
+          Text("选择播放设备", color = appColors().textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+          Text(
+            if (isRemote) "当前主设备：${model.syncHostName.ifBlank { "其他设备" }}${if (model.syncRttMs > 0L) " · ${model.syncRttMs}ms" else ""}"
+            else "当前主设备：此手机（本机）",
+            color = if (isRemote) appColors().statusSuccess else appColors().textMuted,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+        IconButton(onClick = { model.syncOpen = false }, modifier = Modifier.size(32.dp)) {
+          Icon(Icons.Rounded.Close, null, tint = appColors().textMuted)
+        }
+      }
+
+      Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Text("可用设备（点击即可切换主设备）", color = appColors().textMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+          Text("刷新", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { model.refreshSyncDiscovery() }.padding(horizontal = 6.dp, vertical = 2.dp))
+        }
+
+        // Row 1: This Android phone
+        Row(
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(appColors().surfaceCard)
+            .border(if (!isRemote) 1.dp else 0.dp, if (!isRemote) appColors().statusSuccess else Color.Transparent, RoundedCornerShape(16.dp))
+            .clickable {
+              if (isRemote) model.handoffSyncToLocal(pauseHost = true)
+              else model.syncOpen = false
+            }
+            .padding(12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Icon(
+            Icons.Rounded.PhoneAndroid,
+            null,
+            tint = if (!isRemote) appColors().statusSuccess else appColors().textSecondary,
+            modifier = Modifier.size(22.dp)
+          )
+          Column(Modifier.weight(1f)) {
+            Text("此手机（本机）", color = if (!isRemote) appColors().statusSuccess else appColors().textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(
+              if (!isRemote) (model.currentSong?.title?.let { "正在播放：$it" } ?: "准备就绪") else "点击将当前播放切回此手机",
+              color = appColors().textMuted,
+              fontSize = 11.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+          Box(
+            Modifier
+              .clip(RoundedCornerShape(12.dp))
+              .background(if (!isRemote) appColors().surfaceSubtle else accent)
+              .padding(horizontal = 10.dp, vertical = 5.dp)
+          ) {
+            Text(
+              if (!isRemote) "当前主设备" else "切回本机",
+              color = if (!isRemote) appColors().statusSuccess else appColors().onAccent,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold
+            )
+          }
+        }
+
+        // Rows 2..N: Discovered LAN devices + connected peers + active remote host
+        val allRemoteDevices = buildList {
+          val seen = LinkedHashSet<String>()
+          model.syncDiscovered.forEach { if (seen.add(it.wsUrl)) add(it) }
+          model.syncPeers.forEach { p ->
+            if (p.hostUrl.isNotEmpty() && p.hostUrl != model.syncHostUrl && seen.add(p.hostUrl)) {
+              add(SyncDiscoveredHostDto("peer-${p.id}", p.name, p.platform, p.hostUrl, SYNC_DEFAULT_PORT, p.hostUrl, p.quickToken, if (p.listenTogether) "一起听中" else "已连接", false, System.currentTimeMillis()))
+            }
+          }
+          if (isRemote && model.syncActiveRemoteUrl.isNotEmpty() && seen.add(model.syncActiveRemoteUrl)) {
+            add(SyncDiscoveredHostDto("active-remote", model.syncHostName.ifBlank { model.syncActiveRemoteUrl }, "desktop", model.syncActiveRemoteUrl, SYNC_DEFAULT_PORT, model.syncActiveRemoteUrl, model.syncCodeInput, model.syncRemoteState?.track?.title.orEmpty(), model.syncRemoteState?.playing == true, System.currentTimeMillis()))
+          }
+        }
+        allRemoteDevices.forEach { host ->
+          val active = isRemote && model.syncActiveRemoteUrl == host.wsUrl
+          Row(
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(16.dp))
+              .background(appColors().surfaceCard)
+              .border(if (active) 1.dp else 0.dp, if (active) appColors().statusSuccess else Color.Transparent, RoundedCornerShape(16.dp))
+              .clickable {
+                if (host.quickToken.isEmpty()) showAdvanced = true
+                model.switchToDevice(host)
+              }
+              .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(
+              if (host.platform == "desktop") Icons.Rounded.Laptop else Icons.Rounded.Smartphone,
+              null,
+              tint = if (active) appColors().statusSuccess else accent,
+              modifier = Modifier.size(22.dp)
+            )
+            Column(Modifier.weight(1f)) {
+              Text(host.hostName, color = if (active) appColors().statusSuccess else appColors().textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              val plat = when (host.platform) {
+                "harmony" -> "鸿蒙"
+                "android" -> "Android"
+                "ios" -> "iOS"
+                else -> "桌面端"
+              }
+              Text(
+                "$plat · ${if (host.trackTitle.isNotEmpty()) "正在播：${host.trackTitle}" else "同 Wi-Fi 待命"}",
+                color = appColors().textMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
+            Box(
+              Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (active) appColors().surfaceSubtle else accent)
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+              Text(
+                when {
+                  active -> "当前主设备"
+                  host.quickToken.isNotEmpty() -> "设为主设备"
+                  else -> "输码连接"
+                },
+                color = if (active) appColors().statusSuccess else appColors().onAccent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+              )
+            }
+          }
+        }
+
+        if (allRemoteDevices.isEmpty()) {
+          Text(
+            "同 Wi-Fi 下打开电脑端或其他手机端油条音乐，会自动出现在这里，点一下即可切换主设备。",
+            color = appColors().textMuted,
+            fontSize = 11.sp,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(appColors().surfaceSubtle).padding(10.dp)
+          )
+        }
+
+        if (isRemote) {
+          Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(appColors().surfaceCard).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(appColors().surfaceSubtle).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (!model.syncListenTogether) accent else Color.Transparent)
+                  .clickable { if (model.syncListenTogether) model.toggleSyncListenTogether(false) }.padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Text("仅主设备出声", color = if (!model.syncListenTogether) appColors().onAccent else appColors().textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+              Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (model.syncListenTogether) accent else Color.Transparent)
+                  .clickable { if (!model.syncListenTogether) model.toggleSyncListenTogether(true) }.padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Text("多端一起听", color = if (model.syncListenTogether) appColors().onAccent else appColors().textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(appColors().surfaceElevated)
+                  .clickable { model.handoffSyncToLocal(pauseHost = false) }.padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Text("退出并独立续播", color = appColors().textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+              }
+              Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(appColors().statusDangerBg)
+                  .clickable { model.disconnectSyncClientOnly(false) }.padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Text("断开连接", color = appColors().statusDanger, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+              }
+            }
+          }
+        }
+
+        if (model.syncError.isNotEmpty()) {
+          Text(model.syncError, color = appColors().statusDanger, fontSize = 12.sp)
+        }
+
+        // Collapsible advanced / QR / privacy section
+        Row(
+          Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(appColors().surfaceSubtle)
+            .clickable { showAdvanced = !showAdvanced }.padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text("二维码配对 / 5G 远程中继 / 发现设置", color = appColors().textMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+          Icon(if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = appColors().textMuted, modifier = Modifier.size(18.dp))
+        }
+
+        if (showAdvanced) {
+          Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(appColors().surfaceCard).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+              Column(Modifier.weight(1f)) {
+                Text("允许同 Wi-Fi 设备发现本机", color = appColors().textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text("开启后电脑端可直接看到并切到此手机", color = appColors().textMuted, fontSize = 11.sp)
+              }
+              Switch(
+                checked = model.syncLocalHostReady,
+                onCheckedChange = { if (it) model.startSyncHost(false) else model.stopSyncHost(false) }
+              )
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+              Column(Modifier.weight(1f)) {
+                Text("同 Wi-Fi 免输配对码一键切", color = appColors().textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text("公共 Wi-Fi 可关闭，切入需 6 位配对码", color = appColors().textMuted, fontSize = 11.sp)
+              }
+              Switch(
+                checked = model.syncHostAllowLanQuick,
+                onCheckedChange = {
+                  model.syncHostAllowLanQuick = it
+                  if (model.syncLocalHostReady) model.startSyncHost(true)
+                }
+              )
+            }
+            if (model.syncLocalHostReady && qrImage != null) {
+              Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(appColors().surfaceSubtle).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White).padding(6.dp)) {
+                  Image(qrImage, contentDescription = "协同配对二维码", modifier = Modifier.size(88.dp))
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  Text("配对码", color = appColors().textMuted, fontSize = 11.sp)
+                  Text(model.syncHostRoomCode, color = accent, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                  Text(model.syncHostUrl, color = appColors().textFaint, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Box(
+                    Modifier.clip(RoundedCornerShape(10.dp)).background(appColors().surfaceElevated)
+                      .clickable { model.copySyncShareLink() }.padding(horizontal = 10.dp, vertical = 5.dp)
+                  ) {
+                    Text("复制配对口令", color = appColors().textPrimary, fontSize = 11.sp)
+                  }
+                }
+              }
+            }
+            OutlinedTextField(
+              value = model.syncTargetInput,
+              onValueChange = { model.syncTargetInput = it },
+              singleLine = true,
+              label = { Text("手动地址 / wss://中继 / 粘贴口令", fontSize = 12.sp) },
+              modifier = Modifier.fillMaxWidth()
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              OutlinedTextField(
+                value = model.syncCodeInput,
+                onValueChange = { model.syncCodeInput = it },
+                singleLine = true,
+                label = { Text("6 位配对码", fontSize = 12.sp) },
+                modifier = Modifier.weight(1f)
+              )
+              Button(
+                onClick = { model.connectSync() },
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = appColors().onAccent)
+              ) {
+                Text("连接", fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

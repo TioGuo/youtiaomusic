@@ -30,6 +30,7 @@ targets:
       path: Generated/Info.plist
       properties:
         NSMicrophoneUsageDescription: 仅在选择麦克风识曲时录制十二秒声音，用于本机生成音频指纹。
+        NSLocalNetworkUsageDescription: 用于发现同一局域网下的其他油条音乐设备并实现多端协同播放。
         UIBackgroundModes: [audio]
         CFBundleDisplayName: 油条音乐
         UILaunchScreen: {}

@@ -145,6 +145,18 @@ internal fun HomeTab(
               Icon(Icons.Rounded.Cancel, null, tint = appColors().textFaint, modifier = Modifier.size(17.dp).clickable { model.clearSearch() })
             }
           }
+          val syncActive = (model.syncRole == "client" && model.syncConnected) || model.syncPeers.isNotEmpty()
+          IconButton(
+            onClick = { model.openSyncSheet() },
+            modifier = Modifier.size(34.dp).clip(CircleShape).background(appColors().surfaceCard)
+          ) {
+            Icon(
+              Icons.Rounded.Devices,
+              null,
+              tint = if (syncActive) appColors().statusSuccess else appColors().textPrimary,
+              modifier = Modifier.size(18.dp)
+            )
+          }
           val currentAccount = model.account
           if (currentAccount != null) {
             IconButton(
@@ -175,6 +187,18 @@ internal fun HomeTab(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         Text(greeting(), color = appColors().textPrimary, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        val syncActive = (model.syncRole == "client" && model.syncConnected) || model.syncPeers.isNotEmpty()
+        IconButton(
+          onClick = { model.openSyncSheet() },
+          modifier = Modifier.size(34.dp).clip(CircleShape).background(appColors().surfaceCard)
+        ) {
+          Icon(
+            Icons.Rounded.Devices,
+            null,
+            tint = if (syncActive) appColors().statusSuccess else appColors().textPrimary,
+            modifier = Modifier.size(18.dp)
+          )
+        }
         val currentAccount = model.account
         if (currentAccount != null) {
           IconButton(

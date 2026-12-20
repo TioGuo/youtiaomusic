@@ -105,6 +105,8 @@ export function useSync(player: Player, notify: (message: string) => void) {
       positionMs: posMs,
       positionAtMs: Date.now(),
       playMode: p.mode as SyncPlayMode,
+      heartbeat: p.heartbeat,
+      quality: p.actualQuality ?? p.quality,
       volume: p.volume,
     }
   }, [status.hostName])
@@ -171,9 +173,41 @@ export function useSync(player: Player, notify: (message: string) => void) {
             }, 30)
           }
           break
+        case 'setQuality':
+          if (cmd.quality) {
+            p.changeQuality(cmd.quality)
+            window.setTimeout(() => {
+              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
+            }, 60)
+          }
+          break
+        case 'setHeartbeat':
+          if (cmd.heartbeat) {
+            void p.startHeartbeat().then(() => {
+              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
+            }).catch(() => {})
+          } else {
+            p.exitHeartbeat()
+            window.setTimeout(() => {
+              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
+            }, 30)
+          }
+          break
         case 'setVolume':
           if (typeof cmd.volume === 'number' && Number.isFinite(cmd.volume)) {
             p.setVolume(Math.max(0, Math.min(1, cmd.volume)))
+          }
+          break
+        case 'followHost':
+          if (cmd.hostUrl) {
+            if (p.status === 'playing') p.toggle()
+            void window.music.syncJoin({
+              target: cmd.hostUrl,
+              roomCode: cmd.quickToken ?? '',
+              listenTogether: false,
+            }).then(next => {
+              if (active) setStatus(next)
+            }).catch(() => {})
           }
           break
       }
@@ -200,6 +234,9 @@ export function useSync(player: Player, notify: (message: string) => void) {
     player.queue.index,
     player.queue.entries.length,
     player.mode,
+    player.heartbeat,
+    player.quality,
+    player.actualQuality,
     player.volume,
     buildHostSnapshot,
   ])
@@ -365,7 +402,27 @@ export function useSync(player: Player, notify: (message: string) => void) {
     const remote = status.remoteState
     const offset = status.clockOffsetMs
     if (pauseHost) {
-      await window.music.syncSendCommand({ action: 'pause' }).catch(() => false)
+      let localUrl = ''
+      let localToken = ''
+      let localName = ''
+      if (status.localHostReady && status.shareLink) {
+        try {
+          const parsed = new URL(status.shareLink)
+          localUrl = parsed.searchParams.get('url') ?? ''
+          localToken = parsed.searchParams.get('token') ?? ''
+          localName = parsed.searchParams.get('name') ?? ''
+        } catch { /* ignore */ }
+      }
+      if (localUrl) {
+        await window.music.syncSendCommand({
+          action: 'followHost',
+          hostUrl: localUrl,
+          quickToken: localToken,
+          hostName: localName || '此电脑',
+        }).catch(() => false)
+      } else {
+        await window.music.syncSendCommand({ action: 'pause' }).catch(() => false)
+      }
     }
     const next = await window.music.syncStop(true)
     setStatus(next)
@@ -395,6 +452,12 @@ export function useSync(player: Player, notify: (message: string) => void) {
       previous: () => { void sendCommand({ action: 'prev' }) },
       seek: (sec: number) => { void sendCommand({ action: 'seek', positionMs: Math.max(0, Math.round(sec * 1000)) }) },
       changeMode: (nextMode: PlaybackMode) => { void sendCommand({ action: 'setMode', mode: nextMode }) },
+      changeQuality: (nextQuality: Player['quality']) => { void sendCommand({ action: 'setQuality', quality: nextQuality }) },
+      startHeartbeat: async () => {
+        await sendCommand({ action: 'setHeartbeat', heartbeat: true })
+        return true
+      },
+      exitHeartbeat: () => { void sendCommand({ action: 'setHeartbeat', heartbeat: false }) },
       select: (index: number) => { void sendCommand({ action: 'playIndex', index }) },
       replay: (track: Track) => { void sendCommand({ action: 'playTracks', tracks: [trackToSync(track)], index: 0 }) },
       playList: (tracks: Track[], index?: number) => {
@@ -412,7 +475,7 @@ export function useSync(player: Player, notify: (message: string) => void) {
     if (status.listenTogether) {
       return {
         ...player,
-        heartbeat: false,
+        heartbeat: remote.heartbeat === true,
         ...sendRemoteControls,
       }
     }
@@ -449,7 +512,9 @@ export function useSync(player: Player, notify: (message: string) => void) {
       readLyricTime: () => estimateRoomPositionMs(remote, Date.now(), status.clockOffsetMs),
       duration: durMs / 1000,
       mode: remote.playMode,
-      heartbeat: false,
+      quality: remote.quality ?? player.quality,
+      actualQuality: remote.quality ?? player.actualQuality,
+      heartbeat: remote.heartbeat === true,
       heartbeatLoading: false,
       canNext: mappedTracks.length > 0,
       canPrevious: mappedTracks.length > 0,

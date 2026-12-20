@@ -53,6 +53,14 @@ struct RootShell: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
+    .sheet(isPresented: Binding(
+      get: { model.syncOpen && (hSize == .regular || !model.expanded) },
+      set: { if !$0 { model.syncOpen = false } }
+    )) {
+      SyncDeviceSheet(model: model)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
     .sheet(isPresented: $model.qrOpen, onDismiss: { model.closeQrLogin() }) {
       QrLoginSheet(model: model)
         .presentationDetents([.large])

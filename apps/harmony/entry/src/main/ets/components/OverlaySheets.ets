@@ -1310,6 +1310,52 @@ export struct SyncSheet {
     return this.role === 'client' && (this.connected || this.connecting)
   }
 
+  private allRemoteDevices(): SyncDiscoveredHostDto[] {
+    const out: SyncDiscoveredHostDto[] = []
+    const seen = new Set<string>()
+    for (let i = 0; i < this.discovered.length; i++) {
+      const h = this.discovered[i]
+      if (!seen.has(h.wsUrl)) {
+        seen.add(h.wsUrl)
+        out.push(h)
+      }
+    }
+    for (let i = 0; i < this.peers.length; i++) {
+      const p = this.peers[i]
+      const url = p.hostUrl ?? ''
+      if (url.length > 0 && url !== this.hostUrl && !seen.has(url)) {
+        seen.add(url)
+        out.push({
+          hostId: 'peer-' + p.id,
+          hostName: p.name,
+          platform: p.platform,
+          address: url,
+          port: 41826,
+          wsUrl: url,
+          quickToken: p.quickToken ?? '',
+          trackTitle: p.listenTogether ? '一起听中' : '已连接',
+          playing: false,
+          lastSeenMs: Date.now()
+        })
+      }
+    }
+    if (this.isRemoteActive() && this.activeRemoteUrl.length > 0 && !seen.has(this.activeRemoteUrl)) {
+      out.push({
+        hostId: 'active-remote',
+        hostName: this.hostName || this.activeRemoteUrl,
+        platform: 'desktop',
+        address: this.activeRemoteUrl,
+        port: 41826,
+        wsUrl: this.activeRemoteUrl,
+        quickToken: this.codeInput,
+        trackTitle: this.remoteState && this.remoteState.track ? this.remoteState.track.title : '',
+        playing: this.remoteState ? this.remoteState.playing : false,
+        lastSeenMs: Date.now()
+      })
+    }
+    return out
+  }
+
   private platformLabel(platform: string): string {
     if (platform === 'harmony') return '鸿蒙'
     if (platform === 'android') return 'Android'
@@ -1453,8 +1499,8 @@ export struct SyncSheet {
               })
               .onClick(() => { this.onPickThisDevice() })
 
-              // Rows 2..N: All discovered LAN devices
-              ForEach(this.discovered, (host: SyncDiscoveredHostDto) => {
+              // Rows 2..N: All discovered LAN devices + connected peers + active remote host
+              ForEach(this.allRemoteDevices(), (host: SyncDiscoveredHostDto) => {
                 Row({ space: 10 }) {
                   Column() {
                     SymbolGlyph($r('sys.symbol.wireless_projection'))
@@ -1527,7 +1573,7 @@ export struct SyncSheet {
                 })
               }, (host: SyncDiscoveredHostDto) => 'sh-' + host.hostId)
 
-              if (this.discovered.length === 0) {
+              if (this.allRemoteDevices().length === 0) {
                 Row({ space: 8 }) {
                   LoadingProgress().width(15).height(15).color(this.accent)
                   Text('同 Wi-Fi 下打开电脑端油条音乐会自动出现在这里，点一下即可切换主设备')

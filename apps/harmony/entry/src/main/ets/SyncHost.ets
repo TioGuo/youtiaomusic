@@ -1,5 +1,6 @@
 import { connection, socket, webSocket } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
+import { AudioQuality } from './Catalog'
 import { PlayMode } from './UiModels'
 import {
   normalizeSyncCode,
@@ -20,7 +21,12 @@ export interface SyncIncomingCommand {
   positionMs?: number
   index?: number
   mode?: PlayMode
+  heartbeat?: boolean
+  quality?: AudioQuality
   volume?: number
+  hostUrl?: string
+  quickToken?: string
+  hostName?: string
   track?: SyncTrackDto
   tracks?: SyncTrackDto[]
 }
@@ -32,6 +38,7 @@ export interface SyncHostStartResult {
   roomCode: string
   shareLink: string
   port: number
+  broadcasts: string[]
 }
 
 export interface SyncHostCallbacks {
@@ -339,7 +346,8 @@ export class HarmonySyncHost {
       relayUrl: this.relayUrl,
       roomCode: this.roomCode,
       shareLink: shareLink,
-      port: boundPort
+      port: boundPort,
+      broadcasts: lan.broadcasts
     }
   }
 
@@ -607,7 +615,9 @@ export class HarmonySyncHost {
         name: name.slice(0, 32),
         platform: platform,
         listenTogether: msg['listenTogether'] === true,
-        rttMs: client.peer.rttMs
+        rttMs: client.peer.rttMs,
+        hostUrl: strField(msg, 'hostUrl'),
+        quickToken: normalizeSyncCode(strField(msg, 'quickToken'))
       }
       this.sendWelcome(client)
       this.notifyPeers()
@@ -630,6 +640,21 @@ export class HarmonySyncHost {
         serverNowMs: Date.now()
       }))
     } else if (type === 'cmd') {
+      const action = strField(msg, 'action')
+      if (action === 'followHost') {
+        const nextUrl = strField(msg, 'hostUrl')
+        if (nextUrl.length > 0) {
+          const redir = JSON.stringify({
+            type: 'redirect',
+            hostUrl: nextUrl,
+            quickToken: normalizeSyncCode(strField(msg, 'quickToken')),
+            hostName: strField(msg, 'hostName')
+          })
+          this.clients.forEach((other: WsClientConn) => {
+            if (other.id !== client.id) this.sendWsText(other, redir)
+          })
+        }
+      }
       this.dispatchCommand(msg, client.peer)
     }
   }
@@ -648,9 +673,22 @@ export class HarmonySyncHost {
     if (modeStr === 'sequential' || modeStr === 'loop' || modeStr === 'repeat' || modeStr === 'shuffle') {
       cmd.mode = modeStr
     }
+    if (typeof msg['heartbeat'] === 'boolean') {
+      cmd.heartbeat = msg['heartbeat'] as boolean
+    }
+    const qStr = strField(msg, 'quality')
+    if (qStr === 'standard' || qStr === 'exhigh' || qStr === 'lossless' || qStr === 'hires') {
+      cmd.quality = qStr
+    }
     if (typeof msg['volume'] === 'number' && Number.isFinite(msg['volume'] as number)) {
       cmd.volume = msg['volume'] as number
     }
+    const hUrl = strField(msg, 'hostUrl')
+    if (hUrl.length > 0) cmd.hostUrl = hUrl
+    const qTok = normalizeSyncCode(strField(msg, 'quickToken'))
+    if (qTok.length > 0) cmd.quickToken = qTok
+    const hName = strField(msg, 'hostName')
+    if (hName.length > 0) cmd.hostName = hName
     const singleTrack = parseTrackItem(msg['track'])
     if (singleTrack) cmd.track = singleTrack
     const rawTracks = msg['tracks']
@@ -816,6 +854,8 @@ export class HarmonySyncHost {
       positionMs: state.positionMs,
       positionAtMs: state.positionAtMs || Date.now(),
       playMode: state.playMode,
+      heartbeat: state.heartbeat,
+      quality: state.quality,
       volume: state.volume
     }
     this.latestState = stamped

@@ -805,6 +805,12 @@ struct Index {
   }
 
   private async startHeartbeatMode(): Promise<void> {
+    if (this.isSyncClientActive()) {
+      const next = !this.heartbeatActive
+      this.syncClient.sendCommand('setHeartbeat', { heartbeat: next })
+      this.showBanner(next ? '已请求主设备开启心动模式' : '已请求主设备退出心动模式')
+      return
+    }
     if (!this.account) {
       this.showBanner('请先登录以使用心动模式')
       this.openQrSheet()
@@ -864,6 +870,7 @@ struct Index {
       this.playMode = 'loop'
       this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), 'loop').catch(() => {})
       this.playFromList(tracks, 0, false, true)
+      this.publishSyncHostState()
       this.showBanner(`心动模式已开启 · ${tracks.length} 首`)
     } catch {
       this.showBanner('心动模式加载失败')
@@ -1979,6 +1986,8 @@ struct Index {
       positionMs: Math.max(0, Math.round(posMs)),
       positionAtMs: Date.now(),
       playMode: this.playMode,
+      heartbeat: this.heartbeatActive,
+      quality: this.actualQuality,
       volume: 1
     }
     this.syncHost.publishState(snapshot)
@@ -2040,9 +2049,29 @@ struct Index {
         this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), this.playMode).catch(() => {})
         this.publishSyncHostState()
       }
+    } else if (cmd.action === 'setQuality') {
+      if (cmd.quality) {
+        this.setPlayQuality(cmd.quality)
+      }
+    } else if (cmd.action === 'setHeartbeat') {
+      if (cmd.heartbeat) {
+        this.startHeartbeatMode().catch(() => {})
+      } else {
+        this.heartbeatActive = false
+        this.publishSyncHostState()
+      }
     } else if (cmd.action === 'setVolume') {
       if (cmd.volume !== undefined && Number.isFinite(cmd.volume) && this.player) {
         try { this.player.setVolume(Math.max(0, Math.min(1, cmd.volume))) } catch {}
+      }
+    } else if (cmd.action === 'followHost') {
+      const nextUrl = cmd.hostUrl ?? ''
+      if (nextUrl.length > 0 && nextUrl !== this.syncHostUrl) {
+        this.pausePlayback()
+        this.syncTargetInput = nextUrl
+        this.syncCodeInput = cmd.quickToken ?? ''
+        if (cmd.hostName) this.syncHostName = cmd.hostName
+        this.connectSync()
       }
     }
   }
@@ -2078,6 +2107,7 @@ struct Index {
       this.syncHostUrl = res.hostUrl
       this.syncHostRoomCode = res.roomCode
       this.syncHostShareLink = res.shareLink
+      this.syncClient.setSelfAdvertise(res.hostUrl, this.syncHostAllowLanQuick ? res.roomCode : '', res.broadcasts)
       this.syncPeers = []
       if (this.syncHostTimer >= 0) clearInterval(this.syncHostTimer)
       this.syncHostTimer = setInterval(() => {
@@ -2098,6 +2128,7 @@ struct Index {
     }
     this.syncHost.stop()
     this.syncLocalHostReady = false
+    this.syncClient.setSelfAdvertise('', '', ['255.255.255.255'])
     this.syncPeers = []
     if (this.syncRole === 'host') {
       this.syncRole = 'off'
@@ -2282,10 +2313,20 @@ struct Index {
       onState: (state: SyncRoomStateDto, offsetMs: number) => {
         this.applyRemoteSyncState(state, offsetMs)
       },
-      onPeers: () => {},
+      onPeers: (peers: SyncPeerDto[]) => {
+        this.syncPeers = peers
+      },
       onMetrics: (offsetMs: number, rttMs: number) => {
         this.syncClockOffsetMs = offsetMs
         this.syncRttMs = rttMs
+      },
+      onRedirect: (nextUrl: string, nextToken: string, nextName: string) => {
+        if (nextUrl.length > 0 && nextUrl !== this.syncHostUrl) {
+          this.syncTargetInput = nextUrl
+          this.syncCodeInput = nextToken
+          if (nextName) this.syncHostName = nextName
+          this.connectSync()
+        }
       }
     }, initialCmd)
     if (!ok) {
@@ -2299,9 +2340,13 @@ struct Index {
   private applyRemoteSyncState(state: SyncRoomStateDto, offsetMs: number): void {
     this.syncRemoteState = state
     this.syncClockOffsetMs = offsetMs
-    this.heartbeatActive = false
+    this.heartbeatActive = state.heartbeat === true
     if (state.hostName) this.syncHostName = state.hostName
     this.playMode = state.playMode
+    if (state.quality) {
+      this.actualQuality = state.quality
+      if (!this.syncListenTogether) this.playQuality = state.quality
+    }
     if (!state.track) return
 
     const mappedQueue: Song[] = []
@@ -2378,7 +2423,15 @@ struct Index {
     const offset = this.syncClockOffsetMs
     const wasListening = this.syncListenTogether
     if (pauseHost && this.syncRole === 'client' && this.syncConnected) {
-      this.syncClient.sendCommand('pause')
+      if (this.syncLocalHostReady && this.syncHostUrl.length > 0) {
+        this.syncClient.sendCommand('followHost', {
+          hostUrl: this.syncHostUrl,
+          quickToken: this.syncHostAllowLanQuick ? this.syncHostRoomCode : '',
+          hostName: this.syncHostName || 'Mate 80 Pro Max'
+        })
+      } else {
+        this.syncClient.sendCommand('pause')
+      }
     }
     this.disconnectSyncClientOnly(true)
     this.heartbeatActive = false
@@ -2417,7 +2470,10 @@ struct Index {
   private cyclePlayMode(): void {
     this.cancelMix()
     if (this.isSyncClientActive()) {
-      this.heartbeatActive = false
+      if (this.heartbeatActive) {
+        this.showBanner('心动模式下锁定列表循环')
+        return
+      }
       let nextMode: PlayMode = 'loop'
       if (this.playMode === 'sequential') {
         nextMode = 'loop'
@@ -2466,12 +2522,21 @@ struct Index {
   }
 
   private setPlayQuality(quality: AudioQuality): void {
+    if (this.isSyncClientActive()) {
+      this.playQuality = quality
+      this.actualQuality = quality
+      this.syncClient.sendCommand('setQuality', { quality: quality })
+      this.showBanner(`已切换主设备音质：${qualityLabel(quality)}`)
+      return
+    }
     this.playQuality = quality
     this.store.saveString('playQuality', quality).catch(() => {})
     this.showBanner(`默认播放音质：${qualityLabel(quality)}`)
     if (this.song && !this.isLocalPlayback && this.currentIndex >= 0) {
       const resumePos = this.elapsedMs
       this.playAt(this.currentIndex, resumePos)
+    } else {
+      this.publishSyncHostState()
     }
   }
 

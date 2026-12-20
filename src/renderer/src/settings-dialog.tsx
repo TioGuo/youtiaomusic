@@ -100,6 +100,24 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
   close: () => void
 }) {
   const percentage = ((player.fadeSeconds - MIN_FADE_SECONDS) / (MAX_FADE_SECONDS - MIN_FADE_SECONDS)) * 100
+  const [backgroundPlayback, setBackgroundPlayback] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    void window.music.getBackgroundPlayback().then(val => {
+      if (active) setBackgroundPlayback(val)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  function toggleBackgroundPlayback() {
+    const next = !backgroundPlayback
+    setBackgroundPlayback(next)
+    void window.music.setBackgroundPlayback(next).then(saved => {
+      setBackgroundPlayback(saved)
+      notify(saved ? '已开启后台播放（关闭窗口时最小化到托盘）' : '已关闭后台播放（关闭窗口直接退出）')
+    }).catch(() => {})
+  }
 
   return (
     <ModalDialog heading="settings-heading" className="settings-dialog" close={close}>
@@ -128,6 +146,17 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
 
         <section className="settings-group" aria-labelledby="settings-playback">
           <h3 id="settings-playback">播放</h3>
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong>后台播放（关闭窗口最小化到托盘）</strong>
+              <span>关闭主窗口后保持音乐播放与多端协同在线，可在右下角托盘图标还原或退出</span>
+            </div>
+            <button type="button" role="switch" className={'settings-switch' + (backgroundPlayback ? ' is-on' : '')}
+              aria-label="后台播放" aria-checked={backgroundPlayback}
+              onClick={toggleBackgroundPlayback}>
+              <span />
+            </button>
+          </div>
           <div className="settings-row">
             <div className="settings-copy">
               <strong>AutoMix 智能衔接</strong>

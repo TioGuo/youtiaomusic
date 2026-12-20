@@ -360,3 +360,202 @@ struct PlaylistPickerSheet: View {
     }
   }
 }
+
+struct SyncDeviceSheet: View {
+  @ObservedObject var model: Player
+  @State private var showAdvanced = false
+
+  private var isRemote: Bool {
+    model.syncRole == "client" && (model.syncConnected || model.syncConnecting)
+  }
+
+  private var allRemoteDevices: [SyncDiscoveredHostDto] {
+    var out: [SyncDiscoveredHostDto] = []
+    var seen = Set<String>()
+    for h in model.syncDiscovered where seen.insert(h.wsUrl).inserted {
+      out.append(h)
+    }
+    for p in model.syncPeers where !p.hostUrl.isEmpty && p.hostUrl != model.syncHostUrl && seen.insert(p.hostUrl).inserted {
+      out.append(SyncDiscoveredHostDto(
+        hostId: "peer-\(p.id)",
+        hostName: p.name,
+        platform: p.platform,
+        address: p.hostUrl,
+        port: Int(syncDefaultPort),
+        wsUrl: p.hostUrl,
+        quickToken: p.quickToken,
+        trackTitle: p.listenTogether ? "一起听中" : "已连接",
+        playing: false,
+        lastSeenMs: SyncProtocol.nowMs()
+      ))
+    }
+    if isRemote && !model.syncActiveRemoteUrl.isEmpty && seen.insert(model.syncActiveRemoteUrl).inserted {
+      out.append(SyncDiscoveredHostDto(
+        hostId: "active-remote",
+        hostName: model.syncHostName.isEmpty ? model.syncActiveRemoteUrl : model.syncHostName,
+        platform: "desktop",
+        address: model.syncActiveRemoteUrl,
+        port: Int(syncDefaultPort),
+        wsUrl: model.syncActiveRemoteUrl,
+        quickToken: model.syncCodeInput,
+        trackTitle: model.syncRemoteState?.track?.title ?? "",
+        playing: model.syncRemoteState?.playing ?? false,
+        lastSeenMs: SyncProtocol.nowMs()
+      ))
+    }
+    return out
+  }
+
+  private func platformLabel(_ p: String) -> String {
+    switch p {
+    case "harmony": return "鸿蒙"
+    case "android": return "Android"
+    case "ios": return "iOS"
+    default: return "桌面端"
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        Section {
+          Button {
+            if isRemote { model.handoffSyncToLocal(pauseHost: true) }
+            else { model.syncOpen = false }
+          } label: {
+            HStack(spacing: 12) {
+              Image(systemName: "iphone")
+                .font(.title3)
+                .foregroundStyle(!isRemote ? .green : .secondary)
+              VStack(alignment: .leading, spacing: 2) {
+                Text("此设备（本机）")
+                  .font(.subheadline.bold())
+                  .foregroundStyle(!isRemote ? .green : .primary)
+                Text(!isRemote ? (model.selected.map { "正在播放：\($0.name)" } ?? "准备就绪") : "点击将当前播放切回此设备")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+              }
+              Spacer()
+              Text(!isRemote ? "当前主设备" : "切回本机")
+                .font(.caption2.bold())
+                .foregroundStyle(!isRemote ? .green : model.palette.accent)
+            }
+          }
+
+          ForEach(allRemoteDevices) { host in
+            let active = isRemote && model.syncActiveRemoteUrl == host.wsUrl
+            Button {
+              if host.quickToken.isEmpty { showAdvanced = true }
+              model.switchToDevice(host)
+            } label: {
+              HStack(spacing: 12) {
+                Image(systemName: host.platform == "desktop" ? "laptopcomputer" : "smartphone")
+                  .font(.title3)
+                  .foregroundStyle(active ? .green : model.palette.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(host.hostName)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(active ? .green : .primary)
+                    .lineLimit(1)
+                  Text("\(platformLabel(host.platform)) · \(host.trackTitle.isEmpty ? "同 Wi-Fi 待命" : "正在播：\(host.trackTitle)")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+                Spacer()
+                Text(active ? "当前主设备" : (host.quickToken.isEmpty ? "输码连接" : "设为主设备"))
+                  .font(.caption2.bold())
+                  .foregroundStyle(active ? .green : model.palette.accent)
+              }
+            }
+          }
+
+          if allRemoteDevices.isEmpty {
+            Text("同 Wi-Fi 下打开电脑端或其他手机端油条音乐，会自动出现在这里，点一下即可切换主设备。")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+        } header: {
+          HStack {
+            Text("可用设备（点击即可切换主设备）")
+            Spacer()
+            Button("刷新") { model.refreshSyncDiscovery() }.font(.caption)
+          }
+        }
+
+        if isRemote {
+          Section("播放输出") {
+            Picker("输出模式", selection: Binding(
+              get: { model.syncListenTogether },
+              set: { model.toggleSyncListenTogether($0) }
+            )) {
+              Text("仅主设备出声").tag(false)
+              Text("多端一起听").tag(true)
+            }
+            .pickerStyle(.segmented)
+
+            Button("退出并本机独立续播") { model.handoffSyncToLocal(pauseHost: false) }
+            Button("断开连接", role: .destructive) { model.disconnectSyncClientOnly(silent: false) }
+          }
+        }
+
+        if !model.syncError.isEmpty {
+          Section {
+            Text(model.syncError).font(.caption).foregroundStyle(.red)
+          }
+        }
+
+        Section {
+          DisclosureGroup("二维码配对 / 5G 远程中继 / 发现设置", isExpanded: $showAdvanced) {
+            Toggle("允许同 Wi-Fi 设备发现本机", isOn: Binding(
+              get: { model.syncLocalHostReady },
+              set: { if $0 { model.startSyncHost(silent: false) } else { model.stopSyncHost(silent: false) } }
+            ))
+            Toggle("同 Wi-Fi 免输配对码一键切换", isOn: Binding(
+              get: { model.syncHostAllowLanQuick },
+              set: {
+                model.syncHostAllowLanQuick = $0
+                if model.syncLocalHostReady { model.startSyncHost(silent: true) }
+              }
+            ))
+            if model.syncLocalHostReady && !model.syncHostShareLink.isEmpty {
+              HStack(spacing: 12) {
+                if let img = QrCodeRenderer.render(model.syncHostShareLink) {
+                  Image(uiImage: img)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 88, height: 88)
+                    .padding(6)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                  Text("配对码：\(model.syncHostRoomCode)").font(.headline.monospacedDigit())
+                  Text(model.syncHostUrl).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                  Button("复制配对口令") { model.copySyncShareLink() }.font(.caption)
+                }
+              }
+            }
+            TextField("手动地址 / wss://中继 / 粘贴配对口令", text: $model.syncTargetInput)
+              .textInputAutocapitalization(.never)
+              .autocorrectionDisabled()
+            HStack {
+              TextField("6 位配对码", text: $model.syncCodeInput)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+              Button("连接") { model.connectSync() }
+                .buttonStyle(.borderedProminent)
+            }
+          }
+        }
+      }
+      .navigationTitle("选择播放设备")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭") { model.syncOpen = false }
+        }
+      }
+    }
+  }
+}

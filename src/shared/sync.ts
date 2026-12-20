@@ -4,6 +4,7 @@ export const SYNC_MAGIC = 'youtiao-sync-v1'
 
 export type SyncPlatform = 'desktop' | 'harmony' | 'android' | 'ios'
 export type SyncPlayMode = 'sequential' | 'loop' | 'repeat' | 'shuffle'
+export type SyncQuality = 'standard' | 'exhigh' | 'lossless' | 'hires'
 
 export interface SyncTrack {
   id: string
@@ -25,6 +26,8 @@ export interface SyncRoomState {
   positionMs: number
   positionAtMs: number
   playMode: SyncPlayMode
+  heartbeat?: boolean
+  quality?: SyncQuality
   volume: number
 }
 
@@ -34,6 +37,8 @@ export interface SyncPeer {
   platform: SyncPlatform
   listenTogether: boolean
   rttMs: number
+  hostUrl?: string
+  quickToken?: string
 }
 
 export interface SyncDiscoveredHost {
@@ -61,13 +66,21 @@ export interface SyncCommand {
     | 'playTracks'
     | 'enqueue'
     | 'setMode'
+    | 'setHeartbeat'
+    | 'setQuality'
     | 'setVolume'
+    | 'followHost'
   positionMs?: number
   index?: number
   tracks?: SyncTrack[]
   track?: SyncTrack
   mode?: SyncPlayMode
+  heartbeat?: boolean
+  quality?: SyncQuality
   volume?: number
+  hostUrl?: string
+  quickToken?: string
+  hostName?: string
 }
 
 export interface SyncStatus {

@@ -166,6 +166,8 @@ export interface MusicApi {
   syncSetListenTogether(enabled: boolean): Promise<SyncStatus>
   syncStartDiscovery(): Promise<void>
   syncStopDiscovery(): Promise<void>
+  getBackgroundPlayback(): Promise<boolean>
+  setBackgroundPlayback(enabled: boolean): Promise<boolean>
 }
 
 export const channels = {
@@ -216,4 +218,6 @@ export const channels = {
   syncSetListenTogether: 'music:sync-set-listen-together',
   syncStartDiscovery: 'music:sync-start-discovery',
   syncStopDiscovery: 'music:sync-stop-discovery',
+  getBackgroundPlayback: 'music:get-background-playback',
+  setBackgroundPlayback: 'music:set-background-playback',
 } satisfies Record<keyof MusicApi, string>

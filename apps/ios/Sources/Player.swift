@@ -104,6 +104,37 @@ final class Player: ObservableObject {
   @Published var playbackSpeed: Float = 1.0
   @Published var themeMode = "system"
 
+  // Multi-device Sync (Spotify-Connect style)
+  @Published var syncOpen = false
+  @Published var syncRole = "off"
+  @Published var syncLocalHostReady = false
+  @Published var syncConnected = false
+  @Published var syncConnecting = false
+  @Published var syncHostName = ""
+  @Published var syncActiveRemoteUrl = ""
+  @Published var syncHostUrl = ""
+  @Published var syncHostRoomCode = SyncProtocol.generateCode()
+  @Published var syncHostShareLink = ""
+  @Published var syncHostRelayInput = ""
+  @Published var syncHostAllowLanQuick = true
+  @Published var syncPeers: [SyncPeerDto] = []
+  @Published var syncDiscovered: [SyncDiscoveredHostDto] = []
+  @Published var syncTargetInput = ""
+  @Published var syncCodeInput = ""
+  @Published var syncListenTogether = false
+  @Published var syncRttMs: Int64 = 0
+  @Published var syncError = ""
+  @Published var syncRemoteState: SyncRoomStateDto?
+
+  private var syncHostRevision = 0
+  private var syncClockOffsetMs: Int64 = 0
+  private var syncApplyingRemote = false
+  private var syncDriftTicks = 0
+  private var syncHeartbeatTask: Task<Void, Never>?
+  private var syncRemoteClockTask: Task<Void, Never>?
+  private let syncHost = IOSSyncHost()
+  private let syncClient = IOSSyncClient()
+
   var preferredColorScheme: ColorScheme? {
     switch themeMode {
     case "light": return .light
@@ -266,6 +297,7 @@ final class Player: ObservableObject {
     observePlayer()
     setupAudioObservers()
     setupRemoteCommands()
+    setupSync()
     Task { await loadHome() }
   }
 
@@ -292,9 +324,12 @@ final class Player: ObservableObject {
       Task { @MainActor in
         guard let self else { return }
         guard self.audio === observedPlayer else { return }
-        self.playing = self.audio.timeControlStatus != .paused
+        if !self.isSyncClientActive() || self.syncListenTogether {
+          self.playing = self.audio.timeControlStatus != .paused
+        }
         if !self.playing && self.deck != nil { self.cancelMix() }
         self.updateNowPlayingInfo()
+        self.publishSyncHostState()
       }
     }
 
@@ -552,6 +587,12 @@ final class Player: ObservableObject {
   }
 
   func startHeartbeat() {
+    if isSyncClientActive() {
+      let next = !heartbeatActive
+      syncClient.sendCommand(SyncCommandDto(action: "setHeartbeat", heartbeat: next))
+      showBanner(next ? "已请求主设备开启心动模式" : "已请求主设备退出心动模式")
+      return
+    }
     guard let acc = account else {
       showBanner("请先登录以使用心动模式")
       openQrLogin()
@@ -589,6 +630,7 @@ final class Player: ObservableObject {
         heartbeatActive = true
         playMode = .loop
         playFromList(tracks, startIndex: 0, shuffleStart: false, keepHeartbeat: true)
+        publishSyncHostState()
         showBanner("心动模式已开启 · \(tracks.count) 首")
       }
     }
@@ -1071,7 +1113,467 @@ final class Player: ObservableObject {
     showBanner("已删除本地下载")
   }
 
+  // MARK: - Multi-Device Sync (Spotify-Connect style)
+
+  func isSyncClientActive() -> Bool {
+    syncRole == "client" && syncConnected && !syncApplyingRemote
+  }
+
+  private func setupSync() {
+    syncHost.onPeersChanged = { [weak self] peers in
+      Task { @MainActor in self?.syncPeers = peers }
+    }
+    syncHost.onCommand = { [weak self] cmd, peer in
+      Task { @MainActor in self?.handleSyncHostCommand(cmd, peer: peer) }
+    }
+    syncClient.setSelfHost(syncHost.hostId) { [weak self] in
+      self?.syncHost.sendBeaconNow()
+    }
+    syncClient.onConnected = { [weak self] hostName in
+      Task { @MainActor in
+        guard let self else { return }
+        self.syncRole = "client"
+        self.syncConnected = true
+        self.syncConnecting = false
+        self.heartbeatActive = false
+        if !hostName.isEmpty { self.syncHostName = hostName }
+        self.syncError = ""
+        self.startSyncRemoteClock()
+        if !self.syncListenTogether { self.audio.pause() }
+        self.showBanner("已切换至 \(self.syncHostName.isEmpty ? "主设备" : self.syncHostName) 播放")
+      }
+    }
+    syncClient.onDisconnected = { [weak self] reason, reconnecting in
+      Task { @MainActor in
+        guard let self else { return }
+        self.syncConnected = reconnecting ? false : self.syncHost.isRunning
+        self.syncConnecting = reconnecting
+        self.syncError = reason
+        if !reconnecting {
+          self.syncRole = self.syncHost.isRunning ? "host" : "off"
+          self.syncActiveRemoteUrl = ""
+          self.syncRemoteClockTask?.cancel()
+          self.syncRemoteClockTask = nil
+        }
+      }
+    }
+    syncClient.onState = { [weak self] state, offset in
+      Task { @MainActor in self?.applyRemoteSyncState(state, offsetMs: offset) }
+    }
+    syncClient.onPeers = { [weak self] peers in
+      Task { @MainActor in self?.syncPeers = peers }
+    }
+    syncClient.onMetrics = { [weak self] offset, rtt in
+      Task { @MainActor in
+        self?.syncClockOffsetMs = offset
+        self?.syncRttMs = rtt
+      }
+    }
+    syncClient.onRedirect = { [weak self] nextUrl, nextToken, nextName in
+      Task { @MainActor in
+        guard let self, !nextUrl.isEmpty, nextUrl != self.syncHostUrl else { return }
+        self.syncTargetInput = nextUrl
+        self.syncCodeInput = nextToken
+        if !nextName.isEmpty { self.syncHostName = nextName }
+        self.connectSync()
+      }
+    }
+    syncClient.startDiscovery { [weak self] hosts in
+      Task { @MainActor in self?.syncDiscovered = hosts }
+    }
+    startSyncHost(silent: true)
+  }
+
+  func openSyncSheet() {
+    syncOpen = true
+    syncError = ""
+    syncClient.startDiscovery { [weak self] hosts in
+      Task { @MainActor in self?.syncDiscovered = hosts }
+    }
+  }
+
+  func refreshSyncDiscovery() {
+    syncClient.sendProbe()
+  }
+
+  func copySyncShareLink() {
+    guard !syncHostShareLink.isEmpty else { return }
+    UIPasteboard.general.string = syncHostShareLink
+    showBanner("已复制配对口令")
+  }
+
+  func publishSyncHostState(overridePosMs: Int64? = nil) {
+    guard syncHost.isRunning, syncRole != "client" else { return }
+    let curIdx = currentIndex
+    let start = max(0, curIdx - 15)
+    let end = min(queue.count, start + 80)
+    var slice: [SyncTrackDto] = []
+    if start < end {
+      for i in start..<end {
+        let fb: Int64 = (i == curIdx && duration > 1) ? Int64(duration * 1000) : 0
+        slice.append(SyncProtocol.songToSync(queue[i], fallbackDurationMs: fb))
+      }
+    }
+    let mappedIdx = curIdx >= 0 ? max(0, curIdx - start) : -1
+    let curTrack = selected.map { SyncProtocol.songToSync($0, fallbackDurationMs: duration > 1 ? Int64(duration * 1000) : 0) }
+    let posMs = overridePosMs ?? Int64(max(0, elapsed) * 1000)
+    syncHostRevision += 1
+    let snap = SyncRoomStateDto(
+      revision: syncHostRevision,
+      hostId: syncHost.hostId,
+      hostName: syncHostName.isEmpty ? UIDevice.current.name : syncHostName,
+      playing: playing,
+      track: curTrack,
+      queue: slice,
+      currentIndex: mappedIdx,
+      positionMs: max(0, posMs),
+      positionAtMs: SyncProtocol.nowMs(),
+      playMode: playMode,
+      heartbeat: heartbeatActive,
+      quality: actualQuality,
+      volume: Double(audio.volume)
+    )
+    syncHost.publishState(snap)
+  }
+
+  private func handleSyncHostCommand(_ cmd: SyncCommandDto, peer: SyncPeerDto) {
+    guard syncHost.isRunning else { return }
+    if syncRole == "client" && (cmd.action == "playTracks" || cmd.action == "play" || cmd.action == "playIndex") {
+      disconnectSyncClientOnly(silent: true)
+    }
+    switch cmd.action {
+    case "play": if !playing { togglePlay() }
+    case "pause": if playing { togglePlay() }
+    case "toggle": togglePlay()
+    case "next": stepTrack(1)
+    case "prev": stepTrack(-1)
+    case "seek":
+      if let pos = cmd.positionMs {
+        seek(Double(pos) / 1000.0)
+        publishSyncHostState(overridePosMs: pos)
+      }
+    case "playIndex":
+      if let idx = cmd.index, queue.indices.contains(idx) { playAt(idx) }
+    case "playTracks":
+      if let tracks = cmd.tracks, !tracks.isEmpty {
+        let list = tracks.map { SyncProtocol.syncToSong($0) }
+        let idx = min(max(0, cmd.index ?? 0), list.count - 1)
+        let resumeSec = Double(max(0, cmd.positionMs ?? 0)) / 1000.0
+        heartbeatActive = false
+        if let m = cmd.mode { playMode = m }
+        queue = list
+        playAt(idx, resumeSeconds: resumeSec)
+        showBanner("已切换至本机播放 · 来自 \(peer.name)")
+      }
+    case "enqueue":
+      if let t = cmd.track { enqueueNext(SyncProtocol.syncToSong(t)) }
+    case "setMode":
+      if let m = cmd.mode {
+        heartbeatActive = false
+        cancelMix()
+        playMode = m
+        publishSyncHostState()
+      }
+    case "setQuality":
+      if let q = cmd.quality { setPlayQuality(q) }
+    case "setHeartbeat":
+      if cmd.heartbeat == true {
+        startHeartbeat()
+      } else {
+        heartbeatActive = false
+        publishSyncHostState()
+      }
+    case "setVolume":
+      if let v = cmd.volume { audio.volume = Float(min(1, max(0, v))) }
+    case "followHost":
+      if let nextUrl = cmd.hostUrl, !nextUrl.isEmpty, nextUrl != syncHostUrl {
+        audio.pause()
+        syncTargetInput = nextUrl
+        syncCodeInput = cmd.quickToken ?? ""
+        if let name = cmd.hostName, !name.isEmpty { syncHostName = name }
+        connectSync()
+      }
+    default:
+      break
+    }
+  }
+
+  func startSyncHost(silent: Bool = false) {
+    syncError = ""
+    let label = account.map { "\($0.nickname)的 iPhone" } ?? UIDevice.current.name
+    syncHost.start(
+      hostName: label,
+      roomCode: syncHostRoomCode,
+      relayUrl: syncHostRelayInput,
+      allowLanQuickJoin: syncHostAllowLanQuick
+    ) { [weak self] info in
+      Task { @MainActor in
+        guard let self else { return }
+        guard let info else {
+          self.syncLocalHostReady = false
+          if !silent { self.syncError = "开启本机发现失败，请确认已连接 Wi-Fi" }
+          return
+        }
+        self.syncLocalHostReady = true
+        if self.syncRole != "client" {
+          self.syncRole = "host"
+          self.syncConnected = true
+          self.syncConnecting = false
+          self.syncHostName = info.hostName
+        }
+        self.syncHostUrl = info.hostUrl
+        self.syncHostRoomCode = info.roomCode
+        self.syncHostShareLink = info.shareLink
+        self.syncClient.setSelfAdvertise(
+          hostUrl: info.hostUrl,
+          quickToken: self.syncHostAllowLanQuick ? info.roomCode : "",
+          broadcasts: info.broadcasts
+        )
+        self.syncPeers = []
+        self.syncHeartbeatTask?.cancel()
+        self.syncHeartbeatTask = Task { [weak self] in
+          while !Task.isCancelled {
+            self?.publishSyncHostState()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+          }
+        }
+        if !silent { self.showBanner("已开启附近设备发现") }
+      }
+    }
+  }
+
+  func stopSyncHost(silent: Bool = false) {
+    syncHeartbeatTask?.cancel()
+    syncHeartbeatTask = nil
+    syncHost.stop()
+    syncLocalHostReady = false
+    syncClient.setSelfAdvertise(hostUrl: "", quickToken: "", broadcasts: ["255.255.255.255"])
+    syncPeers = []
+    if syncRole == "host" {
+      syncRole = "off"
+      syncConnected = false
+    }
+    if !silent { showBanner("已关闭附近设备发现") }
+  }
+
+  func disconnectSyncClientOnly(silent: Bool = false) {
+    let wasListening = syncListenTogether
+    syncRemoteClockTask?.cancel()
+    syncRemoteClockTask = nil
+    syncClient.disconnect()
+    syncRole = syncHost.isRunning ? "host" : "off"
+    syncConnected = syncHost.isRunning
+    syncConnecting = false
+    syncListenTogether = false
+    syncRemoteState = nil
+    syncActiveRemoteUrl = ""
+    if wasListening { audio.pause() }
+    if !silent { showBanner("已断开远端设备连接") }
+  }
+
+  private func startSyncRemoteClock() {
+    syncRemoteClockTask?.cancel()
+    syncDriftTicks = 0
+    syncRemoteClockTask = Task { [weak self] in
+      while !Task.isCancelled {
+        guard let self, self.syncRole == "client", self.syncConnected, let state = self.syncRemoteState else {
+          try? await Task.sleep(nanoseconds: 200_000_000)
+          continue
+        }
+        let liveMs = SyncProtocol.estimatePositionMs(state, nowMs: SyncProtocol.nowMs(), clockOffsetMs: self.syncClockOffsetMs)
+        if !self.syncListenTogether {
+          self.elapsed = Double(liveMs) / 1000.0
+        } else {
+          self.syncDriftTicks += 1
+          if self.syncDriftTicks % 6 == 0 && state.playing && self.playing {
+            let localMs = Int64(self.elapsed * 1000)
+            let diff = liveMs - localMs
+            if abs(diff) > 650 {
+              self.audio.seek(to: CMTime(seconds: Double(liveMs) / 1000.0, preferredTimescale: 600))
+            } else if abs(diff) > 200 {
+              self.audio.rate = self.playbackSpeed * (diff > 0 ? 1.04 : 0.96)
+            } else {
+              self.audio.rate = self.playbackSpeed
+            }
+          }
+        }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+      }
+    }
+  }
+
+  func switchToDevice(_ host: SyncDiscoveredHostDto) {
+    if syncRole == "client" && syncActiveRemoteUrl == host.wsUrl {
+      syncOpen = false
+      return
+    }
+    syncTargetInput = host.wsUrl
+    syncHostName = host.hostName
+    if host.quickToken.isEmpty {
+      syncCodeInput = ""
+      showBanner("已填入 \(host.hostName)，请在下方输入 6 位配对码")
+      return
+    }
+    var initCmd: SyncCommandDto?
+    if syncRole == "client", syncConnected, let remote = syncRemoteState, let rTrack = remote.track, remote.playing {
+      let liveMs = SyncProtocol.estimatePositionMs(remote, nowMs: SyncProtocol.nowMs(), clockOffsetMs: syncClockOffsetMs)
+      let list = Array((remote.queue.isEmpty ? [rTrack] : remote.queue).prefix(60))
+      let idx = min(max(0, remote.currentIndex), list.count - 1)
+      initCmd = SyncCommandDto(action: "playTracks", positionMs: liveMs, index: idx, mode: remote.playMode, tracks: list)
+      syncClient.sendCommand(SyncCommandDto(action: "pause"))
+    } else if !isSyncClientActive(), let cur = selected, playing {
+      let curIdx = currentIndex
+      let start = max(0, curIdx - 15)
+      let end = min(queue.count, start + 60)
+      var slice: [SyncTrackDto] = []
+      if start < end {
+        for i in start..<end {
+          let fb: Int64 = (i == curIdx && duration > 1) ? Int64(duration * 1000) : 0
+          slice.append(SyncProtocol.songToSync(queue[i], fallbackDurationMs: fb))
+        }
+      }
+      if slice.isEmpty { slice = [SyncProtocol.songToSync(cur, fallbackDurationMs: Int64(duration * 1000))] }
+      let mappedIdx = curIdx >= 0 ? min(max(0, curIdx - start), slice.count - 1) : 0
+      initCmd = SyncCommandDto(action: "playTracks", positionMs: Int64(max(0, elapsed) * 1000), index: mappedIdx, mode: playMode, tracks: slice)
+      audio.pause()
+    }
+    syncCodeInput = host.quickToken
+    syncOpen = false
+    connectSync(initialCmd: initCmd)
+  }
+
+  func connectSync(initialCmd: SyncCommandDto? = nil) {
+    let raw = syncTargetInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !raw.isEmpty else {
+      syncError = "请输入局域网地址、中继地址或粘贴配对口令"
+      return
+    }
+    syncError = ""
+    syncRole = "client"
+    syncConnecting = true
+    syncActiveRemoteUrl = raw
+    let label = account.map { "\($0.nickname)的 iPhone" } ?? UIDevice.current.name
+    let ok = syncClient.connect(
+      rawTarget: raw,
+      token: syncCodeInput,
+      clientName: label,
+      listenTogether: syncListenTogether,
+      initialCmd: initialCmd
+    )
+    if !ok {
+      syncRole = syncHost.isRunning ? "host" : "off"
+      syncActiveRemoteUrl = ""
+      syncConnecting = false
+      syncError = "协同地址格式无效，请检查后重试"
+    }
+  }
+
+  private func applyRemoteSyncState(_ state: SyncRoomStateDto, offsetMs: Int64) {
+    syncRemoteState = state
+    syncClockOffsetMs = offsetMs
+    heartbeatActive = state.heartbeat
+    if !state.hostName.isEmpty { syncHostName = state.hostName }
+    playMode = state.playMode
+    if let q = state.quality {
+      actualQuality = q
+      if !syncListenTogether { playQuality = q }
+    }
+    guard let track = state.track else { return }
+    let targetSong = SyncProtocol.syncToSong(track)
+    let mappedQueue = state.queue.isEmpty ? [targetSong] : state.queue.map { SyncProtocol.syncToSong($0) }
+    let targetIdx = min(max(0, state.currentIndex), mappedQueue.count - 1)
+    let liveMs = SyncProtocol.estimatePositionMs(state, nowMs: SyncProtocol.nowMs(), clockOffsetMs: offsetMs)
+    let prevId = selected?.id
+
+    syncApplyingRemote = true
+    defer { syncApplyingRemote = false }
+    queue = mappedQueue
+    currentIndex = targetIdx
+    if !syncListenTogether {
+      if audio.timeControlStatus == .playing { audio.pause() }
+      selected = targetSong
+      playing = state.playing
+      duration = max(1, Double(targetSong.durationMs) / 1000.0)
+      elapsed = Double(liveMs) / 1000.0
+      if prevId != targetSong.id {
+        loadLyrics(for: targetSong)
+        themeTask?.cancel()
+        themeTask = Task {
+          let p = await CoverThemeExtractor.extract(from: targetSong.coverString)
+          if !Task.isCancelled { withAnimation(.easeOut(duration: 0.5)) { palette = p } }
+        }
+      }
+    } else {
+      if prevId != targetSong.id {
+        playAt(targetIdx, resumeSeconds: Double(liveMs) / 1000.0)
+      } else {
+        if state.playing && audio.timeControlStatus == .paused { audio.play() }
+        else if !state.playing && audio.timeControlStatus == .playing { audio.pause() }
+        if abs(Double(liveMs) / 1000.0 - elapsed) > 0.65 {
+          audio.seek(to: CMTime(seconds: Double(liveMs) / 1000.0, preferredTimescale: 600))
+        }
+      }
+    }
+  }
+
+  func toggleSyncListenTogether(_ enabled: Bool) {
+    syncListenTogether = enabled
+    guard syncRole == "client", syncConnected else { return }
+    syncClient.setListenTogether(enabled)
+    if enabled, let state = syncRemoteState, state.track != nil {
+      let liveMs = SyncProtocol.estimatePositionMs(state, nowMs: SyncProtocol.nowMs(), clockOffsetMs: syncClockOffsetMs)
+      let idx = min(max(0, currentIndex), max(0, queue.count - 1))
+      if !queue.isEmpty { playAt(idx, resumeSeconds: Double(liveMs) / 1000.0) }
+      showBanner("已开启本机同步出声（一起听）")
+    } else if !enabled {
+      audio.pause()
+      showBanner("已切换为纯遥控模式")
+    }
+  }
+
+  func handoffSyncToLocal(pauseHost: Bool) {
+    let state = syncRemoteState
+    let offset = syncClockOffsetMs
+    let wasListening = syncListenTogether
+    if pauseHost && syncRole == "client" && syncConnected {
+      if syncLocalHostReady && !syncHostUrl.isEmpty {
+        syncClient.sendCommand(SyncCommandDto(
+          action: "followHost",
+          hostUrl: syncHostUrl,
+          quickToken: syncHostAllowLanQuick ? syncHostRoomCode : "",
+          hostName: UIDevice.current.name
+        ))
+      } else {
+        syncClient.sendCommand(SyncCommandDto(action: "pause"))
+      }
+    }
+    disconnectSyncClientOnly(silent: true)
+    heartbeatActive = false
+    syncOpen = false
+    if let state, let rTrack = state.track {
+      let targetSec = Double(SyncProtocol.estimatePositionMs(state, nowMs: SyncProtocol.nowMs(), clockOffsetMs: offset)) / 1000.0
+      let list = state.queue.isEmpty ? [SyncProtocol.syncToSong(rTrack)] : state.queue.map { SyncProtocol.syncToSong($0) }
+      let idx = min(max(0, state.currentIndex), list.count - 1)
+      queue = list
+      if wasListening && selected?.id == list[idx].id && audio.currentItem != nil {
+        audio.rate = playbackSpeed
+        seek(targetSec)
+        if !playing { audio.play() }
+      } else {
+        playAt(idx, resumeSeconds: targetSec)
+      }
+      showBanner(pauseHost ? "已切换回本机播放" : "已退出协同，本机独立续播")
+    } else {
+      showBanner("已切换回本机播放")
+    }
+  }
+
   func enqueueNext(_ song: Song) {
+    if isSyncClientActive() {
+      syncClient.sendCommand(SyncCommandDto(action: "enqueue", track: SyncProtocol.songToSync(song)))
+      showBanner("已添加到主设备待播队列")
+      return
+    }
     if queue.isEmpty {
       playFromList([song], startIndex: 0)
       return
@@ -1079,6 +1581,7 @@ final class Player: ObservableObject {
     let idx = min(max(0, currentIndex + 1), queue.count)
     queue.insert(song, at: idx)
     persistQueueState()
+    publishSyncHostState()
     showBanner("已加入下一首：\(song.name)")
   }
 
@@ -1087,6 +1590,7 @@ final class Player: ObservableObject {
     queue.remove(at: idx)
     if idx < currentIndex { currentIndex -= 1 }
     persistQueueState()
+    publishSyncHostState()
   }
 
   func cyclePlayMode() {
@@ -1099,15 +1603,29 @@ final class Player: ObservableObject {
     if let idx = all.firstIndex(of: playMode) {
       playMode = all[(idx + 1) % all.count]
       showBanner("播放方式：\(playMode.rawValue)")
+      if isSyncClientActive() {
+        syncClient.sendCommand(SyncCommandDto(action: "setMode", mode: playMode))
+      } else {
+        publishSyncHostState()
+      }
     }
   }
 
   func setPlayQuality(_ quality: AudioQuality) {
+    if isSyncClientActive() {
+      playQuality = quality
+      actualQuality = quality
+      syncClient.sendCommand(SyncCommandDto(action: "setQuality", quality: quality))
+      showBanner("已切换主设备音质：\(quality.label)")
+      return
+    }
     playQuality = quality
     store.savePlayQuality(quality)
     showBanner("默认播放音质：\(quality.label)")
     if selected != nil && !isLocalPlayback && currentIndex >= 0 {
       playAt(currentIndex, resumeSeconds: elapsed)
+    } else {
+      publishSyncHostState()
     }
   }
 
@@ -1136,6 +1654,12 @@ final class Player: ObservableObject {
 
   func playFromList(_ songs: [Song], startIndex: Int, shuffleStart: Bool = false, keepHeartbeat: Bool = false) {
     guard !songs.isEmpty else { return }
+    if isSyncClientActive() {
+      let slice = Array(songs.prefix(40)).map { SyncProtocol.songToSync($0) }
+      let idx = shuffleStart ? Int.random(in: slice.indices) : min(max(0, startIndex), slice.count - 1)
+      syncClient.sendCommand(SyncCommandDto(action: "playTracks", index: idx, tracks: slice))
+      return
+    }
     if !keepHeartbeat { heartbeatActive = false }
     queue = songs
     if shuffleStart {
@@ -1161,11 +1685,19 @@ final class Player: ObservableObject {
   }
 
   func stepTrack(_ delta: Int) {
+    if isSyncClientActive() {
+      syncClient.sendCommand(SyncCommandDto(action: delta >= 0 ? "next" : "prev"))
+      return
+    }
     let target = nextIndex(step: delta, automatic: false)
     if target >= 0 { playAt(target) }
   }
 
   func togglePlay() {
+    if isSyncClientActive() {
+      syncClient.sendCommand(SyncCommandDto(action: "toggle"))
+      return
+    }
     if audio.currentItem == nil || audio.currentItem?.status == .failed {
       if currentIndex >= 0 { playAt(currentIndex) }
     } else if playing {
@@ -1181,11 +1713,17 @@ final class Player: ObservableObject {
   }
 
   func seek(_ seconds: Double) {
-    cancelMix()
     let clamped = min(max(0, seconds), max(1, duration))
+    if isSyncClientActive() {
+      elapsed = clamped
+      syncClient.sendCommand(SyncCommandDto(action: "seek", positionMs: Int64(clamped * 1000)))
+      return
+    }
+    cancelMix()
     audio.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
     elapsed = clamped
     updateNowPlayingInfo()
+    publishSyncHostState(overridePosMs: Int64(clamped * 1000))
   }
 
   private func loadLyrics(for song: Song, forceRefresh: Bool = false) {
@@ -1244,6 +1782,7 @@ final class Player: ObservableObject {
     recentTracks = Array(([song] + recentTracks.filter { $0.id != song.id }).prefix(100))
     store.saveRecent(recentTracks)
     persistQueueState()
+    publishSyncHostState(overridePosMs: Int64(resumeSeconds * 1000))
 
     loadLyrics(for: song)
     themeTask?.cancel()

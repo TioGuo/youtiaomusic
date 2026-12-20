@@ -1,6 +1,7 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, ipcMain, nativeTheme, net, session as electronSession, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, session as electronSession, Tray, type IpcMainInvokeEvent } from 'electron'
 import { BeatModelStore, MixStreams, streamSegment } from './mix-assets'
 import { beatModelEvent, channels, PAGE_SIZE, syncCommandEvent, syncStatusEvent, type MusicApi, type SearchKind } from '../shared/music'
 import { SyncManager } from './sync-server'
@@ -20,6 +21,77 @@ import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, log
 
 const rendererFile = join(__dirname, '../renderer/index.html')
 const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
+let isQuitting = false
+let tray: Tray | null = null
+let backgroundPlayback = true
+
+function desktopPrefsPath() {
+  return join(app.getPath('userData'), 'desktop-prefs.json')
+}
+
+function loadDesktopPrefs() {
+  try {
+    const file = desktopPrefsPath()
+    if (!existsSync(file)) return
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { backgroundPlayback?: unknown }
+    if (typeof parsed.backgroundPlayback === 'boolean') {
+      backgroundPlayback = parsed.backgroundPlayback
+    }
+  } catch { /* ignore */ }
+}
+
+function saveDesktopPrefs() {
+  try {
+    writeFileSync(desktopPrefsPath(), JSON.stringify({ backgroundPlayback }), 'utf8')
+  } catch { /* ignore */ }
+}
+
+function showMainWindow() {
+  const win = BrowserWindow.getAllWindows()[0]
+  if (win) {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  } else {
+    openWindow()
+  }
+}
+
+async function ensureTray() {
+  if (tray) return
+  try {
+    const devIcon = join(__dirname, '../../build/icon.ico')
+    let icon = !app.isPackaged && existsSync(devIcon)
+      ? nativeImage.createFromPath(devIcon)
+      : await app.getFileIcon(process.execPath, { size: 'small' })
+    if (icon.isEmpty() && existsSync(devIcon)) {
+      icon = nativeImage.createFromPath(devIcon)
+    }
+    const created = new Tray(icon)
+    created.setToolTip('油条音乐')
+    created.setContextMenu(Menu.buildFromTemplate([
+      { label: '打开油条音乐', click: () => showMainWindow() },
+      { type: 'separator' },
+      {
+        label: '退出油条音乐',
+        click: () => {
+          isQuitting = true
+          app.quit()
+        },
+      },
+    ]))
+    created.on('click', () => showMainWindow())
+    created.on('double-click', () => showMainWindow())
+    tray = created
+  } catch { /* ignore */ }
+}
+
+function destroyTray() {
+  if (tray) {
+    tray.destroy()
+    tray = null
+  }
+}
 
 function offsetOf(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
@@ -440,6 +512,16 @@ const endpoints: MusicApi = {
   async syncStopDiscovery() {
     syncManager.stopDiscovery()
   },
+  async getBackgroundPlayback() {
+    return backgroundPlayback
+  },
+  async setBackgroundPlayback(enabled) {
+    backgroundPlayback = Boolean(enabled)
+    saveDesktopPrefs()
+    if (backgroundPlayback) void ensureTray()
+    else destroyTray()
+    return backgroundPlayback
+  },
 }
 
 function isTrustedFrame(address: string): boolean {
@@ -509,6 +591,13 @@ function openWindow() {
   })
   window.on('maximize', () => window.webContents.send(windowChannels.changed, true))
   window.on('unmaximize', () => window.webContents.send(windowChannels.changed, false))
+  window.on('close', event => {
+    if (!isQuitting && backgroundPlayback) {
+      event.preventDefault()
+      window.hide()
+      void ensureTray()
+    }
+  })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   if (developmentUrl) void window.loadURL(developmentUrl)
@@ -519,11 +608,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    const window = BrowserWindow.getAllWindows()[0]
-    if (window?.isMinimized()) window.restore()
-    window?.focus()
+    showMainWindow()
   })
   void app.whenReady().then(() => {
+    loadDesktopPrefs()
     const browserSession = electronSession.defaultSession
     // Anonymous media elements need CORS for MediaElementAudioSourceNode.
     browserSession.webRequest.onHeadersReceived({
@@ -568,14 +656,21 @@ if (!app.requestSingleInstanceLock()) {
     for (const name of Object.keys(channels) as (keyof MusicApi)[]) register(name)
     registerWindowControls()
     openWindow()
+    if (backgroundPlayback) void ensureTray()
     syncManager.startDiscovery()
     void syncManager.startHost({ allowLanQuickJoin: true }).catch(() => {})
     // 错开首屏会话校验与推荐请求，避免冷启动大索引下载挤占代理连接。
     setTimeout(() => void community.refresh(lyricFiles), 5_000).unref()
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) openWindow()
+      showMainWindow()
     })
   })
-  app.on('before-quit', () => syncManager.dispose())
-  app.on('window-all-closed', () => app.quit())
+  app.on('before-quit', () => {
+    isQuitting = true
+    destroyTray()
+    syncManager.dispose()
+  })
+  app.on('window-all-closed', () => {
+    if (isQuitting || !backgroundPlayback) app.quit()
+  })
 }

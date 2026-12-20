@@ -334,6 +334,36 @@ internal fun LandscapeNowPlayingContent(
         IconButton(onClick = { model.expanded = false }, modifier = Modifier.size(34.dp)) {
           Icon(Icons.Rounded.KeyboardArrowDown, null, tint = appColors().textSecondary)
         }
+        Spacer(Modifier.weight(1f))
+        val remoteActive = model.syncRole == "client" && model.syncConnected
+        val syncActive = remoteActive || model.syncPeers.isNotEmpty()
+        Row(
+          Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (remoteActive) appColors().surfaceCard else Color.Transparent)
+            .clickable { model.openSyncSheet() }
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+          Icon(
+            Icons.Rounded.Devices,
+            null,
+            tint = if (syncActive) appColors().statusSuccess else appColors().textSecondary,
+            modifier = Modifier.size(18.dp)
+          )
+          if (remoteActive) {
+            Text(
+              model.syncHostName.ifBlank { "其他设备" },
+              color = appColors().statusSuccess,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.widthIn(max = 96.dp)
+            )
+          }
+        }
       }
       Column(
         Modifier.weight(1f).fillMaxWidth(),
@@ -563,7 +593,22 @@ internal fun NowPlayingStage(
           }
         }
         Spacer(Modifier.weight(1f))
-        Spacer(Modifier.size(38.dp))
+        val remoteActive = model.syncRole == "client" && model.syncConnected
+        val syncActive = remoteActive || model.syncPeers.isNotEmpty()
+        IconButton(
+          onClick = { model.openSyncSheet() },
+          modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(appColors().borderStrong)
+        ) {
+          Icon(
+            Icons.Rounded.Devices,
+            null,
+            tint = if (syncActive) appColors().statusSuccess else appColors().textPrimary,
+            modifier = Modifier.size(19.dp)
+          )
+        }
       }
 
       if (song == null) {
@@ -655,6 +700,27 @@ internal fun NowPlayingStage(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                   )
+                }
+                if (model.syncRole == "client" && model.syncConnected) {
+                  Row(
+                    Modifier
+                      .clip(RoundedCornerShape(12.dp))
+                      .background(appColors().surfaceElevated)
+                      .clickable { model.openSyncSheet() }
+                      .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                  ) {
+                    Icon(Icons.Rounded.Devices, null, tint = appColors().statusSuccess, modifier = Modifier.size(13.dp))
+                    Text(
+                      "正在 ${model.syncHostName.ifBlank { "其他设备" }} 播放 ▾",
+                      color = appColors().statusSuccess,
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
                 }
                 if (model.isTrialStream) {
                   Box(Modifier.clip(RoundedCornerShape(12.dp)).background(appColors().statusWarningBg).padding(horizontal = 9.dp, vertical = 4.dp)) {

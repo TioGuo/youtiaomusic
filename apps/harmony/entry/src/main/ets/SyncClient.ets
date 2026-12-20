@@ -1,6 +1,6 @@
 import { socket, webSocket } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
-import { Artist, Song } from './Catalog'
+import { Artist, AudioQuality, Song } from './Catalog'
 import { PlayMode } from './UiModels'
 
 export const SYNC_DEFAULT_PORT: number = 41826
@@ -27,6 +27,8 @@ export interface SyncRoomStateDto {
   positionMs: number
   positionAtMs: number
   playMode: PlayMode
+  heartbeat?: boolean
+  quality?: AudioQuality
   volume: number
 }
 
@@ -49,6 +51,8 @@ export interface SyncPeerDto {
   platform: string
   listenTogether: boolean
   rttMs: number
+  hostUrl?: string
+  quickToken?: string
 }
 
 export interface SyncParsedTarget {
@@ -60,7 +64,12 @@ export interface SyncCmdExtra {
   positionMs?: number
   index?: number
   mode?: PlayMode
+  heartbeat?: boolean
+  quality?: AudioQuality
   volume?: number
+  hostUrl?: string
+  quickToken?: string
+  hostName?: string
   track?: SyncTrackDto
   tracks?: SyncTrackDto[]
 }
@@ -76,6 +85,7 @@ export interface SyncClientCallbacks {
   onState: (state: SyncRoomStateDto, clockOffsetMs: number) => void
   onPeers: (peers: SyncPeerDto[]) => void
   onMetrics: (clockOffsetMs: number, rttMs: number) => void
+  onRedirect?: (hostUrl: string, quickToken: string, hostName: string) => void
 }
 
 export function normalizeSyncCode(raw: string): string {
@@ -235,6 +245,9 @@ function parseStateObj(raw: Object | undefined): SyncRoomStateDto | null {
   const modeStr = strVal(o, 'playMode')
   const playMode: PlayMode =
     modeStr === 'sequential' || modeStr === 'repeat' || modeStr === 'shuffle' ? modeStr : 'loop'
+  const qStr = strVal(o, 'quality')
+  const quality: AudioQuality | undefined =
+    qStr === 'standard' || qStr === 'exhigh' || qStr === 'lossless' || qStr === 'hires' ? qStr : undefined
   return {
     revision: numVal(o, 'revision'),
     hostId: strVal(o, 'hostId'),
@@ -246,6 +259,8 @@ function parseStateObj(raw: Object | undefined): SyncRoomStateDto | null {
     positionMs: numVal(o, 'positionMs'),
     positionAtMs: numVal(o, 'positionAtMs'),
     playMode: playMode,
+    heartbeat: boolVal(o, 'heartbeat'),
+    quality: quality,
     volume: numVal(o, 'volume')
   }
 }
@@ -261,7 +276,9 @@ function parsePeersArr(raw: Object | undefined): SyncPeerDto[] {
       name: strVal(item, 'name') || '设备',
       platform: strVal(item, 'platform') || 'harmony',
       listenTogether: boolVal(item, 'listenTogether'),
-      rttMs: numVal(item, 'rttMs')
+      rttMs: numVal(item, 'rttMs'),
+      hostUrl: strVal(item, 'hostUrl'),
+      quickToken: normalizeSyncCode(strVal(item, 'quickToken'))
     })
   }
   return out
@@ -290,11 +307,20 @@ export class HarmonySyncClient {
   private pendingInitCmd: SyncInitialCmd | null = null
 
   private selfHostId: string = ''
+  private selfHostUrl: string = ''
+  private selfQuickToken: string = ''
+  private probeBroadcasts: string[] = ['255.255.255.255']
   private onProbeReceived: (() => void) | null = null
 
   setSelfHostId(hostId: string, onProbe: (() => void) | null): void {
     this.selfHostId = hostId
     this.onProbeReceived = onProbe
+  }
+
+  setSelfAdvertise(hostUrl: string, quickToken: string, broadcasts: string[]): void {
+    this.selfHostUrl = hostUrl
+    this.selfQuickToken = quickToken
+    this.probeBroadcasts = broadcasts.length > 0 ? broadcasts : ['255.255.255.255']
   }
 
   sendDiscoveryProbe(): void {
@@ -304,10 +330,12 @@ export class HarmonySyncClient {
       kind: 'probe',
       senderId: this.clientId
     })
-    this.udp.send({
-      data: payload,
-      address: { address: '255.255.255.255', port: SYNC_DISCOVERY_PORT, family: 1 }
-    }).catch(() => {})
+    for (let i = 0; i < this.probeBroadcasts.length; i++) {
+      this.udp.send({
+        data: payload,
+        address: { address: this.probeBroadcasts[i], port: SYNC_DISCOVERY_PORT, family: 1 }
+      }).catch(() => {})
+    }
   }
 
   startDiscovery(onChange: (hosts: SyncDiscoveredHostDto[]) => void): void {
@@ -433,7 +461,9 @@ export class HarmonySyncClient {
         clientId: this.clientId,
         name: this.activeClientName,
         platform: 'harmony',
-        listenTogether: this.listenTogether
+        listenTogether: this.listenTogether,
+        hostUrl: this.selfHostUrl,
+        quickToken: this.selfQuickToken
       }))
       this.sendRaw(JSON.stringify({ type: 'ping', clientSentMs: Date.now() }))
       if (this.pendingInitCmd) {
@@ -534,6 +564,13 @@ export class HarmonySyncClient {
     } else if (type === 'peers') {
       const peers = parsePeersArr(msg['peers'])
       if (this.callbacks) this.callbacks.onPeers(peers)
+    } else if (type === 'redirect') {
+      const nextUrl = strVal(msg, 'hostUrl')
+      const nextToken = normalizeSyncCode(strVal(msg, 'quickToken'))
+      const nextName = strVal(msg, 'hostName')
+      if (nextUrl.length > 0 && this.callbacks && this.callbacks.onRedirect) {
+        this.callbacks.onRedirect(nextUrl, nextToken, nextName)
+      }
     } else if (type === 'pong') {
       const sent = numVal(msg, 'clientSentMs')
       const serverNow = numVal(msg, 'serverNowMs')
@@ -570,7 +607,12 @@ export class HarmonySyncClient {
       if (extra.positionMs !== undefined) payload['positionMs'] = extra.positionMs
       if (extra.index !== undefined) payload['index'] = extra.index
       if (extra.mode !== undefined) payload['mode'] = extra.mode
+      if (extra.heartbeat !== undefined) payload['heartbeat'] = extra.heartbeat
+      if (extra.quality !== undefined) payload['quality'] = extra.quality
       if (extra.volume !== undefined) payload['volume'] = extra.volume
+      if (extra.hostUrl !== undefined) payload['hostUrl'] = extra.hostUrl
+      if (extra.quickToken !== undefined) payload['quickToken'] = extra.quickToken
+      if (extra.hostName !== undefined) payload['hostName'] = extra.hostName
       if (extra.track !== undefined) payload['track'] = extra.track
       if (extra.tracks !== undefined) payload['tracks'] = extra.tracks
     }

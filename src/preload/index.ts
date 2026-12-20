@@ -63,6 +63,8 @@ const music: MusicBridge = {
   syncSetListenTogether: enabled => ipcRenderer.invoke(channels.syncSetListenTogether, enabled),
   syncStartDiscovery: () => ipcRenderer.invoke(channels.syncStartDiscovery),
   syncStopDiscovery: () => ipcRenderer.invoke(channels.syncStopDiscovery),
+  getBackgroundPlayback: () => ipcRenderer.invoke(channels.getBackgroundPlayback),
+  setBackgroundPlayback: enabled => ipcRenderer.invoke(channels.setBackgroundPlayback, enabled),
   onSyncStatus(callback) {
     const listener = (_event: Electron.IpcRendererEvent, status: SyncStatus) => callback(status)
     ipcRenderer.on(syncStatusEvent, listener)
