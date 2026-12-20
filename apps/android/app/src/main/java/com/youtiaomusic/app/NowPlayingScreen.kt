@@ -62,8 +62,10 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -308,6 +310,36 @@ private fun InterludeDots(progress: Float, right: Boolean, accent: Color) {
 }
 
 @Composable
+private fun PlayModeIcon(model: MusicModel, accent: Color, compact: Boolean) {
+  val colors = appColors()
+  if (model.heartbeatActive) {
+    val tint = accent.copy(alpha = if (colors == DarkAppColors) 0.42f else 0.27f)
+    Box(
+      Modifier.size(if (compact) 32.dp else 36.dp).background(tint, CircleShape),
+      contentAlignment = Alignment.Center
+    ) {
+      Icon(
+        painterResource(R.drawable.ic_heartbeat), "心动模式",
+        modifier = Modifier.size(if (compact) 18.dp else 21.dp),
+        tint = tint.compositeOver(colors.textPrimary)
+      )
+    }
+  } else {
+    val loopTint = if (compact) colors.textMuted else colors.textSecondary
+    Icon(
+      when (model.playMode) {
+        PlayMode.REPEAT -> Icons.Rounded.RepeatOne
+        PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
+        PlayMode.SEQUENTIAL -> Icons.Rounded.PlaylistPlay
+        PlayMode.LOOP -> Icons.Rounded.Repeat
+      },
+      null,
+      tint = if (model.playMode == PlayMode.LOOP) loopTint else accent
+    )
+  }
+}
+
+@Composable
 internal fun LandscapeNowPlayingContent(
   model: MusicModel,
   song: Song,
@@ -449,17 +481,7 @@ internal fun LandscapeNowPlayingContent(
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           IconButton(onClick = { model.cyclePlayMode() }, modifier = Modifier.size(38.dp)) {
-            Icon(
-              if (model.heartbeatActive) Icons.Rounded.Favorite
-              else when (model.playMode) {
-                PlayMode.REPEAT -> Icons.Rounded.RepeatOne
-                PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
-                PlayMode.SEQUENTIAL -> Icons.Rounded.PlaylistPlay
-                PlayMode.LOOP -> Icons.Rounded.Repeat
-              },
-              null,
-              tint = if (model.playMode == PlayMode.LOOP && !model.heartbeatActive) appColors().textMuted else accent
-            )
+            PlayModeIcon(model, accent, compact = true)
           }
           IconButton(onClick = { model.stepTrack(-1) }, modifier = Modifier.size(44.dp)) {
             Icon(Icons.Rounded.SkipPrevious, null, tint = appColors().textPrimary, modifier = Modifier.size(28.dp))
@@ -811,17 +833,7 @@ internal fun NowPlayingStage(
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           IconButton(onClick = { model.cyclePlayMode() }) {
-            Icon(
-              if (model.heartbeatActive) Icons.Rounded.Favorite
-              else when (model.playMode) {
-                PlayMode.REPEAT -> Icons.Rounded.RepeatOne
-                PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
-                PlayMode.SEQUENTIAL -> Icons.Rounded.PlaylistPlay
-                PlayMode.LOOP -> Icons.Rounded.Repeat
-              },
-              null,
-              tint = if (model.playMode == PlayMode.LOOP && !model.heartbeatActive) appColors().textSecondary else accent
-            )
+            PlayModeIcon(model, accent, compact = false)
           }
           IconButton(onClick = { model.stepTrack(-1) }, modifier = Modifier.size(52.dp)) {
             Icon(Icons.Rounded.SkipPrevious, null, tint = appColors().textPrimary, modifier = Modifier.size(34.dp))

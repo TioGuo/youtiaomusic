@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct NowPlayingStage: View {
+  @Environment(\.colorScheme) private var colorScheme
   @ObservedObject var model: Player
   let isSplitPane: Bool
   @State private var dragging = false
@@ -321,9 +322,7 @@ struct NowPlayingStage: View {
 
           HStack {
             Button { model.cyclePlayMode() } label: {
-              Image(systemName: playModeIcon)
-                .font(.subheadline)
-                .foregroundStyle(model.playMode == .loop && !model.heartbeatActive ? AppTheme.textMuted : model.palette.accent)
+              playModeLabel(compact: true)
             }
             Spacer()
             Button { model.stepTrack(-1) } label: {
@@ -586,9 +585,7 @@ struct NowPlayingStage: View {
 
         HStack {
           Button { model.cyclePlayMode() } label: {
-            Image(systemName: playModeIcon)
-              .font(.title3)
-              .foregroundStyle(model.playMode == .loop && !model.heartbeatActive ? AppTheme.textSecondary : model.palette.accent)
+            playModeLabel(compact: false)
           }
           Spacer()
           Button { model.stepTrack(-1) } label: {
@@ -624,8 +621,28 @@ struct NowPlayingStage: View {
     .padding(.vertical, 12)
   }
 
+  @ViewBuilder
+  private func playModeLabel(compact: Bool) -> some View {
+    if model.heartbeatActive {
+      let tint = model.palette.accent.opacity(colorScheme == .dark ? 0.42 : 0.27)
+      let size: CGFloat = compact ? 32 : 36
+      let iconSize: CGFloat = compact ? 18 : 21
+      Color.adaptiveInk
+        .overlay(tint)
+        .frame(width: iconSize, height: iconSize)
+        .mask(Image("Heartbeat").resizable())
+        .frame(width: size, height: size)
+        .background(tint, in: Circle())
+        .accessibilityLabel("心动模式")
+    } else {
+      let loopTint = compact ? AppTheme.textMuted : AppTheme.textSecondary
+      Image(systemName: playModeIcon)
+        .font(compact ? .subheadline : .title3)
+        .foregroundStyle(model.playMode == .loop ? loopTint : model.palette.accent)
+    }
+  }
+
   private var playModeIcon: String {
-    if model.heartbeatActive { return "heart.fill" }
     switch model.playMode {
     case .sequential: return "text.line.first.and.arrowtriangle.forward"
     case .loop: return "repeat"

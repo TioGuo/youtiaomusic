@@ -1,4 +1,4 @@
-import { curves } from '@kit.ArkUI'
+import { ColorMetrics, curves } from '@kit.ArkUI'
 import {
   Artist,
   artistText,
@@ -393,6 +393,30 @@ export struct NowPlayingStageView {
   }
 
   @Builder
+  private playModeIcon(compact: boolean) {
+    if (this.heartbeatActive) {
+      Stack() {
+        Image($r('app.media.heartbeat'))
+          .width(compact ? 18 : 21).height(compact ? 18 : 21)
+          .fillColor(ColorMetrics.resourceColor(this.colors.textPrimary)
+            .blendColor(ColorMetrics.resourceColor(this.lightColor)).color)
+          .accessibilityText('心动模式')
+      }
+      .width(compact ? 32 : 36).height(compact ? 32 : 36)
+      .borderRadius(18)
+      .backgroundColor(this.lightColor)
+    } else {
+      SymbolGlyph(
+        this.playMode === 'sequential' ? $r('sys.symbol.order_play')
+          : this.playMode === 'repeat' ? $r('sys.symbol.repeat_1')
+            : this.playMode === 'shuffle' ? $r('sys.symbol.shuffle') : $r('sys.symbol.repeat')
+      )
+        .fontSize(compact ? 19 : 22)
+        .fontColor([this.playMode === 'loop' ? (compact ? this.colors.textMuted : this.colors.textSecondary) : this.accent])
+    }
+  }
+
+  @Builder
   private landscapeContent() {
     if (this.song) {
       Row({ space: 16 }) {
@@ -556,14 +580,7 @@ export struct NowPlayingStageView {
 
             Row() {
               Column() {
-                SymbolGlyph(
-                  this.heartbeatActive ? $r('sys.symbol.heart_fill')
-                    : this.playMode === 'sequential' ? $r('sys.symbol.order_play')
-                      : this.playMode === 'repeat' ? $r('sys.symbol.repeat_1')
-                        : this.playMode === 'shuffle' ? $r('sys.symbol.shuffle') : $r('sys.symbol.repeat')
-                )
-                  .fontSize(19)
-                  .fontColor([this.playMode === 'loop' && !this.heartbeatActive ? this.colors.textMuted : this.accent])
+                this.playModeIcon(true)
               }
               .width(36).height(36).justifyContent(FlexAlign.Center)
               .onClick(() => { this.onCyclePlayMode() })
@@ -1216,19 +1233,7 @@ export struct NowPlayingStageView {
 
             Row() {
               Column() {
-                SymbolGlyph(
-                  this.heartbeatActive
-                    ? $r('sys.symbol.heart_fill')
-                    : this.playMode === 'sequential'
-                      ? $r('sys.symbol.order_play')
-                      : this.playMode === 'repeat'
-                        ? $r('sys.symbol.repeat_1')
-                        : this.playMode === 'shuffle'
-                          ? $r('sys.symbol.shuffle')
-                          : $r('sys.symbol.repeat')
-                )
-                  .fontSize(22)
-                  .fontColor([this.playMode === 'loop' && !this.heartbeatActive ? this.colors.textSecondary : this.accent])
+                this.playModeIcon(false)
               }
               .width(44)
               .height(44)
