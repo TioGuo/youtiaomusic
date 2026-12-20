@@ -29,7 +29,14 @@ function App() {
   const accountId = account?.id
   const localPlayer = usePlayer(accountId)
   const { notice, notify } = useNotice()
-  const sync = useSync(localPlayer, notify)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const openLogin = useCallback(() => setAccountOpen(true), [])
+  const syncLikeNotifierRef = useRef<((trackId: string, liked: boolean, syncedToCloud: boolean) => void) | null>(null)
+  const likes = useLikedSongs(accountId, openLogin, notify, (trackId, liked, syncedToCloud) => {
+    syncLikeNotifierRef.current?.(trackId, liked, syncedToCloud)
+  })
+  const sync = useSync(localPlayer, notify, likes)
+  syncLikeNotifierRef.current = sync.notifyLocalLike
   const player = sync.effectivePlayer
   usePreloadLyrics(player.selected?.id, player.upNext?.id)
   const cover = player.selected?.cover
@@ -43,7 +50,6 @@ function App() {
   const theme = useCoverTheme(cover, nextCover, lyricsOpen)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const requestedLyrics = useRef(false)
-  const likes = useLikedSongs(accountId, openLogin, notify)
   const [saving, setSaving] = useState(false)
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false)
@@ -73,7 +79,6 @@ function App() {
   }
   const downloads = useDownloads(accountId, openLogin, notify, player.quality)
   const { daily, discovery, retryDaily, retryDiscovery } = useRecommendations(accountId, route.kind)
-  const [accountOpen, setAccountOpen] = useState(false)
   const [sessionError, setSessionError] = useState('')
   const [sessionAttempt, setSessionAttempt] = useState(0)
   const closeAccount = useCallback(() => setAccountOpen(false), [])
@@ -133,7 +138,6 @@ function App() {
     if (requestedLyrics.current) changeLyrics(false, () => go(next, { animate: false }))
     else go(next)
   }
-  function openLogin() { setAccountOpen(true) }
   function toggleHeartbeat() {
     if (!account) {
       openLogin()

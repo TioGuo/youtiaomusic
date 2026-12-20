@@ -1,37 +1,51 @@
 @layer layout {
   .application {
-    --background: color-mix(in srgb, var(--theme-tone) 8%, #080808);
-    --sidebar: color-mix(in srgb, var(--theme-tone) 11%, #151515);
-    --surface: color-mix(in srgb, var(--theme-tone) 14%, #1c1c1c);
-    --surface-raised: color-mix(in srgb, var(--theme-tone) 19%, #252525);
-    --hover: color-mix(in srgb, var(--theme-tone) 24%, #323232);
-    --selected: color-mix(in srgb, var(--theme-tone) 36%, #343434);
-    --line: color-mix(in srgb, var(--theme-tone) 23%, #333);
-    --line-strong: color-mix(in srgb, var(--theme-tone) 32%, #5a5a5a);
-    --range: color-mix(in srgb, var(--theme-tone) 30%, #5a5a5a);
-    --accent: color-mix(in srgb, var(--theme-seed) 55%, #fff);
+    --background: color-mix(in srgb, var(--theme-tone) 10%, #09090d);
+    --sidebar: color-mix(in srgb, var(--theme-tone) 13%, #121218);
+    --surface: color-mix(in srgb, var(--theme-tone) 15%, #191920);
+    --surface-raised: color-mix(in srgb, var(--theme-tone) 20%, #22222c);
+    --glass: color-mix(in srgb, var(--sidebar) 74%, transparent);
+    --glass-card: color-mix(in srgb, var(--surface) 78%, transparent);
+    --glass-dialog: color-mix(in srgb, var(--surface) 88%, #0d0d12);
+    --hover: color-mix(in srgb, var(--theme-tone) 26%, #ffffff16);
+    --selected: color-mix(in srgb, var(--theme-tone) 38%, #ffffff1c);
+    --line: color-mix(in srgb, var(--theme-tone) 22%, #ffffff14);
+    --line-strong: color-mix(in srgb, var(--theme-tone) 32%, #ffffff26);
+    --range: color-mix(in srgb, var(--theme-tone) 28%, #ffffff2b);
+    --accent: color-mix(in srgb, var(--theme-seed) 58%, #fff);
     --accent-light: color-mix(in srgb, var(--theme-seed) 34%, #fff);
-    transition: --theme-tone 380ms ease, --theme-seed 380ms ease, grid-template-columns 190ms ease;
+    transition: --theme-tone 460ms ease, --theme-seed 460ms ease, grid-template-columns 200ms cubic-bezier(.2, .8, .25, 1);
     position: relative;
     display: grid;
     grid-template: var(--titlebar-height) minmax(0, 1fr) var(--bar-height) / var(--sidebar-width) minmax(0, 1fr);
     height: 100dvh;
     overflow: hidden;
+    background:
+      radial-gradient(ellipse 68% 48% at 78% 0%, color-mix(in srgb, var(--theme-tone) 34%, transparent), transparent 65%),
+      radial-gradient(ellipse 52% 46% at 14% 94%, color-mix(in srgb, var(--theme-tone) 22%, transparent), transparent 62%),
+      var(--background);
   }
   :root[data-theme="light"] .application {
-    --theme-tone: #e8e8ee;
+    --theme-tone: #e6e7f0;
     --theme-seed: #16161a;
-    --background: color-mix(in srgb, var(--theme-tone) 6%, #f6f6f7);
-    --sidebar: color-mix(in srgb, var(--theme-tone) 9%, #ededf0);
-    --surface: color-mix(in srgb, var(--theme-tone) 5%, #ffffff);
-    --surface-raised: color-mix(in srgb, var(--theme-tone) 10%, #f3f3f6);
-    --hover: color-mix(in srgb, var(--theme-tone) 15%, #e5e5eb);
-    --selected: color-mix(in srgb, var(--theme-tone) 22%, #dedee7);
-    --line: color-mix(in srgb, var(--theme-tone) 14%, #dcdce3);
-    --line-strong: color-mix(in srgb, var(--theme-tone) 20%, #c0c0cb);
-    --range: color-mix(in srgb, var(--theme-tone) 18%, #c6c6d0);
+    --background: color-mix(in srgb, var(--theme-tone) 8%, #f5f5f9);
+    --sidebar: color-mix(in srgb, var(--theme-tone) 11%, #ececf2);
+    --surface: color-mix(in srgb, var(--theme-tone) 6%, #ffffff);
+    --surface-raised: color-mix(in srgb, var(--theme-tone) 11%, #f1f1f6);
+    --glass: color-mix(in srgb, var(--surface) 74%, transparent);
+    --glass-card: color-mix(in srgb, var(--surface) 84%, transparent);
+    --glass-dialog: color-mix(in srgb, var(--surface) 92%, #ffffff);
+    --hover: color-mix(in srgb, var(--theme-tone) 16%, #0000000d);
+    --selected: color-mix(in srgb, var(--theme-tone) 24%, #00000014);
+    --line: color-mix(in srgb, var(--theme-tone) 15%, #00000014);
+    --line-strong: color-mix(in srgb, var(--theme-tone) 22%, #00000024);
+    --range: color-mix(in srgb, var(--theme-tone) 18%, #00000024);
     --accent: color-mix(in srgb, var(--theme-seed) 54%, #141418);
     --accent-light: color-mix(in srgb, var(--theme-seed) 42%, #141418);
+    background:
+      radial-gradient(ellipse 68% 48% at 78% 0%, color-mix(in srgb, var(--theme-tone) 22%, transparent), transparent 65%),
+      radial-gradient(ellipse 50% 42% at 16% 94%, color-mix(in srgb, var(--theme-tone) 14%, transparent), transparent 62%),
+      var(--background);
   }
   .application.sidebar-collapsed { --sidebar-width: 0px; }
   .titlebar {
@@ -45,22 +59,24 @@
     min-width: 0;
     padding-left: clamp(17px, 2.45vw, 36px);
     border-bottom: 1px solid var(--line);
-    background: var(--sidebar);
+    background: var(--glass);
+    backdrop-filter: blur(22px) saturate(1.35);
     -webkit-app-region: drag;
     user-select: none;
   }
   .titlebar button, .titlebar .search-bar { -webkit-app-region: no-drag; }
   .lyrics-open { --titlebar-height: 38px; }
-  .lyrics-open .titlebar { grid-column: 1 / -1; border-color: transparent; background: transparent; }
+  .lyrics-open .titlebar { grid-column: 1 / -1; border-color: transparent; background: transparent; backdrop-filter: none; }
   .lyrics-open .navigation-tools { display: none; }
   .window-controls { display: flex; flex: 0 0 auto; height: 36px; padding-right: 5px; }
   .window-controls button {
     display: grid;
     place-items: center;
-    width: 46px;
+    width: 44px;
     padding: 0;
-    border-radius: 7px;
+    border-radius: 10px;
     color: var(--text);
+    transition: background 150ms ease, color 150ms ease;
   }
   .window-controls button:focus-visible { outline-offset: -3px; }
   .window-controls button:hover { background: var(--hover); }
@@ -73,8 +89,9 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    padding: 21px 15px 17px;
-    background: var(--sidebar);
+    padding: 21px 14px 17px;
+    background: var(--glass);
+    backdrop-filter: blur(24px) saturate(1.38);
     border-right: 1px solid var(--line);
   }
   .sidebar[hidden] { display: none; }
@@ -109,24 +126,27 @@
     gap: 11px;
     position: relative;
     width: 100%;
-    min-height: 45px;
-    padding: 0 12px;
-    border-radius: 9px;
+    min-height: 44px;
+    padding: 0 13px;
+    border-radius: 13px;
     color: var(--muted);
     text-align: left;
     font-size: 14px;
     font-weight: 620;
     white-space: nowrap;
+    transition: background 180ms ease, color 180ms ease, transform 140ms ease;
   }
   .sidebar nav button:not(.icon-button):hover { color: var(--text); background: var(--hover); }
+  .sidebar nav button:not(.icon-button):active { transform: scale(.98); }
   .sidebar nav button:not(.icon-button).active { color: var(--accent-light); background: var(--selected); }
   .sidebar nav button:not(.icon-button).active::before {
     content: "";
     position: absolute;
-    inset: 13px auto 13px 0;
-    width: 2px;
-    border-radius: 2px;
+    inset: 12px auto 12px 0;
+    width: 3px;
+    border-radius: 999px;
     background: var(--accent);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
   }
   .sidebar-liked-row {
     position: relative;
@@ -188,16 +208,17 @@
     gap: 9px;
     width: 100%;
     min-width: 0;
-    padding: 5px 7px;
-    border-radius: 8px;
+    padding: 6px 8px;
+    border-radius: 11px;
     color: var(--muted);
     text-align: left;
     font-size: 12px;
+    transition: background 160ms ease, color 160ms ease;
   }
   .playlist-link:hover { color: var(--text); background: var(--hover); }
   .playlist-link[aria-current="page"] { color: var(--accent-light); background: var(--selected); }
   .playlist-link:focus-visible { outline-offset: -2px; }
-  .playlist-link .cover { width: 31px; height: 31px; border-radius: 5px; }
+  .playlist-link .cover { width: 31px; height: 31px; border-radius: 8px; }
   .playlist-link .cover svg { width: 16px; }
   .playlist-link > span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sidebar-note { padding: 6px 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
@@ -224,25 +245,30 @@
   .search-bar {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     width: min(430px, 100%);
     min-width: 0;
     min-height: 40px;
-    padding: 2px 7px 2px 4px;
+    padding: 2px 10px 2px 5px;
     border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--surface-raised);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--surface-raised) 76%, transparent);
+    transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
   }
-  .search-bar:focus-within { border-color: var(--accent); }
+  .search-bar:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+    background: var(--surface-raised);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
   .search-bar .icon-button { width: 32px; height: 32px; }
   .recognize-toggle {
     width: 40px;
     height: 40px;
     border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--surface-raised);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--surface-raised) 76%, transparent);
   }
-  .recognize-toggle:enabled:hover { border-color: var(--line-strong); }
+  .recognize-toggle:enabled:hover { border-color: var(--line-strong); background: var(--hover); }
   .search-bar input {
     width: 100%;
     min-width: 0;
@@ -257,9 +283,9 @@
   .search-bar kbd {
     flex: 0 0 auto;
     margin-inline: 3px;
-    padding: 2px 5px;
+    padding: 2px 7px;
     border: 1px solid var(--line-strong);
-    border-radius: 4px;
+    border-radius: 999px;
     color: var(--muted);
     font: 10px "Segoe UI", sans-serif;
   }
@@ -271,42 +297,44 @@
     flex: 0 0 auto;
     min-height: 36px;
     max-width: 224px;
-    padding: 0 13px;
-    border-radius: 10px;
+    padding: 0 14px;
+    border-radius: 999px;
     border: 1px solid var(--line-strong);
     color: var(--accent-light);
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) 78%, transparent);
     font-size: 13px;
     font-weight: 700;
     white-space: nowrap;
+    transition: background 180ms ease, border-color 180ms ease, transform 140ms ease;
   }
   .account-button:hover { background: var(--selected); }
+  .account-button:active { transform: scale(.97); }
   .account-name { min-width: 0; text-overflow: ellipsis; overflow: hidden; }
   .account-vip {
     flex: 0 0 auto;
-    padding: 2px 6px;
-    border-radius: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
     background: var(--accent);
     color: var(--ink);
     font-size: 10px;
     font-weight: 800;
     line-height: 1.1;
   }
-  .account-button.signed-in { padding-inline: 7px 13px; }
+  .account-button.signed-in { padding-inline: 6px 14px; }
   .account-button .cover { width: 24px; height: 24px; border-radius: 50%; }
   .account-button .cover svg { width: 15px; }
-  .settings-toggle {
+  .settings-toggle, .sync-toggle {
     width: 36px;
     height: 36px;
-    border: 1px solid var(--line-strong);
-    border-radius: 10px;
-    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--surface) 78%, transparent);
   }
-  .settings-toggle:enabled:hover { background: var(--selected); }
-  .lyrics-open .account-button { min-height: 30px; font-size: 12px; border-radius: 8px; }
-  .lyrics-open .account-button.signed-in { padding-inline: 6px 10px; }
+  .settings-toggle:enabled:hover, .sync-toggle:enabled:hover { background: var(--selected); border-color: var(--line-strong); }
+  .lyrics-open .account-button { min-height: 30px; font-size: 12px; border-radius: 999px; backdrop-filter: blur(16px); }
+  .lyrics-open .account-button.signed-in { padding-inline: 5px 11px; }
   .lyrics-open .account-button .cover { width: 20px; height: 20px; }
-  .lyrics-open .settings-toggle { width: 30px; height: 30px; border-color: transparent; background: transparent; border-radius: 8px; }
+  .lyrics-open .settings-toggle, .lyrics-open .sync-toggle { width: 30px; height: 30px; border-color: transparent; background: transparent; }
 
   .workspace-body { display: flex; position: relative; min-height: 0; }
   .main-content {
@@ -314,7 +342,7 @@
     min-width: 0;
     overflow: auto;
     padding: 23px clamp(17px, 2.45vw, 36px) 36px;
-    background: var(--background);
+    background: transparent;
     scrollbar-gutter: stable;
     container-type: inline-size;
   }

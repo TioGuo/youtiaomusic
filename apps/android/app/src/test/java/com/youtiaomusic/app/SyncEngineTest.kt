@@ -39,7 +39,7 @@ class SyncEngineTest {
   @Test
   fun hostAndClientExchangeStateTransferQualityAndHeartbeat() {
     val receivedCmds = mutableListOf<SyncCommandDto>()
-    val cmdLatch = CountDownLatch(3)
+    val cmdLatch = CountDownLatch(4)
     val host = AndroidSyncHost(
       onPeersChanged = {},
       onCommand = { cmd, _ ->
@@ -68,6 +68,8 @@ class SyncEngineTest {
           playMode = PlayMode.LOOP,
           heartbeat = true,
           quality = AudioQuality.HIRES,
+          liked = true,
+          likeSync = SyncLikeEventDto("42", true, 1),
           volume = 1f
         )
       )
@@ -100,15 +102,19 @@ class SyncEngineTest {
       assertEquals("Midnight", lastState.get()?.track?.title)
       assertEquals(true, lastState.get()?.heartbeat)
       assertEquals(AudioQuality.HIRES, lastState.get()?.quality)
+      assertEquals(true, lastState.get()?.liked)
+      assertEquals(SyncLikeEventDto("42", true, 1), lastState.get()?.likeSync)
 
       client.sendCommand(SyncCommandDto("setQuality", quality = AudioQuality.LOSSLESS))
       client.sendCommand(SyncCommandDto("setHeartbeat", heartbeat = false))
+      client.sendCommand(SyncCommandDto("setLike", trackId = "42", liked = false, syncedToCloud = true))
       assertTrue(cmdLatch.await(4, TimeUnit.SECONDS))
       synchronized(receivedCmds) {
         assertEquals("playTracks", receivedCmds[0].action)
         assertEquals(33_000L, receivedCmds[0].positionMs)
         assertTrue(receivedCmds.any { it.action == "setQuality" && it.quality == AudioQuality.LOSSLESS })
         assertTrue(receivedCmds.any { it.action == "setHeartbeat" && it.heartbeat == false })
+        assertTrue(receivedCmds.any { it.action == "setLike" && it.trackId == "42" && it.liked == false && it.syncedToCloud == true })
       }
     } finally {
       client.dispose()

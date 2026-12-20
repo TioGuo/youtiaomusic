@@ -34,6 +34,8 @@ export class BackgroundMediaController {
   private bgRunning: boolean = false
   private playbackBg: boolean = false
   private recordingBg: boolean = false
+  private syncBg: boolean = false
+  private suspendDelayId: number = -1
   private lastFavorite: boolean = false
   private lastLoopMode: avSession.LoopMode = avSession.LoopMode.LOOP_MODE_LIST
   private lastPlaying: boolean = false
@@ -77,6 +79,7 @@ export class BackgroundMediaController {
     const modes: string[] = []
     if (this.playbackBg) modes.push('audioPlayback')
     if (this.recordingBg) modes.push('audioRecording')
+    if (this.syncBg) modes.push('dataTransfer')
     if (modes.length === 0) {
       if (!this.bgRunning) return
       try {
@@ -115,7 +118,9 @@ export class BackgroundMediaController {
       } catch {
         const primary = this.recordingBg
           ? backgroundTaskManager.BackgroundMode.AUDIO_RECORDING
-          : backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK
+          : (this.playbackBg
+              ? backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK
+              : backgroundTaskManager.BackgroundMode.DATA_TRANSFER)
         await backgroundTaskManager.startBackgroundRunning(this.context, primary, agent)
       }
       this.bgRunning = true
@@ -142,6 +147,37 @@ export class BackgroundMediaController {
   async stopRecordingTask(): Promise<void> {
     this.recordingBg = false
     await this.syncBackgroundModes()
+  }
+
+  async setSyncKeepAlive(enabled: boolean): Promise<void> {
+    if (this.syncBg === enabled) return
+    this.syncBg = enabled
+    await this.syncBackgroundModes()
+  }
+
+  requestSuspendDelay(reason: string = 'youtiao-sync-keepalive'): void {
+    this.cancelSuspendDelay()
+    try {
+      const info = backgroundTaskManager.requestSuspendDelay(reason, () => {
+        this.cancelSuspendDelay()
+      })
+      if (info && info.requestId >= 0) {
+        this.suspendDelayId = info.requestId
+      }
+    } catch {
+      this.suspendDelayId = -1
+    }
+  }
+
+  cancelSuspendDelay(): void {
+    if (this.suspendDelayId < 0) return
+    const id = this.suspendDelayId
+    this.suspendDelayId = -1
+    try {
+      backgroundTaskManager.cancelSuspendDelay(id)
+    } catch {
+      // Ignore cancel error.
+    }
   }
 
   async updateMetadata(song: Song, durationMs: number): Promise<void> {
@@ -196,7 +232,11 @@ export class BackgroundMediaController {
   }
 
   async destroy(): Promise<void> {
-    await this.stopBackgroundTask()
+    this.cancelSuspendDelay()
+    this.playbackBg = false
+    this.recordingBg = false
+    this.syncBg = false
+    await this.syncBackgroundModes()
     if (this.session) {
       try {
         await this.session.destroy()

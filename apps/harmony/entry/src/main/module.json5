@@ -22,7 +22,8 @@
         "orientation": "auto_rotation_restricted",
         "backgroundModes": [
           "audioPlayback",
-          "audioRecording"
+          "audioRecording",
+          "dataTransfer"
         ],
         "exported": true,
         "skills": [

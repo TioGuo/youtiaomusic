@@ -7,6 +7,7 @@ import {
   type SyncDiscoveredHost,
   type SyncHostStartOptions,
   type SyncJoinOptions,
+  type SyncLikeEvent,
   type SyncPlayMode,
   type SyncRoomState,
   type SyncStatus,
@@ -69,21 +70,47 @@ export function saveRelayUrl(url: string) {
   } catch { /* ignore */ }
 }
 
-export function useSync(player: Player, notify: (message: string) => void) {
+export interface SyncLikeBridge {
+  isLiked: (id: string) => boolean
+  hasAuthoritativeLikes: boolean
+  revision: number
+  applyRemoteLike: (id: string, liked: boolean, syncToCloud?: boolean) => void
+}
+
+export function useSync(player: Player, notify: (message: string) => void, likes?: SyncLikeBridge) {
   const [status, setStatus] = useState<SyncStatus>(emptySyncStatus)
   const revision = useRef(0)
   const playerRef = useRef(player)
   playerRef.current = player
+  const likesRef = useRef(likes)
+  likesRef.current = likes
   const notifyRef = useRef(notify)
   notifyRef.current = notify
   const lastRemoteTrackId = useRef<string>('')
   const pendingSeekMs = useRef<number | null>(null)
   const lastBroadcastPosSec = useRef<number>(0)
   const lastBroadcastWall = useRef<number>(0)
+  const likeSeqRef = useRef(0)
+  const lastLikeEventRef = useRef<SyncLikeEvent | undefined>(undefined)
+  const lastSeenRemoteLikeSeq = useRef(0)
+  const lastSeenRemoteHostId = useRef('')
+  const prevRemoteLikedTrack = useRef<{ trackId: string; liked?: boolean }>({ trackId: '' })
+  const localLikeGuard = useRef<Map<string, number>>(new Map())
+  const remoteStateRef = useRef<SyncRoomState | null>(null)
+  remoteStateRef.current = status.remoteState
+  const clockOffsetRef = useRef(0)
+  clockOffsetRef.current = status.clockOffsetMs
   const [remoteTickMs, setRemoteTickMs] = useState(() => Date.now())
+
+  const readRemoteLyricTime = useCallback(() => {
+    const remote = remoteStateRef.current
+    if (!remote) return 0
+    return estimateRoomPositionMs(remote, Date.now(), clockOffsetRef.current)
+  }, [])
 
   const buildHostSnapshot = useCallback((overridePosMs?: number): SyncRoomState => {
     const p = playerRef.current
+    const lk = likesRef.current
     const entries = p.queue.entries
     const curIdx = p.queue.index
     const windowStart = Math.max(0, curIdx - 15)
@@ -94,6 +121,7 @@ export function useSync(player: Player, notify: (message: string) => void) {
       : readPlayerPosMs(p)
     lastBroadcastPosSec.current = posMs / 1000
     lastBroadcastWall.current = Date.now()
+    const currentLiked = p.selected && lk?.hasAuthoritativeLikes ? lk.isLiked(p.selected.id) : undefined
     return {
       revision: ++revision.current,
       hostId: '',
@@ -107,6 +135,8 @@ export function useSync(player: Player, notify: (message: string) => void) {
       playMode: p.mode as SyncPlayMode,
       heartbeat: p.heartbeat,
       quality: p.actualQuality ?? p.quality,
+      liked: currentLiked,
+      likeSync: lastLikeEventRef.current,
       volume: p.volume,
     }
   }, [status.hostName])
@@ -198,6 +228,17 @@ export function useSync(player: Player, notify: (message: string) => void) {
             p.setVolume(Math.max(0, Math.min(1, cmd.volume)))
           }
           break
+        case 'setLike': {
+          const targetId = cmd.trackId || cmd.track?.id || p.selected?.id || ''
+          if (targetId && typeof cmd.liked === 'boolean') {
+            likesRef.current?.applyRemoteLike(targetId, cmd.liked, cmd.syncedToCloud !== true)
+            lastLikeEventRef.current = { trackId: targetId, liked: cmd.liked, seq: ++likeSeqRef.current }
+            window.setTimeout(() => {
+              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
+            }, 25)
+          }
+          break
+        }
         case 'becomeHost':
           window.setTimeout(() => {
             void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
@@ -243,8 +284,46 @@ export function useSync(player: Player, notify: (message: string) => void) {
     player.quality,
     player.actualQuality,
     player.volume,
+    likes?.revision,
+    likes?.hasAuthoritativeLikes,
     buildHostSnapshot,
   ])
+
+  // Apply remote like state & explicit like events when Desktop acts as a Client.
+  useEffect(() => {
+    if (status.role !== 'client' || !status.connected || !status.remoteState) {
+      lastSeenRemoteLikeSeq.current = 0
+      lastSeenRemoteHostId.current = ''
+      prevRemoteLikedTrack.current = { trackId: '' }
+      return
+    }
+    const remote = status.remoteState
+    if (remote.hostId && remote.hostId !== lastSeenRemoteHostId.current) {
+      lastSeenRemoteHostId.current = remote.hostId
+      lastSeenRemoteLikeSeq.current = 0
+      prevRemoteLikedTrack.current = { trackId: '' }
+    }
+    const now = Date.now()
+    if (remote.likeSync && remote.likeSync.seq > lastSeenRemoteLikeSeq.current && remote.likeSync.trackId) {
+      lastSeenRemoteLikeSeq.current = remote.likeSync.seq
+      const guardedAt = localLikeGuard.current.get(remote.likeSync.trackId) ?? 0
+      if (now - guardedAt > 1500) {
+        likesRef.current?.applyRemoteLike(remote.likeSync.trackId, remote.likeSync.liked, false)
+      }
+    }
+    if (remote.track && typeof remote.liked === 'boolean') {
+      const tid = remote.track.id
+      const prev = prevRemoteLikedTrack.current
+      const changed = prev.trackId !== tid || prev.liked !== remote.liked
+      prevRemoteLikedTrack.current = { trackId: tid, liked: remote.liked }
+      if (changed) {
+        const guardedAt = localLikeGuard.current.get(tid) ?? 0
+        if (now - guardedAt > 1500) {
+          likesRef.current?.applyRemoteLike(tid, remote.liked, false)
+        }
+      }
+    }
+  }, [status.role, status.connected, status.remoteState])
 
   // Broadcast immediately when user drags the seek bar locally on Desktop Host.
   useEffect(() => {
@@ -344,6 +423,24 @@ export function useSync(player: Player, notify: (message: string) => void) {
   const sendCommand = useCallback(async (cmd: SyncCommand) => {
     return window.music.syncSendCommand(cmd)
   }, [])
+
+  const notifyLocalLike = useCallback((trackId: string, liked: boolean, syncedToCloud: boolean) => {
+    if (!trackId) return
+    localLikeGuard.current.set(trackId, Date.now())
+    if (status.role === 'client' && status.connected) {
+      void window.music.syncSendCommand({
+        action: 'setLike',
+        trackId,
+        liked,
+        syncedToCloud,
+      }).catch(() => false)
+    } else if (status.role === 'host') {
+      lastLikeEventRef.current = { trackId, liked, seq: ++likeSeqRef.current }
+      window.setTimeout(() => {
+        void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
+      }, 25)
+    }
+  }, [status.role, status.connected])
 
   const setListenTogether = useCallback(async (enabled: boolean) => {
     const next = await window.music.syncSetListenTogether(enabled)
@@ -514,7 +611,7 @@ export function useSync(player: Player, notify: (message: string) => void) {
       error: '',
       trial: null,
       position: livePosMs / 1000,
-      readLyricTime: () => estimateRoomPositionMs(remote, Date.now(), status.clockOffsetMs),
+      readLyricTime: readRemoteLyricTime,
       duration: durMs / 1000,
       mode: remote.playMode,
       quality: remote.quality ?? player.quality,
@@ -527,7 +624,7 @@ export function useSync(player: Player, notify: (message: string) => void) {
       mixMessage: '',
       ...sendRemoteControls,
     }
-  }, [player, status.role, status.connected, status.listenTogether, status.remoteState, status.clockOffsetMs, status.hostName, remoteTickMs, sendCommand])
+  }, [player, status.role, status.connected, status.listenTogether, status.remoteState, status.clockOffsetMs, status.hostName, remoteTickMs, sendCommand, readRemoteLyricTime])
 
   return {
     status,
@@ -538,6 +635,7 @@ export function useSync(player: Player, notify: (message: string) => void) {
     switchToDevice,
     sendCommand,
     setListenTogether,
+    notifyLocalLike,
     handoffToLocal: () => takeOverLocally(true),
     leaveKeepPlaying: () => takeOverLocally(false),
   }

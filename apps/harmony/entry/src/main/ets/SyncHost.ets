@@ -24,6 +24,9 @@ export interface SyncIncomingCommand {
   heartbeat?: boolean
   quality?: AudioQuality
   volume?: number
+  trackId?: string
+  liked?: boolean
+  syncedToCloud?: boolean
   hostUrl?: string
   quickToken?: string
   hostName?: string
@@ -706,6 +709,14 @@ export class HarmonySyncHost {
     }
     if (typeof msg['volume'] === 'number' && Number.isFinite(msg['volume'] as number)) {
       cmd.volume = msg['volume'] as number
+    }
+    const tid = strField(msg, 'trackId')
+    if (tid.length > 0) cmd.trackId = tid
+    if (typeof msg['liked'] === 'boolean') {
+      cmd.liked = msg['liked'] as boolean
+    }
+    if (typeof msg['syncedToCloud'] === 'boolean') {
+      cmd.syncedToCloud = msg['syncedToCloud'] as boolean
     }
     const hUrl = strField(msg, 'hostUrl')
     if (hUrl.length > 0) cmd.hostUrl = hUrl

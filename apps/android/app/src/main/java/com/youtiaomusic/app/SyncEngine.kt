@@ -45,6 +45,12 @@ data class SyncTrackDto(
   val durationMs: Long
 )
 
+data class SyncLikeEventDto(
+  val trackId: String,
+  val liked: Boolean,
+  val seq: Int
+)
+
 data class SyncRoomStateDto(
   val revision: Int,
   val hostId: String,
@@ -58,6 +64,8 @@ data class SyncRoomStateDto(
   val playMode: PlayMode,
   val heartbeat: Boolean = false,
   val quality: AudioQuality? = null,
+  val liked: Boolean? = null,
+  val likeSync: SyncLikeEventDto? = null,
   val volume: Float
 )
 
@@ -92,6 +100,9 @@ data class SyncCommandDto(
   val heartbeat: Boolean? = null,
   val quality: AudioQuality? = null,
   val volume: Float? = null,
+  val trackId: String? = null,
+  val liked: Boolean? = null,
+  val syncedToCloud: Boolean? = null,
   val hostUrl: String? = null,
   val quickToken: String? = null,
   val hostName: String? = null,
@@ -279,6 +290,14 @@ object SyncProtocol {
     put("playMode", playModeWire(s.playMode))
     put("heartbeat", s.heartbeat)
     s.quality?.let { put("quality", it.apiLevel) }
+    s.liked?.let { put("liked", it) }
+    s.likeSync?.let { ls ->
+      put("likeSync", JSONObject().apply {
+        put("trackId", ls.trackId)
+        put("liked", ls.liked)
+        put("seq", ls.seq)
+      })
+    }
     put("volume", s.volume.toDouble())
   }
 
@@ -304,6 +323,14 @@ object SyncProtocol {
       playMode = parsePlayMode(obj.optString("playMode", "loop")),
       heartbeat = obj.optBoolean("heartbeat", false),
       quality = if (obj.has("quality") && !obj.isNull("quality")) AudioQuality.fromKey(obj.optString("quality")) else null,
+      liked = if (obj.has("liked") && !obj.isNull("liked")) obj.optBoolean("liked") else null,
+      likeSync = obj.optJSONObject("likeSync")?.let { ls ->
+        val tid = ls.optString("trackId", "")
+        val seq = ls.optInt("seq", 0)
+        if (tid.isNotEmpty() && seq > 0 && ls.has("liked")) {
+          SyncLikeEventDto(trackId = tid, liked = ls.optBoolean("liked"), seq = seq)
+        } else null
+      },
       volume = obj.optDouble("volume", 1.0).toFloat()
     )
   }
@@ -351,6 +378,9 @@ object SyncProtocol {
     cmd.heartbeat?.let { put("heartbeat", it) }
     cmd.quality?.let { put("quality", it.apiLevel) }
     cmd.volume?.let { put("volume", it.toDouble()) }
+    cmd.trackId?.let { put("trackId", it) }
+    cmd.liked?.let { put("liked", it) }
+    cmd.syncedToCloud?.let { put("syncedToCloud", it) }
     cmd.hostUrl?.let { put("hostUrl", it) }
     cmd.quickToken?.let { put("quickToken", it) }
     cmd.hostName?.let { put("hostName", it) }
@@ -377,6 +407,9 @@ object SyncProtocol {
       heartbeat = if (obj.has("heartbeat")) obj.optBoolean("heartbeat") else null,
       quality = if (obj.has("quality") && !obj.isNull("quality")) AudioQuality.fromKey(obj.optString("quality")) else null,
       volume = if (obj.has("volume")) obj.optDouble("volume", 1.0).toFloat() else null,
+      trackId = obj.optString("trackId", "").ifBlank { null },
+      liked = if (obj.has("liked") && !obj.isNull("liked")) obj.optBoolean("liked") else null,
+      syncedToCloud = if (obj.has("syncedToCloud") && !obj.isNull("syncedToCloud")) obj.optBoolean("syncedToCloud") else null,
       hostUrl = obj.optString("hostUrl", "").ifBlank { null },
       quickToken = obj.optString("quickToken", "").ifBlank { null },
       hostName = obj.optString("hostName", "").ifBlank { null },

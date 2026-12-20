@@ -15,6 +15,12 @@ struct SyncTrackDto: Codable, Equatable {
   let durationMs: Int64
 }
 
+struct SyncLikeEventDto: Equatable {
+  let trackId: String
+  let liked: Bool
+  let seq: Int
+}
+
 struct SyncRoomStateDto: Equatable {
   let revision: Int
   let hostId: String
@@ -28,6 +34,8 @@ struct SyncRoomStateDto: Equatable {
   let playMode: PlayMode
   let heartbeat: Bool
   let quality: AudioQuality?
+  let liked: Bool?
+  let likeSync: SyncLikeEventDto?
   let volume: Double
 }
 
@@ -63,6 +71,9 @@ struct SyncCommandDto {
   var heartbeat: Bool?
   var quality: AudioQuality?
   var volume: Double?
+  var trackId: String?
+  var liked: Bool?
+  var syncedToCloud: Bool?
   var hostUrl: String?
   var quickToken: String?
   var hostName: String?
@@ -261,6 +272,10 @@ enum SyncProtocol {
       "volume": s.volume
     ]
     if let q = s.quality { dict["quality"] = q.rawValue }
+    if let l = s.liked { dict["liked"] = l }
+    if let ls = s.likeSync {
+      dict["likeSync"] = ["trackId": ls.trackId, "liked": ls.liked, "seq": ls.seq]
+    }
     return dict
   }
 
@@ -270,6 +285,14 @@ enum SyncProtocol {
     let queue = qRaw.compactMap { parseTrack($0) }
     let qStr = dict["quality"] as? String
     let quality = qStr.flatMap { AudioQuality(rawValue: $0) }
+    let liked = dict["liked"] as? Bool
+    var likeSync: SyncLikeEventDto?
+    if let ls = dict["likeSync"] as? [String: Any],
+       let lsTid = ls["trackId"] as? String, !lsTid.isEmpty,
+       let lsLiked = ls["liked"] as? Bool,
+       let lsSeq = (ls["seq"] as? NSNumber)?.intValue, lsSeq > 0 {
+      likeSync = SyncLikeEventDto(trackId: lsTid, liked: lsLiked, seq: lsSeq)
+    }
     return SyncRoomStateDto(
       revision: (dict["revision"] as? NSNumber)?.intValue ?? 0,
       hostId: dict["hostId"] as? String ?? "",
@@ -283,6 +306,8 @@ enum SyncProtocol {
       playMode: parsePlayMode(dict["playMode"] as? String),
       heartbeat: dict["heartbeat"] as? Bool ?? false,
       quality: quality,
+      liked: liked,
+      likeSync: likeSync,
       volume: (dict["volume"] as? NSNumber)?.doubleValue ?? 1.0
     )
   }
@@ -325,6 +350,9 @@ enum SyncProtocol {
     if let v = cmd.heartbeat { d["heartbeat"] = v }
     if let v = cmd.quality { d["quality"] = v.rawValue }
     if let v = cmd.volume { d["volume"] = v }
+    if let v = cmd.trackId { d["trackId"] = v }
+    if let v = cmd.liked { d["liked"] = v }
+    if let v = cmd.syncedToCloud { d["syncedToCloud"] = v }
     if let v = cmd.hostUrl { d["hostUrl"] = v }
     if let v = cmd.quickToken { d["quickToken"] = v }
     if let v = cmd.hostName { d["hostName"] = v }
@@ -344,6 +372,9 @@ enum SyncProtocol {
       heartbeat: dict["heartbeat"] as? Bool,
       quality: (dict["quality"] as? String).flatMap { AudioQuality(rawValue: $0) },
       volume: (dict["volume"] as? NSNumber)?.doubleValue,
+      trackId: (dict["trackId"] as? String)?.isEmpty == false ? (dict["trackId"] as? String) : nil,
+      liked: dict["liked"] as? Bool,
+      syncedToCloud: dict["syncedToCloud"] as? Bool,
       hostUrl: (dict["hostUrl"] as? String)?.isEmpty == false ? (dict["hostUrl"] as? String) : nil,
       quickToken: (dict["quickToken"] as? String).map { normalizeCode($0) },
       hostName: (dict["hostName"] as? String)?.isEmpty == false ? (dict["hostName"] as? String) : nil,

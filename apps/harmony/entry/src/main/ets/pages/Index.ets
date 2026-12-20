@@ -72,6 +72,7 @@ import {
   songToSyncTrack,
   SyncDiscoveredHostDto,
   SyncInitialCmd,
+  SyncLikeEventDto,
   SyncPeerDto,
   SyncRoomStateDto,
   SyncTrackDto,
@@ -111,6 +112,8 @@ struct Index {
   @StorageProp('safeLeft') safeLeft: number = 0
   @StorageProp('safeRight') safeRight: number = 0
   @StorageProp('systemDark') @Watch('onSystemDarkChange') systemDark: boolean = true
+  @StorageProp('appInForeground') @Watch('onAppVisibilityChange') appInForeground: boolean = true
+  @StorageProp('appForegroundTick') @Watch('onAppForegroundTick') appForegroundTick: number = 0
 
   // Navigation & layout
   @State private activeTab: number = 0
@@ -294,6 +297,13 @@ struct Index {
   private syncClockOffsetMs: number = 0
   private syncApplyingRemote: boolean = false
   private syncDriftTickCount: number = 0
+  private syncHostLikeSeq: number = 0
+  private syncHostLastLikeEvent: SyncLikeEventDto | undefined = undefined
+  private syncRemoteLikeSeq: number = 0
+  private syncRemoteHostId: string = ''
+  private syncPrevRemoteLikedId: string = ''
+  private syncPrevRemoteLikedVal: boolean | undefined = undefined
+  private syncLocalLikeGuard: Map<string, number> = new Map()
 
   aboutToAppear(): void {
     this.bootstrap()
@@ -1201,6 +1211,36 @@ struct Index {
     return this.downloads.length >= 0 && this.downloadIdSet.has(songId)
   }
 
+  private applyLikeLocally(songId: number, willLike: boolean, songHint?: Song | null): void {
+    const currently = this.isLiked(songId)
+    if (currently === willLike) return
+    if (willLike) {
+      this.syncLikedIds([songId, ...this.likedIds])
+      if (songHint) {
+        const filtered: Song[] = [songHint]
+        for (let i = 0; i < this.likedSongs.length; i++) {
+          if (this.likedSongs[i].id !== songId) filtered.push(this.likedSongs[i])
+        }
+        this.likedSongs = filtered
+      }
+    } else {
+      const nextIds: number[] = []
+      const nextSongs: Song[] = []
+      for (let i = 0; i < this.likedIds.length; i++) {
+        if (this.likedIds[i] !== songId) nextIds.push(this.likedIds[i])
+      }
+      for (let i = 0; i < this.likedSongs.length; i++) {
+        if (this.likedSongs[i].id !== songId) nextSongs.push(this.likedSongs[i])
+      }
+      this.syncLikedIds(nextIds)
+      this.likedSongs = nextSongs
+    }
+    this.store.saveString('localLikedSongs', JSON.stringify(this.likedSongs)).catch(() => {})
+    if (this.song && this.song.id === songId) {
+      this.bgMedia.syncFavoriteAndMode(willLike, this.playMode).catch(() => {})
+    }
+  }
+
   private toggleLike(song: Song): void {
     const willLike = !this.isLiked(song.id)
     if (willLike) {
@@ -1229,8 +1269,26 @@ struct Index {
     if (this.song && this.song.id === song.id) {
       this.bgMedia.syncFavoriteAndMode(willLike, this.playMode).catch(() => {})
     }
+    const syncedCloud = this.account !== null
     if (this.account) {
       setCloudLiked(song.id, willLike).catch(() => {})
+    }
+    const tidStr = String(song.id)
+    this.syncLocalLikeGuard.set(tidStr, Date.now())
+    if (this.isSyncClientActive()) {
+      this.syncClient.sendCommand('setLike', {
+        trackId: tidStr,
+        liked: willLike,
+        syncedToCloud: syncedCloud,
+        track: songToSyncTrack(song)
+      })
+    } else if (this.syncRole === 'host' && this.syncHost.isRunning()) {
+      this.syncHostLastLikeEvent = {
+        trackId: tidStr,
+        liked: willLike,
+        seq: ++this.syncHostLikeSeq
+      }
+      this.publishSyncHostState()
     }
   }
 
@@ -1911,6 +1969,40 @@ struct Index {
     this.store.saveString('recentTracks', JSON.stringify(next)).catch(() => {})
   }
 
+  private refreshSyncKeepAlive(): void {
+    const activeSync = this.syncRole === 'client' || this.syncPeers.length > 0
+    this.bgMedia.setSyncKeepAlive(activeSync).catch(() => {})
+  }
+
+  private onAppVisibilityChange(): void {
+    if (!this.appInForeground) {
+      if (this.syncRole === 'client' || this.syncPeers.length > 0 || this.syncLocalHostReady) {
+        this.bgMedia.setSyncKeepAlive(true).catch(() => {})
+        this.bgMedia.requestSuspendDelay('youtiao-sync-keepalive')
+      }
+      return
+    }
+    this.bgMedia.cancelSuspendDelay()
+    this.refreshSyncKeepAlive()
+  }
+
+  private onAppForegroundTick(): void {
+    if (!this.appInForeground) return
+    this.bgMedia.cancelSuspendDelay()
+    if (this.syncRole === 'client') {
+      this.syncClient.ensureConnected()
+    }
+    if (this.syncLocalHostReady) {
+      if (!this.syncHost.isRunning()) {
+        this.startSyncHost(true).catch(() => {})
+      } else {
+        this.syncHost.sendBeaconNow()
+        this.syncClient.sendDiscoveryProbe()
+      }
+    }
+    this.refreshSyncKeepAlive()
+  }
+
   private isSyncClientActive(): boolean {
     return this.syncRole === 'client' && this.syncConnected && !this.syncApplyingRemote
   }
@@ -1988,6 +2080,8 @@ struct Index {
       playMode: this.playMode,
       heartbeat: this.heartbeatActive,
       quality: this.actualQuality,
+      liked: this.song !== null && this.account !== null ? this.isLiked(this.song.id) : undefined,
+      likeSync: this.syncHostLastLikeEvent,
       volume: 1
     }
     this.syncHost.publishState(snapshot)
@@ -2067,6 +2161,22 @@ struct Index {
       if (cmd.volume !== undefined && Number.isFinite(cmd.volume) && this.player) {
         try { this.player.setVolume(Math.max(0, Math.min(1, cmd.volume))) } catch {}
       }
+    } else if (cmd.action === 'setLike') {
+      const rawTid = cmd.trackId || (cmd.track ? cmd.track.id : (this.song ? String(this.song.id) : ''))
+      const numTid = Number(rawTid)
+      if (rawTid.length > 0 && Number.isFinite(numTid) && numTid > 0 && cmd.liked !== undefined) {
+        const hint: Song | null = cmd.track ? syncTrackToSong(cmd.track) : (this.song && this.song.id === numTid ? this.song : null)
+        this.applyLikeLocally(numTid, cmd.liked, hint)
+        if (cmd.syncedToCloud !== true && this.account) {
+          setCloudLiked(numTid, cmd.liked).catch(() => {})
+        }
+        this.syncHostLastLikeEvent = {
+          trackId: rawTid,
+          liked: cmd.liked,
+          seq: ++this.syncHostLikeSeq
+        }
+        this.publishSyncHostState()
+      }
     } else if (cmd.action === 'becomeHost') {
       this.publishSyncHostState()
       this.showBanner('已切换为本机主设备')
@@ -2094,6 +2204,7 @@ struct Index {
         {
           onPeersChange: (peers: SyncPeerDto[]) => {
             this.syncPeers = peers
+            this.refreshSyncKeepAlive()
           },
           onCommand: (cmd: SyncIncomingCommand, peer: SyncPeerDto) => {
             this.handleSyncHostCommand(cmd, peer)
@@ -2153,6 +2264,11 @@ struct Index {
     this.syncListenTogether = false
     this.syncRemoteState = null
     this.syncActiveRemoteUrl = ''
+    this.syncRemoteLikeSeq = 0
+    this.syncRemoteHostId = ''
+    this.syncPrevRemoteLikedId = ''
+    this.syncPrevRemoteLikedVal = undefined
+    this.refreshSyncKeepAlive()
     if (wasListening) this.pausePlayback()
     if (!silent) this.showBanner('已断开远端设备连接')
   }
@@ -2302,6 +2418,7 @@ struct Index {
         if (hostName) this.syncHostName = hostName
         this.syncError = ''
         this.startSyncClockTimer()
+        this.refreshSyncKeepAlive()
         if (!this.syncListenTogether) {
           this.pausePlayback()
         }
@@ -2315,6 +2432,7 @@ struct Index {
           this.syncRole = this.syncHost.isRunning() ? 'host' : 'off'
           this.syncActiveRemoteUrl = ''
           this.stopSyncClockTimer()
+          this.refreshSyncKeepAlive()
         }
       },
       onState: (state: SyncRoomStateDto, offsetMs: number) => {
@@ -2354,6 +2472,35 @@ struct Index {
       this.actualQuality = state.quality
       if (!this.syncListenTogether) this.playQuality = state.quality
     }
+    if (state.hostId && state.hostId !== this.syncRemoteHostId) {
+      this.syncRemoteHostId = state.hostId
+      this.syncRemoteLikeSeq = 0
+      this.syncPrevRemoteLikedId = ''
+      this.syncPrevRemoteLikedVal = undefined
+    }
+    const nowMs = Date.now()
+    if (state.likeSync && state.likeSync.seq > this.syncRemoteLikeSeq && state.likeSync.trackId.length > 0) {
+      this.syncRemoteLikeSeq = state.likeSync.seq
+      const guardAt = this.syncLocalLikeGuard.get(state.likeSync.trackId) ?? 0
+      const numId = Number(state.likeSync.trackId)
+      if (nowMs - guardAt > 1500 && Number.isFinite(numId) && numId > 0) {
+        const hint: Song | null = state.track && state.track.id === state.likeSync.trackId ? syncTrackToSong(state.track) : null
+        this.applyLikeLocally(numId, state.likeSync.liked, hint)
+      }
+    }
+    if (state.track && state.liked !== undefined) {
+      const tid = state.track.id
+      const changed = tid !== this.syncPrevRemoteLikedId || state.liked !== this.syncPrevRemoteLikedVal
+      this.syncPrevRemoteLikedId = tid
+      this.syncPrevRemoteLikedVal = state.liked
+      if (changed) {
+        const guardAt = this.syncLocalLikeGuard.get(tid) ?? 0
+        const numId = Number(tid)
+        if (nowMs - guardAt > 1500 && Number.isFinite(numId) && numId > 0) {
+          this.applyLikeLocally(numId, state.liked, syncTrackToSong(state.track))
+        }
+      }
+    }
     if (!state.track) return
 
     const mappedQueue: Song[] = []
@@ -2385,9 +2532,11 @@ struct Index {
         if (prevSongId !== targetSong.id) {
           this.updateCoverTheme(targetSong.al.picUrl)
           this.reloadLyricsFor(targetSong.id, ++this.playId, targetSong.name, artistText(targetSong), false)
+          this.bgMedia.updateMetadata(targetSong, this.duration).catch(() => {})
         } else {
           this.syncLyricCursor(liveMs)
         }
+        this.bgMedia.updatePlaybackState(state.playing, liveMs, this.isLiked(targetSong.id), this.playMode).catch(() => {})
         this.updateLyricClockState()
       } else {
         if (prevSongId !== targetSong.id) {

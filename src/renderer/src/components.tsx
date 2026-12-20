@@ -296,9 +296,6 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
         ? <NowPlaying player={player} toggleLyrics={toggleLyrics} openArtist={openArtist}>{songActions}</NowPlaying>
         : player.selected && <div className="song-actions lyrics-song-actions">{songActions}</div>}
       <div className={'transport' + (player.mixing ? ' is-mixing' : '')}>
-        {player.mixing && <span className="automix-indicator" role="status">
-          <AudioLines size={12} aria-hidden="true" /> AutoMix
-        </span>}
         <div className="transport-buttons">
           <button type="button"
             className={'icon-button playback-mode-toggle' + (player.heartbeat || player.mode !== 'sequential' ? ' is-active' : '')}
@@ -516,11 +513,11 @@ export function LyricsView({ player, close, openArtist }: {
         <Cover url={track?.cover} size={640} eager />
         <h1 id="lyrics-title">{track?.title || '歌词'}</h1>
         {track && <>
-          <div className="lyrics-badges">
-            <span>网易云音源</span>
-            {player.actualQuality && <span><AudioLines size={14} aria-hidden="true" />{audioQualities[player.actualQuality]}</span>}
+          {(player.actualQuality || player.trial || player.heartbeat) && <div className="lyrics-badges">
+            {player.actualQuality && <span><AudioLines size={13} aria-hidden="true" />{audioQualities[player.actualQuality]}</span>}
+            {player.heartbeat && <span className="lyrics-badge-accent">心动模式</span>}
             {player.trial && <span>试听</span>}
-          </div>
+          </div>}
           <div className="lyrics-metadata">
             <p><MicVocal aria-hidden="true" size={15} /><ArtistLinks track={track} openArtist={openArtist} /></p>
             {track.album && <p title={track.album}><Disc3 aria-hidden="true" size={15} /><span>{track.album}</span></p>}

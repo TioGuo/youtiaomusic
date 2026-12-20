@@ -15,6 +15,12 @@ export interface SyncTrack {
   durationMs: number
 }
 
+export interface SyncLikeEvent {
+  trackId: string
+  liked: boolean
+  seq: number
+}
+
 export interface SyncRoomState {
   revision: number
   hostId: string
@@ -28,6 +34,8 @@ export interface SyncRoomState {
   playMode: SyncPlayMode
   heartbeat?: boolean
   quality?: SyncQuality
+  liked?: boolean
+  likeSync?: SyncLikeEvent
   volume: number
 }
 
@@ -68,6 +76,7 @@ export interface SyncCommand {
     | 'setMode'
     | 'setHeartbeat'
     | 'setQuality'
+    | 'setLike'
     | 'setVolume'
     | 'becomeHost'
     | 'followHost'
@@ -75,6 +84,9 @@ export interface SyncCommand {
   index?: number
   tracks?: SyncTrack[]
   track?: SyncTrack
+  trackId?: string
+  liked?: boolean
+  syncedToCloud?: boolean
   mode?: SyncPlayMode
   heartbeat?: boolean
   quality?: SyncQuality

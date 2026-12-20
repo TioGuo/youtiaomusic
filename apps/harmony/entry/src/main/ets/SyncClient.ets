@@ -16,6 +16,12 @@ export interface SyncTrackDto {
   durationMs: number
 }
 
+export interface SyncLikeEventDto {
+  trackId: string
+  liked: boolean
+  seq: number
+}
+
 export interface SyncRoomStateDto {
   revision: number
   hostId: string
@@ -29,6 +35,8 @@ export interface SyncRoomStateDto {
   playMode: PlayMode
   heartbeat?: boolean
   quality?: AudioQuality
+  liked?: boolean
+  likeSync?: SyncLikeEventDto
   volume: number
 }
 
@@ -67,6 +75,9 @@ export interface SyncCmdExtra {
   heartbeat?: boolean
   quality?: AudioQuality
   volume?: number
+  trackId?: string
+  liked?: boolean
+  syncedToCloud?: boolean
   hostUrl?: string
   quickToken?: string
   hostName?: string
@@ -248,6 +259,21 @@ function parseStateObj(raw: Object | undefined): SyncRoomStateDto | null {
   const qStr = strVal(o, 'quality')
   const quality: AudioQuality | undefined =
     qStr === 'standard' || qStr === 'exhigh' || qStr === 'lossless' || qStr === 'hires' ? qStr : undefined
+  const likedVal: boolean | undefined = typeof o['liked'] === 'boolean' ? (o['liked'] as boolean) : undefined
+  let likeSync: SyncLikeEventDto | undefined = undefined
+  const rawLs = o['likeSync']
+  if (rawLs && typeof rawLs === 'object') {
+    const lsObj = rawLs as Record<string, Object>
+    const lsTrackId = strVal(lsObj, 'trackId')
+    const lsSeq = numVal(lsObj, 'seq')
+    if (lsTrackId.length > 0 && lsSeq > 0 && typeof lsObj['liked'] === 'boolean') {
+      likeSync = {
+        trackId: lsTrackId,
+        liked: lsObj['liked'] as boolean,
+        seq: lsSeq
+      }
+    }
+  }
   return {
     revision: numVal(o, 'revision'),
     hostId: strVal(o, 'hostId'),
@@ -261,6 +287,8 @@ function parseStateObj(raw: Object | undefined): SyncRoomStateDto | null {
     playMode: playMode,
     heartbeat: boolVal(o, 'heartbeat'),
     quality: quality,
+    liked: likedVal,
+    likeSync: likeSync,
     volume: numVal(o, 'volume')
   }
 }
@@ -304,6 +332,7 @@ export class HarmonySyncClient {
   private clockOffsetMs: number = 0
   private rttMs: number = 0
   private connected: boolean = false
+  private lastPongAtMs: number = 0
   private pendingInitCmd: SyncInitialCmd | null = null
 
   private selfHostId: string = ''
@@ -455,6 +484,7 @@ export class HarmonySyncClient {
     ws.on('open', (_err, _val) => {
       if (this.ws !== ws) return
       this.connected = true
+      this.lastPongAtMs = Date.now()
       this.reconnectAttempt = 0
       this.sendRaw(JSON.stringify({
         type: 'hello',
@@ -474,6 +504,14 @@ export class HarmonySyncClient {
       if (this.pingTimer >= 0) clearInterval(this.pingTimer)
       this.pingTimer = setInterval(() => {
         if (this.ws === ws && this.connected) {
+          if (this.lastPongAtMs > 0 && Date.now() - this.lastPongAtMs > 12000) {
+            this.ws = null
+            this.connected = false
+            if (this.pingTimer >= 0) { clearInterval(this.pingTimer); this.pingTimer = -1 }
+            try { ws.close().catch(() => {}) } catch {}
+            this.scheduleReconnect('后台唤醒，正在恢复连接…')
+            return
+          }
           this.sendRaw(JSON.stringify({ type: 'ping', clientSentMs: Date.now() }))
         }
       }, 4000)
@@ -525,18 +563,38 @@ export class HarmonySyncClient {
   }
 
   private scheduleReconnect(reason: string): void {
+    if (this.intentionalClose || !this.activeUrl) return
     this.reconnectAttempt++
-    if (this.reconnectAttempt > 6) {
-      if (this.callbacks) this.callbacks.onDisconnected(reason, false)
-      return
-    }
     if (this.callbacks) this.callbacks.onDisconnected(reason, true)
-    const delay = Math.min(8000, 1200 * this.reconnectAttempt)
+    const delay = Math.min(5000, 900 * Math.min(this.reconnectAttempt, 6))
     if (this.reconnectTimer >= 0) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = -1
       if (!this.intentionalClose) this.openSocket()
     }, delay)
+  }
+
+  ensureConnected(): void {
+    if (this.intentionalClose || !this.activeUrl) return
+    if (this.reconnectTimer >= 0) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = -1
+    }
+    this.reconnectAttempt = 0
+    if (this.ws && this.connected) {
+      const sentAt = Date.now()
+      const stale = this.lastPongAtMs > 0 && sentAt - this.lastPongAtMs > 9000
+      if (!stale) {
+        this.sendRaw(JSON.stringify({ type: 'ping', clientSentMs: sentAt }))
+        return
+      }
+      const old = this.ws
+      this.ws = null
+      this.connected = false
+      if (this.pingTimer >= 0) { clearInterval(this.pingTimer); this.pingTimer = -1 }
+      try { old.close().catch(() => {}) } catch {}
+    }
+    this.openSocket()
   }
 
   private handleMessage(raw: string): void {
@@ -547,6 +605,7 @@ export class HarmonySyncClient {
       return
     }
     const type = strVal(msg, 'type')
+    this.lastPongAtMs = Date.now()
     if (type === 'welcome') {
       const hostName = strVal(msg, 'hostName')
       const serverNow = numVal(msg, 'serverNowMs')
@@ -610,6 +669,9 @@ export class HarmonySyncClient {
       if (extra.heartbeat !== undefined) payload['heartbeat'] = extra.heartbeat
       if (extra.quality !== undefined) payload['quality'] = extra.quality
       if (extra.volume !== undefined) payload['volume'] = extra.volume
+      if (extra.trackId !== undefined) payload['trackId'] = extra.trackId
+      if (extra.liked !== undefined) payload['liked'] = extra.liked
+      if (extra.syncedToCloud !== undefined) payload['syncedToCloud'] = extra.syncedToCloud
       if (extra.hostUrl !== undefined) payload['hostUrl'] = extra.hostUrl
       if (extra.quickToken !== undefined) payload['quickToken'] = extra.quickToken
       if (extra.hostName !== undefined) payload['hostName'] = extra.hostName

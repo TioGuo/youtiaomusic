@@ -294,6 +294,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   private var syncClockOffsetMs = 0L
   private var syncApplyingRemote = false
   private var syncDriftTicks = 0
+  private var syncHostLikeSeq = 0
+  private var syncHostLastLikeEvent: SyncLikeEventDto? = null
+  private var syncRemoteLikeSeq = 0
+  private var syncRemoteHostId = ""
+  private var syncPrevRemoteLikedId = ""
+  private var syncPrevRemoteLikedVal: Boolean? = null
+  private val syncLocalLikeGuard = mutableMapOf<String, Long>()
   private var syncHostHeartbeatJob: Job? = null
   private val syncClient = AndroidSyncClient()
   private val syncHost = AndroidSyncHost(
@@ -1157,6 +1164,20 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   fun isLiked(id: String): Boolean = id in likedIds
 
+  private fun applyLikeLocally(songId: String, willLike: Boolean, songHint: Song? = null) {
+    if (songId.isEmpty() || isLiked(songId) == willLike) return
+    if (willLike) {
+      likedIds = likedIds + songId
+      if (songHint != null) {
+        likedSongs = listOf(songHint) + likedSongs.filter { it.id != songId }
+      }
+    } else {
+      likedIds = likedIds - songId
+      likedSongs = likedSongs.filter { it.id != songId }
+    }
+    store.saveLocalLiked(likedSongs)
+  }
+
   fun toggleLike(song: Song) {
     val willLike = !isLiked(song.id)
     if (willLike) {
@@ -1169,8 +1190,24 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
       showBanner("已取消喜欢")
     }
     store.saveLocalLiked(likedSongs)
+    val syncedCloud = account != null
     if (account != null) {
       viewModelScope.launch { Catalog.setCloudLiked(song.id, willLike) }
+    }
+    syncLocalLikeGuard[song.id] = System.currentTimeMillis()
+    if (isSyncClientActive()) {
+      syncClient.sendCommand(
+        SyncCommandDto(
+          "setLike",
+          trackId = song.id,
+          liked = willLike,
+          syncedToCloud = syncedCloud,
+          track = SyncProtocol.songToSync(song)
+        )
+      )
+    } else if (syncRole == "host" && syncHost.isRunning()) {
+      syncHostLastLikeEvent = SyncLikeEventDto(song.id, willLike, ++syncHostLikeSeq)
+      publishSyncHostState()
     }
   }
 
@@ -1257,6 +1294,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
       playMode = playMode,
       heartbeat = heartbeatActive,
       quality = actualQuality,
+      liked = if (currentSong != null && account != null) isLiked(currentSong!!.id) else null,
+      likeSync = syncHostLastLikeEvent,
       volume = controller?.volume ?: 1f
     )
     syncHost.publishState(snapshot)
@@ -1306,6 +1345,19 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         }
       }
       "setVolume" -> cmd.volume?.let { v -> controller?.volume = v.coerceIn(0f, 1f) }
+      "setLike" -> {
+        val tid = cmd.trackId ?: cmd.track?.id ?: currentSong?.id.orEmpty()
+        val liked = cmd.liked
+        if (tid.isNotEmpty() && liked != null) {
+          val hint = cmd.track?.let { SyncProtocol.syncToSong(it) } ?: currentSong?.takeIf { it.id == tid }
+          applyLikeLocally(tid, liked, hint)
+          if (cmd.syncedToCloud != true && account != null) {
+            viewModelScope.launch { Catalog.setCloudLiked(tid, liked) }
+          }
+          syncHostLastLikeEvent = SyncLikeEventDto(tid, liked, ++syncHostLikeSeq)
+          publishSyncHostState()
+        }
+      }
       "becomeHost" -> {
         publishSyncHostState()
         showBanner("已切换为本机主设备")
@@ -1383,6 +1435,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     syncListenTogether = false
     syncRemoteState = null
     syncActiveRemoteUrl = ""
+    syncRemoteLikeSeq = 0
+    syncRemoteHostId = ""
+    syncPrevRemoteLikedId = ""
+    syncPrevRemoteLikedVal = null
     if (wasListening) controller?.pause()
     if (!silent) showBanner("已断开远端设备连接")
   }
@@ -1500,6 +1556,34 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     state.quality?.let { q ->
       actualQuality = q
       if (!syncListenTogether) playQuality = q
+    }
+    if (state.hostId.isNotEmpty() && state.hostId != syncRemoteHostId) {
+      syncRemoteHostId = state.hostId
+      syncRemoteLikeSeq = 0
+      syncPrevRemoteLikedId = ""
+      syncPrevRemoteLikedVal = null
+    }
+    val nowMs = System.currentTimeMillis()
+    val ls = state.likeSync
+    if (ls != null && ls.seq > syncRemoteLikeSeq && ls.trackId.isNotEmpty()) {
+      syncRemoteLikeSeq = ls.seq
+      val guardAt = syncLocalLikeGuard[ls.trackId] ?: 0L
+      if (nowMs - guardAt > 1500L) {
+        val hint = state.track?.takeIf { it.id == ls.trackId }?.let { SyncProtocol.syncToSong(it) }
+        applyLikeLocally(ls.trackId, ls.liked, hint)
+      }
+    }
+    if (state.track != null && state.liked != null) {
+      val tid = state.track.id
+      val changed = tid != syncPrevRemoteLikedId || state.liked != syncPrevRemoteLikedVal
+      syncPrevRemoteLikedId = tid
+      syncPrevRemoteLikedVal = state.liked
+      if (changed) {
+        val guardAt = syncLocalLikeGuard[tid] ?: 0L
+        if (nowMs - guardAt > 1500L) {
+          applyLikeLocally(tid, state.liked, SyncProtocol.syncToSong(state.track))
+        }
+      }
     }
     val track = state.track ?: return
     val mappedQueue = state.queue.map { SyncProtocol.syncToSong(it) }.ifEmpty { listOf(SyncProtocol.syncToSong(track)) }

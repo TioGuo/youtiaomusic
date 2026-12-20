@@ -22,9 +22,17 @@ interface LikeSession {
   loading: Promise<Set<string>>
 }
 
-export function useLikedSongs(accountId: string | undefined, openLogin: () => void, notify: (message: string) => void) {
+export function useLikedSongs(
+  accountId: string | undefined,
+  openLogin: () => void,
+  notify: (message: string) => void,
+  onLikeToggled?: (trackId: string, liked: boolean, syncedToCloud: boolean) => void,
+) {
   const active = useRef<LikeSession | null>(null)
+  const onLikeToggledRef = useRef(onLikeToggled)
+  onLikeToggledRef.current = onLikeToggled
   const [snapshot, setSnapshot] = useState<{ accountId: string; ids: Set<string> }>()
+  const [remoteLikedMap, setRemoteLikedMap] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [refresh, setRefresh] = useState(0)
@@ -67,10 +75,44 @@ export function useLikedSongs(accountId: string | undefined, openLogin: () => vo
       session.ids = next
       setSnapshot({ accountId, ids: next })
       setRevision(value => value + 1)
+      onLikeToggledRef.current?.(id, liked, true)
     } catch (reason) {
       if (active.current === session) notify(errorText(reason))
     } finally {
       if (active.current === session) setBusy(false)
+    }
+  }
+
+  function applyRemoteLike(id: string, liked: boolean, syncToCloud = false) {
+    if (!id) return
+    if (!accountId) {
+      setRemoteLikedMap(prev => (prev[id] === liked ? prev : { ...prev, [id]: liked }))
+      return
+    }
+    const session = active.current
+    if (session?.ids) {
+      const currentlyLiked = session.ids.has(id)
+      if (currentlyLiked !== liked) {
+        const next = new Set(session.ids)
+        if (liked) next.add(id)
+        else next.delete(id)
+        session.ids = next
+        setSnapshot({ accountId, ids: next })
+        setRevision(value => value + 1)
+      }
+    } else {
+      setSnapshot(prev => {
+        const base = prev?.accountId === accountId ? prev.ids : new Set<string>()
+        if (base.has(id) === liked) return prev
+        const next = new Set(base)
+        if (liked) next.add(id)
+        else next.delete(id)
+        if (session) session.ids = next
+        return { accountId, ids: next }
+      })
+    }
+    if (syncToCloud) {
+      void window.music.setLiked(id, liked).catch(() => {})
     }
   }
 
@@ -80,10 +122,15 @@ export function useLikedSongs(accountId: string | undefined, openLogin: () => vo
   }
 
   return {
-    isLiked: (id: string) => !!accountId && snapshot?.accountId === accountId && snapshot.ids.has(id),
+    isLiked: (id: string) => {
+      if (accountId && snapshot?.accountId === accountId) return snapshot.ids.has(id)
+      return remoteLikedMap[id] === true
+    },
+    hasAuthoritativeLikes: !!accountId && snapshot?.accountId === accountId,
     busy,
     revision,
     toggle,
+    applyRemoteLike,
     reload,
   }
 }

@@ -32,14 +32,13 @@
     .playlist-link .cover { width: 26px; height: 26px; }
     .titlebar, .navigation-tools { gap: 7px; }
     .account-button { max-width: 146px; min-height: 34px; }
-    .settings-toggle { width: 34px; height: 34px; }
+    .settings-toggle, .sync-toggle { width: 34px; height: 34px; }
     .window-controls button { width: 37px; }
     .main-content { padding-top: 16px; }
     .lyrics-stage { gap: 20px; padding-inline: 24px; }
     .lyrics-collapse { left: 8px; width: 32px; height: 32px; }
     .lyrics-album { max-width: calc(100% - 40px); }
     .lyrics-toggle { width: 39px; height: 39px; }
-    .automix-indicator { transform: translate(-50%, -50%); }
     .lyric-lines button { padding-inline: 6px; }
   }
   @media (prefers-reduced-motion: reduce) {

@@ -21,8 +21,19 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate<boolean>('systemDark', isSystemDark)
   }
 
+  onForeground(): void {
+    AppStorage.setOrCreate<boolean>('appInForeground', true)
+    AppStorage.setOrCreate<number>('appForegroundTick', Date.now())
+  }
+
+  onBackground(): void {
+    AppStorage.setOrCreate<boolean>('appInForeground', false)
+  }
+
   onWindowStageCreate(stage: window.WindowStage): void {
     AppStorage.setOrCreate('abilityContext', this.context)
+    AppStorage.setOrCreate<boolean>('appInForeground', true)
+    AppStorage.setOrCreate<number>('appForegroundTick', Date.now())
     const isSystemDark = this.context.config.colorMode !== ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT
     AppStorage.setOrCreate<boolean>('systemDark', isSystemDark)
 

@@ -130,6 +130,13 @@ final class Player: ObservableObject {
   private var syncClockOffsetMs: Int64 = 0
   private var syncApplyingRemote = false
   private var syncDriftTicks = 0
+  private var syncHostLikeSeq = 0
+  private var syncHostLastLikeEvent: SyncLikeEventDto?
+  private var syncRemoteLikeSeq = 0
+  private var syncRemoteHostId = ""
+  private var syncPrevRemoteLikedId = ""
+  private var syncPrevRemoteLikedVal: Bool?
+  private var syncLocalLikeGuard: [String: Int64] = [:]
   private var syncHeartbeatTask: Task<Void, Never>?
   private var syncRemoteClockTask: Task<Void, Never>?
   private let syncHost = IOSSyncHost()
@@ -1061,6 +1068,20 @@ final class Player: ObservableObject {
 
   func isLiked(_ id: Int64) -> Bool { likedIds.contains(id) }
 
+  private func applyLikeLocally(songId: Int64, willLike: Bool, songHint: Song? = nil) {
+    guard songId > 0, isLiked(songId) != willLike else { return }
+    if willLike {
+      likedIds.insert(songId)
+      if let songHint {
+        likedSongs = [songHint] + likedSongs.filter { $0.id != songId }
+      }
+    } else {
+      likedIds.remove(songId)
+      likedSongs.removeAll { $0.id == songId }
+    }
+    store.saveLocalLiked(likedSongs)
+  }
+
   func toggleLike(_ song: Song) {
     let willLike = !isLiked(song.id)
     if willLike {
@@ -1073,8 +1094,24 @@ final class Player: ObservableObject {
       showBanner("已取消喜欢")
     }
     store.saveLocalLiked(likedSongs)
+    let syncedCloud = account != nil
     if account != nil {
       Task { await Catalog.setCloudLiked(songId: song.id, liked: willLike) }
+    }
+    let tidStr = String(song.id)
+    syncLocalLikeGuard[tidStr] = SyncProtocol.nowMs()
+    if isSyncClientActive() {
+      syncClient.sendCommand(SyncCommandDto(
+        action: "setLike",
+        trackId: tidStr,
+        liked: willLike,
+        syncedToCloud: syncedCloud,
+        track: SyncProtocol.songToSync(song)
+      ))
+    } else if syncRole == "host", syncHost.isRunning {
+      syncHostLikeSeq += 1
+      syncHostLastLikeEvent = SyncLikeEventDto(trackId: tidStr, liked: willLike, seq: syncHostLikeSeq)
+      publishSyncHostState()
     }
   }
 
@@ -1231,6 +1268,8 @@ final class Player: ObservableObject {
       playMode: playMode,
       heartbeat: heartbeatActive,
       quality: actualQuality,
+      liked: (selected != nil && account != nil) ? isLiked(selected!.id) : nil,
+      likeSync: syncHostLastLikeEvent,
       volume: Double(audio.volume)
     )
     syncHost.publishState(snap)
@@ -1285,6 +1324,18 @@ final class Player: ObservableObject {
       }
     case "setVolume":
       if let v = cmd.volume { audio.volume = Float(min(1, max(0, v))) }
+    case "setLike":
+      let tidStr = cmd.trackId ?? cmd.track?.id ?? (selected.map { String($0.id) } ?? "")
+      if let liked = cmd.liked, let numId = Int64(tidStr), numId > 0 {
+        let hint: Song? = cmd.track.map { SyncProtocol.syncToSong($0) } ?? (selected?.id == numId ? selected : nil)
+        applyLikeLocally(songId: numId, willLike: liked, songHint: hint)
+        if cmd.syncedToCloud != true, account != nil {
+          Task { await Catalog.setCloudLiked(songId: numId, liked: liked) }
+        }
+        syncHostLikeSeq += 1
+        syncHostLastLikeEvent = SyncLikeEventDto(trackId: tidStr, liked: liked, seq: syncHostLikeSeq)
+        publishSyncHostState()
+      }
     case "becomeHost":
       publishSyncHostState()
       showBanner("已切换为本机主设备")
@@ -1370,6 +1421,10 @@ final class Player: ObservableObject {
     syncListenTogether = false
     syncRemoteState = nil
     syncActiveRemoteUrl = ""
+    syncRemoteLikeSeq = 0
+    syncRemoteHostId = ""
+    syncPrevRemoteLikedId = ""
+    syncPrevRemoteLikedVal = nil
     if wasListening { audio.pause() }
     if !silent { showBanner("已断开远端设备连接") }
   }
@@ -1480,6 +1535,33 @@ final class Player: ObservableObject {
     if let q = state.quality {
       actualQuality = q
       if !syncListenTogether { playQuality = q }
+    }
+    if !state.hostId.isEmpty && state.hostId != syncRemoteHostId {
+      syncRemoteHostId = state.hostId
+      syncRemoteLikeSeq = 0
+      syncPrevRemoteLikedId = ""
+      syncPrevRemoteLikedVal = nil
+    }
+    let nowMs = SyncProtocol.nowMs()
+    if let ls = state.likeSync, ls.seq > syncRemoteLikeSeq, !ls.trackId.isEmpty {
+      syncRemoteLikeSeq = ls.seq
+      let guardAt = syncLocalLikeGuard[ls.trackId] ?? 0
+      if nowMs - guardAt > 1500, let numId = Int64(ls.trackId), numId > 0 {
+        let hint: Song? = (state.track?.id == ls.trackId) ? state.track.map { SyncProtocol.syncToSong($0) } : nil
+        applyLikeLocally(songId: numId, willLike: ls.liked, songHint: hint)
+      }
+    }
+    if let trk = state.track, let liked = state.liked {
+      let tid = trk.id
+      let changed = tid != syncPrevRemoteLikedId || liked != syncPrevRemoteLikedVal
+      syncPrevRemoteLikedId = tid
+      syncPrevRemoteLikedVal = liked
+      if changed {
+        let guardAt = syncLocalLikeGuard[tid] ?? 0
+        if nowMs - guardAt > 1500, let numId = Int64(tid), numId > 0 {
+          applyLikeLocally(songId: numId, willLike: liked, songHint: SyncProtocol.syncToSong(trk))
+        }
+      }
     }
     guard let track = state.track else { return }
     let targetSong = SyncProtocol.syncToSong(track)
