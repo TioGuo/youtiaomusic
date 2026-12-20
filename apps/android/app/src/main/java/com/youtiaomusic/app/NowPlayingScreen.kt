@@ -246,63 +246,6 @@ internal fun SyncedLyricList(
         }
       }
     }
-
-    if (showArtistPicker && song != null) {
-      val artistList = song.resolvedArtists()
-      Box(
-        Modifier.fillMaxSize().background(appColors().scrimMedium).clickable { showArtistPicker = false },
-        contentAlignment = Alignment.BottomCenter
-      ) {
-        Column(
-          Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(dockTint)
-            .border(0.8.dp, appColors().borderStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .clickable(enabled = false) {}
-            .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("选择歌手", color = appColors().textPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
-            IconButton(onClick = { showArtistPicker = false }) {
-              Icon(Icons.Rounded.Close, null, tint = appColors().textPrimary)
-            }
-          }
-          LazyColumn(
-            Modifier.fillMaxWidth().heightIn(max = 320.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-          ) {
-            itemsIndexed(artistList, key = { idx, c -> "ap-$idx-${c.id}-${c.name}" }) { _, credit ->
-              Row(
-                Modifier
-                  .fillMaxWidth()
-                  .clip(RoundedCornerShape(14.dp))
-                  .background(appColors().surfaceCard)
-                  .clickable {
-                    showArtistPicker = false
-                    if (!isSplitPane || isLandscapePhone) model.expanded = false
-                    model.openArtist(credit.id, credit.name)
-                  }
-                  .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-              ) {
-                Box(
-                  Modifier.size(38.dp).clip(CircleShape).background(appColors().surfaceElevated),
-                  contentAlignment = Alignment.Center
-                ) {
-                  Icon(Icons.Rounded.Person, null, tint = accent, modifier = Modifier.size(19.dp))
-                }
-                Text(credit.name, color = appColors().textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Icon(Icons.Rounded.ChevronRight, null, tint = appColors().textFaint, modifier = Modifier.size(18.dp))
-              }
-            }
-          }
-        }
-      }
-    }
   }
 }
 
@@ -951,7 +894,7 @@ internal fun NowPlayingStage(
     if (showArtistPicker && song != null) {
       val artistList = song.resolvedArtists()
       Box(
-        Modifier.fillMaxSize().background(appColors().scrimMedium).clickable { showArtistPicker = false },
+        Modifier.fillMaxSize().background(appColors().scrimOverlay).clickable { showArtistPicker = false },
         contentAlignment = Alignment.BottomCenter
       ) {
         Column(
