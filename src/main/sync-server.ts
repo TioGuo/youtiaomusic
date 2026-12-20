@@ -190,6 +190,7 @@ export class SyncManager {
   private hostState: SyncRoomState | null = null
   private beaconTimer: NodeJS.Timeout | null = null
   private beaconSocket: dgram.Socket | null = null
+  private sendBeaconFn: (() => void) | null = null
   private discoverySocket: dgram.Socket | null = null
   private discoveryPruneTimer: NodeJS.Timeout | null = null
   private discovered = new Map<string, SyncDiscoveredHost>()
@@ -232,8 +233,21 @@ export class SyncManager {
     this.onStatus(this.getStatus())
   }
 
+  private sendDiscoveryProbe(port = SYNC_DISCOVERY_PORT) {
+    const sock = this.discoverySocket
+    if (!sock) return
+    const payload = Buffer.from(JSON.stringify({ magic: SYNC_MAGIC, kind: 'probe', senderId: this.hostId }), 'utf8')
+    const { broadcasts } = pickLanIpv4()
+    for (const target of broadcasts) {
+      try { sock.send(payload, 0, payload.length, port, target) } catch { /* ignore */ }
+    }
+  }
+
   startDiscovery(port = SYNC_DISCOVERY_PORT) {
-    if (this.discoverySocket) return
+    if (this.discoverySocket) {
+      this.sendDiscoveryProbe(port)
+      return
+    }
     try {
       const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
       sock.on('error', () => {
@@ -244,19 +258,30 @@ export class SyncManager {
         try {
           const data = JSON.parse(msg.toString('utf8')) as Record<string, unknown>
           if (data.magic !== SYNC_MAGIC) return
+          if (data.kind === 'probe') {
+            if (data.senderId !== this.hostId && this.sendBeaconFn) this.sendBeaconFn()
+            return
+          }
           const hostId = typeof data.hostId === 'string' ? data.hostId : ''
           if (!hostId || hostId === this.hostId) return
           const hostPort = typeof data.port === 'number' && data.port > 0 ? data.port : SYNC_DEFAULT_PORT
           const hostIp = typeof data.ip === 'string' && data.ip && data.ip !== '127.0.0.1' ? data.ip : rinfo.address
           const hostName = typeof data.hostName === 'string' && data.hostName ? data.hostName : hostIp
+          const platform: SyncPlatform =
+            data.platform === 'harmony' || data.platform === 'android' || data.platform === 'ios' || data.platform === 'desktop'
+              ? data.platform
+              : 'desktop'
+          const quickToken = typeof data.quickToken === 'string' ? normalizeSyncRoomCode(data.quickToken) : ''
           const trackTitle = typeof data.trackTitle === 'string' ? data.trackTitle : ''
           const playing = data.playing === true
           this.discovered.set(hostId, {
             hostId,
             hostName,
+            platform,
             address: hostIp,
             port: hostPort,
             wsUrl: `ws://${hostIp}:${hostPort}/sync`,
+            quickToken,
             trackTitle,
             playing,
             lastSeenMs: Date.now(),
@@ -266,6 +291,7 @@ export class SyncManager {
       })
       sock.bind(port, () => {
         try { sock.setBroadcast(true) } catch { /* ignore */ }
+        this.sendDiscoveryProbe(port)
       })
       this.discoverySocket = sock
       this.discoveryPruneTimer = setInterval(() => {
@@ -298,6 +324,7 @@ export class SyncManager {
     const hostName = (options.hostName || os.hostname() || '桌面端').slice(0, 32)
     const roomCode = normalizeSyncRoomCode(options.roomCode || '') || generateSyncRoomCode()
     const relayUrl = (options.relayUrl || '').trim()
+    const allowLanQuickJoin = options.allowLanQuickJoin !== false
     const requestedPort = options.port ?? SYNC_DEFAULT_PORT
 
     const server = http.createServer((_req, res) => {
@@ -345,9 +372,10 @@ export class SyncManager {
       roomCode,
       shareLink,
       shareQr,
+      allowLanQuickJoin,
       discovered: this.status.discovered,
     }
-    this.startBeacon(lan.ip, boundPort, hostName, lan.broadcasts)
+    this.startBeacon(lan.ip, boundPort, hostName, lan.broadcasts, allowLanQuickJoin ? roomCode : '')
     if (relayUrl) {
       this.connectHostRelay(relayUrl, roomCode, hostName)
     }
@@ -473,7 +501,7 @@ export class SyncManager {
     this.sendViaRelay(payload)
   }
 
-  private startBeacon(ip: string, port: number, hostName: string, broadcasts: string[]) {
+  private startBeacon(ip: string, port: number, hostName: string, broadcasts: string[], quickToken: string) {
     if (port === 0) return
     try {
       const sock = dgram.createSocket('udp4')
@@ -485,8 +513,10 @@ export class SyncManager {
             magic: SYNC_MAGIC,
             hostId: this.hostId,
             hostName,
+            platform: 'desktop',
             ip,
             port,
+            quickToken,
             trackTitle: this.hostState?.track?.title ?? '',
             playing: this.hostState?.playing ?? false,
           }), 'utf8')
@@ -494,8 +524,9 @@ export class SyncManager {
             try { sock.send(payload, 0, payload.length, SYNC_DISCOVERY_PORT, target) } catch { /* ignore */ }
           }
         }
+        this.sendBeaconFn = sendOnce
         sendOnce()
-        this.beaconTimer = setInterval(sendOnce, 2000)
+        this.beaconTimer = setInterval(sendOnce, 1800)
       })
       this.beaconSocket = sock
     } catch { /* ignore */ }
@@ -740,6 +771,7 @@ export class SyncManager {
 
   stopSession(): SyncStatus {
     if (this.beaconTimer) { clearInterval(this.beaconTimer); this.beaconTimer = null }
+    this.sendBeaconFn = null
     if (this.beaconSocket) { try { this.beaconSocket.close() } catch { /* ignore */ } this.beaconSocket = null }
     if (this.relayReconnectTimer) { clearTimeout(this.relayReconnectTimer); this.relayReconnectTimer = null }
     if (this.relayWs) { try { this.relayWs.close() } catch { /* ignore */ } this.relayWs = null }

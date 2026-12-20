@@ -383,18 +383,33 @@ export struct NowPlayingStageView {
                   .width('100%')
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.MARQUEE })
-                Text(artistText(this.song))
-                  .fontSize(13)
-                  .fontColor(this.colors.textSecondary)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .onClick(() => {
-                    const firstArtist = this.song?.ar[0]
-                    if (firstArtist?.id) {
-                      this.onCollapse()
-                      this.onOpenArtist(firstArtist.id, firstArtist.name)
-                    }
-                  })
+                Row({ space: 6 }) {
+                  Text(artistText(this.song))
+                    .fontSize(13)
+                    .fontColor(this.colors.textSecondary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .flexShrink(1)
+                    .onClick(() => {
+                      const firstArtist = this.song?.ar[0]
+                      if (firstArtist?.id) {
+                        this.onCollapse()
+                        this.onOpenArtist(firstArtist.id, firstArtist.name)
+                      }
+                    })
+                  if (this.heartbeatActive) {
+                    Text('心动')
+                      .fontSize(10)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.colors.onAccent)
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                      .borderRadius(8)
+                      .backgroundColor(this.accent)
+                      .flexShrink(0)
+                  }
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
 
                 Row({ space: 12 }) {
                   SymbolGlyph(this.liked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
@@ -782,6 +797,7 @@ export struct NowPlayingStageView {
                         .fontColor(this.colors.textSecondary)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .flexShrink(1)
                         .onClick(() => {
                           const firstArtist = this.song?.ar[0]
                           if (firstArtist?.id) {
@@ -797,10 +813,14 @@ export struct NowPlayingStageView {
                           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                           .borderRadius(8)
                           .backgroundColor(this.accent)
+                          .flexShrink(0)
                       }
                     }
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
                   }
                   .layoutWeight(1)
+                  .clip(true)
                   .alignItems(HorizontalAlign.Start)
 
                   Column() {

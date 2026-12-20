@@ -33,9 +33,11 @@ export interface SyncRoomStateDto {
 export interface SyncDiscoveredHostDto {
   hostId: string
   hostName: string
+  platform: string
   address: string
   port: number
   wsUrl: string
+  quickToken: string
   trackTitle: string
   playing: boolean
   lastSeenMs: number
@@ -281,8 +283,33 @@ export class HarmonySyncClient {
   private rttMs: number = 0
   private connected: boolean = false
 
+  private selfHostId: string = ''
+  private onProbeReceived: (() => void) | null = null
+
+  setSelfHostId(hostId: string, onProbe: (() => void) | null): void {
+    this.selfHostId = hostId
+    this.onProbeReceived = onProbe
+  }
+
+  sendDiscoveryProbe(): void {
+    if (!this.udp) return
+    const payload = JSON.stringify({
+      magic: SYNC_MAGIC,
+      kind: 'probe',
+      senderId: this.clientId
+    })
+    this.udp.send({
+      data: payload,
+      address: { address: '255.255.255.255', port: SYNC_DISCOVERY_PORT, family: 1 }
+    }).catch(() => {})
+  }
+
   startDiscovery(onChange: (hosts: SyncDiscoveredHostDto[]) => void): void {
-    this.stopDiscovery()
+    if (this.udp) {
+      this.sendDiscoveryProbe()
+      onChange(this.sortedDiscovered())
+      return
+    }
     try {
       const sock = socket.constructUDPSocketInstance()
       this.udp = sock
@@ -291,17 +318,27 @@ export class HarmonySyncClient {
           const text = this.decoder.decodeToString(new Uint8Array(info.message))
           const parsed = JSON.parse(text) as Record<string, Object>
           if (strVal(parsed, 'magic') !== SYNC_MAGIC) return
+          if (strVal(parsed, 'kind') === 'probe') {
+            if (strVal(parsed, 'senderId') !== this.clientId && this.onProbeReceived) {
+              this.onProbeReceived()
+            }
+            return
+          }
           const hostId = strVal(parsed, 'hostId')
-          if (!hostId) return
+          if (!hostId || (this.selfHostId.length > 0 && hostId === this.selfHostId)) return
           const ip = strVal(parsed, 'ip') || info.remoteInfo.address
           const port = numVal(parsed, 'port') || SYNC_DEFAULT_PORT
           const hostName = strVal(parsed, 'hostName') || ip
+          const platform = strVal(parsed, 'platform') || 'desktop'
+          const quickToken = normalizeSyncCode(strVal(parsed, 'quickToken'))
           const host: SyncDiscoveredHostDto = {
             hostId: hostId,
             hostName: hostName,
+            platform: platform,
             address: ip,
             port: port,
             wsUrl: `ws://${ip}:${port}/sync`,
+            quickToken: quickToken,
             trackTitle: strVal(parsed, 'trackTitle'),
             playing: boolVal(parsed, 'playing'),
             lastSeenMs: Date.now()
@@ -311,7 +348,11 @@ export class HarmonySyncClient {
         } catch {}
       })
       sock.bind({ address: '0.0.0.0', port: SYNC_DISCOVERY_PORT, family: 1 }).then(() => {
-        sock.setExtraOptions({ broadcast: true, receiveBufferSize: 16384 }).catch(() => {})
+        sock.setExtraOptions({ broadcast: true, receiveBufferSize: 16384 }).then(() => {
+          this.sendDiscoveryProbe()
+        }).catch(() => {
+          this.sendDiscoveryProbe()
+        })
       }).catch(() => {})
       this.pruneTimer = setInterval(() => {
         const now = Date.now()

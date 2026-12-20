@@ -39,9 +39,11 @@ export interface SyncPeer {
 export interface SyncDiscoveredHost {
   hostId: string
   hostName: string
+  platform?: SyncPlatform
   address: string
   port: number
   wsUrl: string
+  quickToken?: string
   trackTitle: string
   playing: boolean
   lastSeenMs: number
@@ -79,6 +81,7 @@ export interface SyncStatus {
   roomCode: string
   shareLink: string
   shareQr: string
+  allowLanQuickJoin: boolean
   listenTogether: boolean
   clockOffsetMs: number
   rttMs: number
@@ -92,6 +95,7 @@ export interface SyncHostStartOptions {
   port?: number
   roomCode?: string
   relayUrl?: string
+  allowLanQuickJoin?: boolean
 }
 
 export interface SyncJoinOptions {
@@ -247,6 +251,7 @@ export function emptySyncStatus(): SyncStatus {
     roomCode: '',
     shareLink: '',
     shareQr: '',
+    allowLanQuickJoin: true,
     listenTogether: false,
     clockOffsetMs: 0,
     rttMs: 0,

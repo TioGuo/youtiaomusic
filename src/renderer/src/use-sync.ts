@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Track } from '../../shared/music'
 import {
   emptySyncStatus,
@@ -12,17 +12,29 @@ import {
   type SyncTrack,
 } from '../../shared/sync'
 import type { Player } from './player'
+import { queueOrder, queueSections, type PlaybackMode, type Queue } from './player-logic'
 
 const RELAY_STORAGE_KEY = 'youtiao-sync-relay-url'
 
-function trackToSync(track: Track): SyncTrack {
+function readPlayerPosMs(p: Player): number {
+  const lyricMs = p.readLyricTime()
+  if (typeof lyricMs === 'number' && Number.isFinite(lyricMs)) {
+    return Math.max(0, Math.round(lyricMs))
+  }
+  return Math.max(0, Math.round(p.position * 1000))
+}
+
+function trackToSync(track: Track, fallbackDurationSec = 0): SyncTrack {
+  const fallbackMs = fallbackDurationSec > 0 && Number.isFinite(fallbackDurationSec)
+    ? Math.round(fallbackDurationSec * 1000)
+    : 0
   return {
     id: track.id,
     title: track.title,
     artists: track.artists.map(a => a.name).join(' / '),
     album: track.album,
     cover: track.cover,
-    durationMs: track.durationMs,
+    durationMs: track.durationMs > 0 ? track.durationMs : fallbackMs,
   }
 }
 
@@ -65,6 +77,39 @@ export function useSync(player: Player, notify: (message: string) => void) {
   notifyRef.current = notify
   const lastRemoteTrackId = useRef<string>('')
   const pendingSeekMs = useRef<number | null>(null)
+  const lastBroadcastPosSec = useRef<number>(0)
+  const lastBroadcastWall = useRef<number>(0)
+  const [remoteTickMs, setRemoteTickMs] = useState(() => Date.now())
+
+  const buildHostSnapshot = useCallback((overridePosMs?: number): SyncRoomState => {
+    const p = playerRef.current
+    const entries = p.queue.entries
+    const curIdx = p.queue.index
+    const windowStart = Math.max(0, curIdx - 15)
+    const slice = entries.slice(windowStart, windowStart + 80)
+    const mappedIdx = curIdx >= 0 ? Math.max(0, curIdx - windowStart) : -1
+    const posMs = typeof overridePosMs === 'number' && Number.isFinite(overridePosMs)
+      ? Math.max(0, Math.round(overridePosMs))
+      : readPlayerPosMs(p)
+    lastBroadcastPosSec.current = posMs / 1000
+    lastBroadcastWall.current = Date.now()
+    return {
+      revision: ++revision.current,
+      hostId: '',
+      hostName: status.hostName || '油条音乐桌面端',
+      playing: p.status === 'playing',
+      track: p.selected ? trackToSync(p.selected, p.duration) : null,
+      queue: slice.map(e => trackToSync(e.track, e.track.id === p.selected?.id ? p.duration : 0)),
+      currentIndex: mappedIdx,
+      positionMs: posMs,
+      positionAtMs: Date.now(),
+      playMode: p.mode as SyncPlayMode,
+      volume: p.volume,
+    }
+  }, [status.hostName])
+
+  const buildHostSnapshotRef = useRef(buildHostSnapshot)
+  buildHostSnapshotRef.current = buildHostSnapshot
 
   useEffect(() => {
     let active = true
@@ -91,7 +136,9 @@ export function useSync(player: Player, notify: (message: string) => void) {
           break
         case 'seek':
           if (typeof cmd.positionMs === 'number' && Number.isFinite(cmd.positionMs)) {
-            p.seek(Math.max(0, cmd.positionMs / 1000))
+            const clampedMs = Math.max(0, Math.round(cmd.positionMs))
+            p.seek(clampedMs / 1000)
+            void window.music.syncPublishState(buildHostSnapshotRef.current(clampedMs)).catch(() => {})
           }
           break
         case 'playIndex':
@@ -108,7 +155,13 @@ export function useSync(player: Player, notify: (message: string) => void) {
           if (cmd.track) p.enqueue(syncToTrack(cmd.track))
           break
         case 'setMode':
-          if (cmd.mode) p.changeMode(cmd.mode)
+          if (cmd.mode) {
+            if (p.heartbeat) p.exitHeartbeat()
+            p.changeMode(cmd.mode)
+            window.setTimeout(() => {
+              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
+            }, 30)
+          }
           break
         case 'setVolume':
           if (typeof cmd.volume === 'number' && Number.isFinite(cmd.volume)) {
@@ -127,30 +180,6 @@ export function useSync(player: Player, notify: (message: string) => void) {
     }
   }, [])
 
-  const buildHostSnapshot = useCallback((): SyncRoomState => {
-    const p = playerRef.current
-    const entries = p.queue.entries
-    const curIdx = p.queue.index
-    const windowStart = Math.max(0, curIdx - 15)
-    const slice = entries.slice(windowStart, windowStart + 80)
-    const mappedIdx = curIdx >= 0 ? Math.max(0, curIdx - windowStart) : -1
-    const lyricTime = p.readLyricTime()
-    const posSeconds = typeof lyricTime === 'number' && Number.isFinite(lyricTime) ? lyricTime : p.position
-    return {
-      revision: ++revision.current,
-      hostId: '',
-      hostName: status.hostName || '油条音乐桌面端',
-      playing: p.status === 'playing',
-      track: p.selected ? trackToSync(p.selected) : null,
-      queue: slice.map(e => trackToSync(e.track)),
-      currentIndex: mappedIdx,
-      positionMs: Math.max(0, Math.round(posSeconds * 1000)),
-      positionAtMs: Date.now(),
-      playMode: p.mode as SyncPlayMode,
-      volume: p.volume,
-    }
-  }, [status.hostName])
-
   // Broadcast state whenever key playback fields change while hosting.
   useEffect(() => {
     if (status.role !== 'host') return
@@ -159,6 +188,7 @@ export function useSync(player: Player, notify: (message: string) => void) {
     status.role,
     player.selected?.id,
     player.status,
+    player.duration,
     player.queue.index,
     player.queue.entries.length,
     player.mode,
@@ -166,14 +196,40 @@ export function useSync(player: Player, notify: (message: string) => void) {
     buildHostSnapshot,
   ])
 
-  // Periodic heartbeat while hosting so clients stay tightly aligned even after seeks.
+  // Broadcast immediately when user drags the seek bar locally on Desktop Host.
+  useEffect(() => {
+    if (status.role !== 'host') return
+    const elapsedSec = Math.max(0, (Date.now() - lastBroadcastWall.current) / 1000)
+    const expectedSec = lastBroadcastPosSec.current + (player.status === 'playing' ? elapsedSec : 0)
+    if (Math.abs(player.position - expectedSec) > 1.15) {
+      void window.music.syncPublishState(buildHostSnapshot()).catch(() => {})
+    }
+  }, [status.role, player.position, player.status, buildHostSnapshot])
+
+  // Periodic heartbeat while hosting so clients stay tightly aligned.
   useEffect(() => {
     if (status.role !== 'host') return
     const timer = window.setInterval(() => {
       void window.music.syncPublishState(buildHostSnapshot()).catch(() => {})
-    }, 1800)
+    }, 1500)
     return () => window.clearInterval(timer)
   }, [status.role, buildHostSnapshot])
+
+  // Smoothly tick remote playback position when Desktop is acting as a remote controller.
+  useEffect(() => {
+    if (status.role !== 'client' || !status.connected || status.listenTogether || !status.remoteState?.playing) return
+    setRemoteTickMs(Date.now())
+    const timer = window.setInterval(() => setRemoteTickMs(Date.now()), 200)
+    return () => window.clearInterval(timer)
+  }, [status.role, status.connected, status.listenTogether, status.remoteState?.playing])
+
+  // Clear local heartbeat mode & pause local audio when entering pure remote-control mode.
+  useEffect(() => {
+    if (status.role !== 'client' || !status.connected) return
+    const p = playerRef.current
+    if (p.heartbeat) p.exitHeartbeat()
+    if (!status.listenTogether && p.status === 'playing') p.toggle()
+  }, [status.role, status.connected, status.listenTogether])
 
   // Listen-together local playback sync when Desktop is acting as a Client.
   useEffect(() => {
@@ -200,8 +256,7 @@ export function useSync(player: Player, notify: (message: string) => void) {
       pendingSeekMs.current = null
       p.seek(target / 1000)
     } else if (remote.playing && p.status === 'playing') {
-      const curSec = p.readLyricTime() ?? p.position
-      const localMs = Math.round(curSec * 1000)
+      const localMs = readPlayerPosMs(p)
       if (Math.abs(expectedMs - localMs) > 650) {
         p.seek(expectedMs / 1000)
       }
@@ -276,8 +331,84 @@ export function useSync(player: Player, notify: (message: string) => void) {
     }
   }, [status.remoteState, status.clockOffsetMs])
 
+  const effectivePlayer = useMemo<Player>(() => {
+    if (status.role !== 'client' || !status.connected || !status.remoteState) {
+      return player
+    }
+    const remote = status.remoteState
+    const sendRemoteControls = {
+      toggle: () => { void sendCommand({ action: 'toggle' }) },
+      next: () => { void sendCommand({ action: 'next' }) },
+      previous: () => { void sendCommand({ action: 'prev' }) },
+      seek: (sec: number) => { void sendCommand({ action: 'seek', positionMs: Math.max(0, Math.round(sec * 1000)) }) },
+      changeMode: (nextMode: PlaybackMode) => { void sendCommand({ action: 'setMode', mode: nextMode }) },
+      select: (index: number) => { void sendCommand({ action: 'playIndex', index }) },
+      replay: (track: Track) => { void sendCommand({ action: 'playTracks', tracks: [trackToSync(track)], index: 0 }) },
+      playList: (tracks: Track[], index?: number) => {
+        if (!tracks.length) return
+        const slice = tracks.slice(0, 60)
+        const startIdx = index !== undefined && index >= 0 && index < slice.length ? index : 0
+        void sendCommand({ action: 'playTracks', tracks: slice.map(t => trackToSync(t)), index: startIdx })
+      },
+      enqueue: (track: Track | Track[]) => {
+        const first = Array.isArray(track) ? track[0] : track
+        if (first) void sendCommand({ action: 'enqueue', track: trackToSync(first) })
+      },
+    }
+
+    if (status.listenTogether) {
+      return {
+        ...player,
+        heartbeat: false,
+        ...sendRemoteControls,
+      }
+    }
+
+    const mappedTracks = remote.queue.length > 0
+      ? remote.queue.map(syncToTrack)
+      : (remote.track ? [syncToTrack(remote.track)] : [])
+    const idx = mappedTracks.length > 0
+      ? Math.max(0, Math.min(mappedTracks.length - 1, remote.currentIndex))
+      : -1
+    const remoteQueue: Queue = {
+      entries: mappedTracks.map((track, i) => ({ key: i + 1, track })),
+      index: idx,
+      sourceEnd: mappedTracks.length,
+      nextKey: mappedTracks.length + 1,
+    }
+    const sections = queueSections(queueOrder(remoteQueue, null), idx)
+    const selected = remote.track ? syncToTrack(remote.track) : (idx >= 0 ? mappedTracks[idx] : undefined)
+    const upNext = idx >= 0 && idx + 1 < mappedTracks.length ? mappedTracks[idx + 1] : undefined
+    const livePosMs = estimateRoomPositionMs(remote, remoteTickMs, status.clockOffsetMs)
+    const durMs = remote.track?.durationMs ?? 0
+
+    return {
+      ...player,
+      queue: remoteQueue,
+      ...sections,
+      selected: selected as Player['selected'],
+      upNext: upNext as Player['upNext'],
+      playlistTitle: `协同遥控 · ${remote.hostName || status.hostName || '主设备'}`,
+      status: selected ? (remote.playing ? 'playing' : 'paused') : 'idle',
+      error: '',
+      trial: null,
+      position: livePosMs / 1000,
+      readLyricTime: () => estimateRoomPositionMs(remote, Date.now(), status.clockOffsetMs),
+      duration: durMs / 1000,
+      mode: remote.playMode,
+      heartbeat: false,
+      heartbeatLoading: false,
+      canNext: mappedTracks.length > 0,
+      canPrevious: mappedTracks.length > 0,
+      mixing: false,
+      mixMessage: '',
+      ...sendRemoteControls,
+    }
+  }, [player, status.role, status.connected, status.listenTogether, status.remoteState, status.clockOffsetMs, status.hostName, remoteTickMs, sendCommand])
+
   return {
     status,
+    effectivePlayer,
     startHost,
     join,
     stop,

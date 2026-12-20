@@ -884,5 +884,54 @@
   .sync-progress-bar { flex: 1; height: 3px; border-radius: 3px; background: var(--range); overflow: hidden; }
   .sync-progress-bar > div { height: 100%; background: var(--accent); border-radius: 3px; }
   .sync-transport { display: flex; align-items: center; gap: 2px; }
+  .sync-mode-seg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sync-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sync-section-head h3 { margin: 0; }
+  .sync-hint-row { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface-raised); border: 1px dashed var(--line); }
+  .sync-device-row { padding: 10px 12px; transition: border-color 160ms ease, transform 140ms ease; }
+  .sync-device-row:hover { transform: translateY(-1px); }
+  .sync-device-copy { display: grid; gap: 2px; min-width: 0; margin-right: auto; }
+  .sync-device-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sync-connect-pill {
+    flex-shrink: 0;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .sync-host-expand { display: grid; gap: 10px; padding-top: 4px; animation: syncFadeIn 180ms ease; }
+  .sync-disclosure {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--surface-raised);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .sync-disclosure:hover { color: var(--text); border-color: var(--line-strong); }
+  .sync-disclosure svg { transition: transform 180ms ease; }
+  .sync-disclosure svg.is-open { transform: rotate(180deg); }
+  .sync-advanced { animation: syncFadeIn 180ms ease; }
+  .sync-code-input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+  }
+  @keyframes syncFadeIn {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
 }
 

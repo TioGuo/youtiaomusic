@@ -1,0 +1,860 @@
+import { connection, socket, webSocket } from '@kit.NetworkKit'
+import { util } from '@kit.ArkTS'
+import { PlayMode } from './UiModels'
+import {
+  normalizeSyncCode,
+  parseSyncTargetUrl,
+  SYNC_DEFAULT_PORT,
+  SYNC_DISCOVERY_PORT,
+  SYNC_MAGIC,
+  SyncPeerDto,
+  SyncRoomStateDto,
+  SyncTrackDto
+} from './SyncClient'
+
+const WS_GUID: string = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+const MAX_FRAME_BYTES: number = 2 * 1024 * 1024
+
+export interface SyncIncomingCommand {
+  action: string
+  positionMs?: number
+  index?: number
+  mode?: PlayMode
+  volume?: number
+  track?: SyncTrackDto
+  tracks?: SyncTrackDto[]
+}
+
+export interface SyncHostStartResult {
+  hostName: string
+  hostUrl: string
+  relayUrl: string
+  roomCode: string
+  shareLink: string
+  port: number
+}
+
+export interface SyncHostCallbacks {
+  onPeersChange: (peers: SyncPeerDto[]) => void
+  onCommand: (cmd: SyncIncomingCommand, peer: SyncPeerDto) => void
+  onError: (message: string) => void
+}
+
+interface LanNetInfo {
+  ip: string
+  broadcasts: string[]
+}
+
+interface WsClientConn {
+  id: string
+  conn: socket.TCPSocketConnection
+  upgraded: boolean
+  closed: boolean
+  buf: Uint8Array
+  peer: SyncPeerDto
+}
+
+export function generateSyncRoomCode(): string {
+  return String(100000 + Math.floor(Math.random() * 900000))
+}
+
+export function formatSyncShareLink(wsUrl: string, token: string, hostName: string): string {
+  const clean = normalizeSyncCode(token)
+  let out = `youtiaosync://join?url=${encodeURIComponent(wsUrl)}`
+  if (clean.length > 0) out += `&token=${encodeURIComponent(clean)}`
+  if (hostName.length > 0) out += `&name=${encodeURIComponent(hostName)}`
+  return out
+}
+
+function rotl32(val: number, shift: number): number {
+  return ((val << shift) | (val >>> (32 - shift))) >>> 0
+}
+
+function sha1Bytes(input: Uint8Array): Uint8Array {
+  const len = input.length
+  const bitLenHi = Math.floor((len * 8) / 4294967296)
+  const bitLenLo = (len * 8) >>> 0
+  const paddedLen = (((len + 9) + 63) & ~63)
+  const buf = new Uint8Array(paddedLen)
+  buf.set(input, 0)
+  buf[len] = 0x80
+  const dv = new DataView(buf.buffer)
+  dv.setUint32(paddedLen - 8, bitLenHi, false)
+  dv.setUint32(paddedLen - 4, bitLenLo, false)
+
+  let h0 = 0x67452301
+  let h1 = 0xEFCDAB89
+  let h2 = 0x98BADCFE
+  let h3 = 0x10325476
+  let h4 = 0xC3D2E1F0
+  const w = new Uint32Array(80)
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = dv.getUint32(offset + i * 4, false)
+    }
+    for (let i = 16; i < 80; i++) {
+      w[i] = rotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
+    }
+    let a = h0
+    let b = h1
+    let c = h2
+    let d = h3
+    let e = h4
+    for (let i = 0; i < 80; i++) {
+      let f = 0
+      let k = 0
+      if (i < 20) {
+        f = ((b & c) | ((~b) & d)) >>> 0
+        k = 0x5A827999
+      } else if (i < 40) {
+        f = (b ^ c ^ d) >>> 0
+        k = 0x6ED9EBA1
+      } else if (i < 60) {
+        f = ((b & c) | (b & d) | (c & d)) >>> 0
+        k = 0x8F1BBCDC
+      } else {
+        f = (b ^ c ^ d) >>> 0
+        k = 0xCA62C1D6
+      }
+      const temp = (rotl32(a, 5) + f + e + k + w[i]) >>> 0
+      e = d
+      d = c
+      c = rotl32(b, 30)
+      b = a
+      a = temp
+    }
+    h0 = (h0 + a) >>> 0
+    h1 = (h1 + b) >>> 0
+    h2 = (h2 + c) >>> 0
+    h3 = (h3 + d) >>> 0
+    h4 = (h4 + e) >>> 0
+  }
+
+  const out = new Uint8Array(20)
+  const outView = new DataView(out.buffer)
+  outView.setUint32(0, h0, false)
+  outView.setUint32(4, h1, false)
+  outView.setUint32(8, h2, false)
+  outView.setUint32(12, h3, false)
+  outView.setUint32(16, h4, false)
+  return out
+}
+
+function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
+  if (a.length === 0) return b
+  if (b.length === 0) return a
+  const out = new Uint8Array(a.length + b.length)
+  out.set(a, 0)
+  out.set(b, a.length)
+  return out
+}
+
+function encodeWsFrame(opcode: number, payload: Uint8Array): Uint8Array {
+  const len = payload.length
+  let headerLen = 2
+  if (len >= 126 && len < 65536) headerLen = 4
+  else if (len >= 65536) headerLen = 10
+  const out = new Uint8Array(headerLen + len)
+  out[0] = 0x80 | (opcode & 0x0f)
+  if (len < 126) {
+    out[1] = len
+  } else if (len < 65536) {
+    out[1] = 126
+    out[2] = (len >>> 8) & 0xff
+    out[3] = len & 0xff
+  } else {
+    out[1] = 127
+    const dv = new DataView(out.buffer)
+    dv.setUint32(2, Math.floor(len / 4294967296), false)
+    dv.setUint32(6, len >>> 0, false)
+  }
+  out.set(payload, headerLen)
+  return out
+}
+
+function findHeaderEnd(buf: Uint8Array): number {
+  for (let i = 0; i + 3 < buf.length; i++) {
+    if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) {
+      return i
+    }
+  }
+  return -1
+}
+
+function isIpv4(addr: string): boolean {
+  const parts = addr.split('.')
+  if (parts.length !== 4) return false
+  for (let i = 0; i < 4; i++) {
+    const n = Number(parts[i])
+    if (!Number.isInteger(n) || n < 0 || n > 255) return false
+  }
+  return true
+}
+
+function calcBroadcast(ip: string, prefixLen: number): string {
+  const parts = ip.split('.').map((p: string) => Number(p))
+  if (parts.length !== 4) return '255.255.255.255'
+  const ipNum = (((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0)
+  const bits = Math.max(0, Math.min(32, prefixLen || 24))
+  const mask = bits === 0 ? 0 : ((0xffffffff << (32 - bits)) >>> 0)
+  const bcast = (ipNum | (~mask >>> 0)) >>> 0
+  return `${(bcast >>> 24) & 255}.${(bcast >>> 16) & 255}.${(bcast >>> 8) & 255}.${bcast & 255}`
+}
+
+function detectLanNetwork(): LanNetInfo {
+  let bestIp = ''
+  let bestScore = -100
+  const bcasts: string[] = ['255.255.255.255']
+  try {
+    const nets = connection.getAllNetsSync()
+    for (let i = 0; i < nets.length; i++) {
+      try {
+        const props = connection.getConnectionPropertiesSync(nets[i])
+        const addrs = props.linkAddresses || []
+        for (let j = 0; j < addrs.length; j++) {
+          const item = addrs[j]
+          const ip = item.address ? item.address.address : ''
+          if (!ip || !isIpv4(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) continue
+          let score = 0
+          if (ip.startsWith('192.168.')) score = 30
+          else if (ip.startsWith('10.')) score = 20
+          else if (ip.startsWith('172.')) score = 15
+          else score = 5
+          if (score > bestScore) {
+            bestScore = score
+            bestIp = ip
+          }
+          const b = calcBroadcast(ip, item.prefixLength)
+          if (bcasts.indexOf(b) < 0) bcasts.push(b)
+        }
+      } catch {}
+    }
+  } catch {}
+  return { ip: bestIp || '127.0.0.1', broadcasts: bcasts }
+}
+
+function strField(obj: Record<string, Object>, key: string): string {
+  const v = obj[key]
+  return typeof v === 'string' ? v : ''
+}
+
+function numField(obj: Record<string, Object>, key: string): number {
+  const v = obj[key]
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
+}
+
+function parseTrackItem(raw: Object | undefined): SyncTrackDto | null {
+  if (!raw || typeof raw !== 'object') return null
+  const o = raw as Record<string, Object>
+  const id = strField(o, 'id')
+  const title = strField(o, 'title')
+  if (!id && !title) return null
+  return {
+    id: id,
+    title: title,
+    artists: strField(o, 'artists'),
+    album: strField(o, 'album'),
+    cover: strField(o, 'cover'),
+    durationMs: numField(o, 'durationMs')
+  }
+}
+
+export class HarmonySyncHost {
+  private readonly hostId: string = 'hmhost-' + String(Date.now()).slice(-6)
+  private readonly encoder: util.TextEncoder = new util.TextEncoder()
+  private readonly decoder: util.TextDecoder = util.TextDecoder.create('utf-8')
+  private readonly b64: util.Base64Helper = new util.Base64Helper()
+  private server: socket.TCPSocketServer | null = null
+  private beacon: socket.UDPSocket | null = null
+  private beaconTimer: number = -1
+  private sendBeaconFn: (() => void) | null = null
+  private relayWs: webSocket.WebSocket | null = null
+  private relayReconnectTimer: number = -1
+  private clients: Map<string, WsClientConn> = new Map()
+  private relayPeers: Map<string, SyncPeerDto> = new Map()
+  private callbacks: SyncHostCallbacks | null = null
+  private running: boolean = false
+  private hostName: string = '鸿蒙手机'
+  private roomCode: string = ''
+  private relayUrl: string = ''
+  private allowLanQuickJoin: boolean = true
+  private latestState: SyncRoomStateDto | null = null
+
+  getHostId(): string {
+    return this.hostId
+  }
+
+  sendBeaconNow(): void {
+    if (this.sendBeaconFn) this.sendBeaconFn()
+  }
+
+  async start(
+    hostName: string,
+    roomCodeInput: string,
+    relayUrlInput: string,
+    allowLanQuickJoin: boolean,
+    callbacks: SyncHostCallbacks
+  ): Promise<SyncHostStartResult> {
+    this.stop()
+    this.callbacks = callbacks
+    this.hostName = (hostName || '鸿蒙手机').slice(0, 32)
+    this.roomCode = normalizeSyncCode(roomCodeInput) || generateSyncRoomCode()
+    this.relayUrl = relayUrlInput.trim()
+    this.allowLanQuickJoin = allowLanQuickJoin
+
+    const srv = socket.constructTCPSocketServerInstance()
+    this.server = srv
+    let boundPort = SYNC_DEFAULT_PORT
+    try {
+      await srv.listen({ address: '0.0.0.0', port: SYNC_DEFAULT_PORT, family: 1 })
+    } catch {
+      await srv.listen({ address: '0.0.0.0', port: 0, family: 1 })
+      try {
+        const localAddr = await srv.getLocalAddress()
+        const p = localAddr?.port
+        if (p !== undefined && p > 0) boundPort = p
+      } catch {}
+    }
+
+    this.running = true
+    srv.on('connect', (conn: socket.TCPSocketConnection) => {
+      this.handleIncomingTcp(conn)
+    })
+
+    const lan = detectLanNetwork()
+    const hostUrl = `ws://${lan.ip}:${boundPort}/sync`
+    const parsedRelay = this.relayUrl ? parseSyncTargetUrl(this.relayUrl, this.roomCode) : null
+    const shareBase = parsedRelay ? parsedRelay.wsUrl : hostUrl
+    const shareLink = formatSyncShareLink(shareBase, this.roomCode, this.hostName)
+
+    this.startBeacon(lan.ip, boundPort, lan.broadcasts)
+    if (parsedRelay) {
+      this.connectRelay(parsedRelay.wsUrl)
+    }
+
+    return {
+      hostName: this.hostName,
+      hostUrl: hostUrl,
+      relayUrl: this.relayUrl,
+      roomCode: this.roomCode,
+      shareLink: shareLink,
+      port: boundPort
+    }
+  }
+
+  private handleIncomingTcp(conn: socket.TCPSocketConnection): void {
+    const id = 'c-' + String(conn.clientId) + '-' + String(Date.now()).slice(-4)
+    const client: WsClientConn = {
+      id: id,
+      conn: conn,
+      upgraded: false,
+      closed: false,
+      buf: new Uint8Array(0),
+      peer: {
+        id: id,
+        name: '新设备',
+        platform: 'desktop',
+        listenTogether: false,
+        rttMs: 0
+      }
+    }
+
+    const cleanup = (): void => {
+      if (client.closed) return
+      client.closed = true
+      if (this.clients.delete(id)) {
+        this.notifyPeers()
+        this.broadcastPeers()
+      }
+    }
+
+    conn.on('message', (info: socket.SocketMessageInfo) => {
+      if (client.closed) return
+      const chunk = new Uint8Array(info.message)
+      client.buf = concatBytes(client.buf, chunk)
+      if (!client.upgraded) {
+        this.tryHttpUpgrade(client, cleanup)
+      }
+      if (client.upgraded && !client.closed) {
+        this.drainFrames(client, cleanup)
+      }
+    })
+    conn.on('close', cleanup)
+    conn.on('error', () => {
+      this.closeClient(client, 1006)
+      cleanup()
+    })
+  }
+
+  private tryHttpUpgrade(client: WsClientConn, cleanup: () => void): void {
+    const endIdx = findHeaderEnd(client.buf)
+    if (endIdx < 0) {
+      if (client.buf.length > 16384) {
+        this.closeRaw(client)
+        cleanup()
+      }
+      return
+    }
+    const headerBytes = client.buf.slice(0, endIdx)
+    const rest = client.buf.slice(endIdx + 4)
+    client.buf = rest
+
+    const headerText = this.decoder.decodeToString(headerBytes)
+    const lines = headerText.split('\r\n')
+    const reqLine = lines.length > 0 ? lines[0] : ''
+    const reqParts = reqLine.split(' ')
+    const reqUrl = reqParts.length >= 2 ? reqParts[1] : '/'
+
+    let wsKey = ''
+    for (let i = 1; i < lines.length; i++) {
+      const colon = lines[i].indexOf(':')
+      if (colon <= 0) continue
+      const k = lines[i].slice(0, colon).trim().toLowerCase()
+      if (k === 'sec-websocket-key') {
+        wsKey = lines[i].slice(colon + 1).trim()
+        break
+      }
+    }
+
+    if (!wsKey) {
+      const body = JSON.stringify({ service: 'youtiaomusic-sync', hostName: this.hostName })
+      const resp = `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`
+      client.conn.send({ data: resp }).catch(() => {})
+      this.closeRaw(client)
+      cleanup()
+      return
+    }
+
+    let reqToken = ''
+    const qPos = reqUrl.indexOf('?')
+    if (qPos >= 0) {
+      const pairs = reqUrl.slice(qPos + 1).split('&')
+      for (let i = 0; i < pairs.length; i++) {
+        const kv = pairs[i].split('=')
+        if (kv.length < 2) continue
+        const key = kv[0]
+        if (key === 'token' || key === 'room') {
+          try { reqToken = normalizeSyncCode(decodeURIComponent(kv.slice(1).join('='))) } catch {}
+          break
+        }
+      }
+    }
+
+    if (this.roomCode.length > 0 && reqToken !== this.roomCode) {
+      client.conn.send({ data: 'HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n' }).catch(() => {})
+      this.closeRaw(client)
+      cleanup()
+      return
+    }
+
+    const digest = sha1Bytes(this.encoder.encodeInto(wsKey + WS_GUID))
+    const accept = this.b64.encodeToStringSync(digest)
+    const handshake =
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+      'Upgrade: websocket\r\n' +
+      'Connection: Upgrade\r\n' +
+      `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+
+    client.upgraded = true
+    this.clients.set(client.id, client)
+    client.conn.send({ data: handshake }).then(() => {
+      if (!client.closed) {
+        this.sendWelcome(client)
+        this.notifyPeers()
+      }
+    }).catch(() => {
+      this.closeRaw(client)
+      cleanup()
+    })
+  }
+
+  private drainFrames(client: WsClientConn, cleanup: () => void): void {
+    while (client.buf.length >= 2) {
+      const b0 = client.buf[0]
+      const b1 = client.buf[1]
+      const opcode = b0 & 0x0f
+      const masked = (b1 & 0x80) !== 0
+      let payloadLen = b1 & 0x7f
+      let offset = 2
+      if (payloadLen === 126) {
+        if (client.buf.length < 4) return
+        payloadLen = ((client.buf[2] << 8) | client.buf[3]) >>> 0
+        offset = 4
+      } else if (payloadLen === 127) {
+        if (client.buf.length < 10) return
+        const hi = (((client.buf[2] << 24) | (client.buf[3] << 16) | (client.buf[4] << 8) | client.buf[5]) >>> 0)
+        const lo = (((client.buf[6] << 24) | (client.buf[7] << 16) | (client.buf[8] << 8) | client.buf[9]) >>> 0)
+        if (hi > 0 || lo > MAX_FRAME_BYTES) {
+          this.closeClient(client, 1009)
+          cleanup()
+          return
+        }
+        payloadLen = lo
+        offset = 10
+      }
+      if (payloadLen > MAX_FRAME_BYTES) {
+        this.closeClient(client, 1009)
+        cleanup()
+        return
+      }
+      const maskLen = masked ? 4 : 0
+      if (client.buf.length < offset + maskLen + payloadLen) return
+
+      const payload = new Uint8Array(payloadLen)
+      if (masked) {
+        const m0 = client.buf[offset]
+        const m1 = client.buf[offset + 1]
+        const m2 = client.buf[offset + 2]
+        const m3 = client.buf[offset + 3]
+        const start = offset + 4
+        for (let i = 0; i < payloadLen; i++) {
+          const m = (i & 3) === 0 ? m0 : (i & 3) === 1 ? m1 : (i & 3) === 2 ? m2 : m3
+          payload[i] = client.buf[start + i] ^ m
+        }
+      } else {
+        payload.set(client.buf.slice(offset, offset + payloadLen), 0)
+      }
+      client.buf = client.buf.slice(offset + maskLen + payloadLen)
+
+      if (opcode === 0x8) {
+        this.closeClient(client, 1000)
+        cleanup()
+        return
+      }
+      if (opcode === 0x9) {
+        this.sendBytes(client, encodeWsFrame(0xA, payload))
+        continue
+      }
+      if (opcode === 0x1) {
+        const text = this.decoder.decodeToString(payload)
+        this.handleClientMessage(client, text)
+      }
+    }
+  }
+
+  private sendBytes(client: WsClientConn, bytes: Uint8Array): void {
+    if (client.closed) return
+    const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+    client.conn.send({ data: ab }).catch(() => {
+      client.closed = true
+    })
+  }
+
+  private sendWsText(client: WsClientConn, text: string): void {
+    if (client.closed) return
+    const payload = this.encoder.encodeInto(text)
+    this.sendBytes(client, encodeWsFrame(0x1, payload))
+  }
+
+  private closeRaw(client: WsClientConn): void {
+    client.closed = true
+    try { client.conn.close().catch(() => {}) } catch {}
+  }
+
+  private closeClient(client: WsClientConn, code: number): void {
+    if (client.closed) return
+    const payload = new Uint8Array(2)
+    payload[0] = (code >>> 8) & 0xff
+    payload[1] = code & 0xff
+    this.sendBytes(client, encodeWsFrame(0x8, payload))
+    this.closeRaw(client)
+  }
+
+  private allPeers(): SyncPeerDto[] {
+    const out: SyncPeerDto[] = []
+    this.clients.forEach((c: WsClientConn) => { out.push(c.peer) })
+    this.relayPeers.forEach((p: SyncPeerDto) => { out.push(p) })
+    return out
+  }
+
+  private notifyPeers(): void {
+    if (this.callbacks) this.callbacks.onPeersChange(this.allPeers())
+  }
+
+  private sendWelcome(client: WsClientConn): void {
+    const payload: Record<string, Object> = {
+      'type': 'welcome',
+      'hostId': this.hostId,
+      'hostName': this.hostName,
+      'serverNowMs': Date.now(),
+      'peers': this.allPeers()
+    }
+    if (this.latestState) payload['state'] = this.latestState
+    this.sendWsText(client, JSON.stringify(payload))
+  }
+
+  private broadcastPeers(): void {
+    const text = JSON.stringify({ type: 'peers', peers: this.allPeers() })
+    this.clients.forEach((c: WsClientConn) => { this.sendWsText(c, text) })
+    this.sendViaRelay(text)
+  }
+
+  private handleClientMessage(client: WsClientConn, raw: string): void {
+    let msg: Record<string, Object>
+    try {
+      msg = JSON.parse(raw) as Record<string, Object>
+    } catch {
+      return
+    }
+    const type = strField(msg, 'type')
+    if (type === 'hello') {
+      const platform = strField(msg, 'platform') || 'desktop'
+      const cid = strField(msg, 'clientId') || client.id
+      const name = strField(msg, 'name') || '远端设备'
+      client.peer = {
+        id: cid.slice(0, 24),
+        name: name.slice(0, 32),
+        platform: platform,
+        listenTogether: msg['listenTogether'] === true,
+        rttMs: client.peer.rttMs
+      }
+      this.sendWelcome(client)
+      this.notifyPeers()
+      this.broadcastPeers()
+    } else if (type === 'listenMode') {
+      client.peer = {
+        id: client.peer.id,
+        name: client.peer.name,
+        platform: client.peer.platform,
+        listenTogether: msg['listenTogether'] === true,
+        rttMs: client.peer.rttMs
+      }
+      this.notifyPeers()
+      this.broadcastPeers()
+    } else if (type === 'ping') {
+      const sent = numField(msg, 'clientSentMs') || Date.now()
+      this.sendWsText(client, JSON.stringify({
+        type: 'pong',
+        clientSentMs: sent,
+        serverNowMs: Date.now()
+      }))
+    } else if (type === 'cmd') {
+      this.dispatchCommand(msg, client.peer)
+    }
+  }
+
+  private dispatchCommand(msg: Record<string, Object>, peer: SyncPeerDto): void {
+    const action = strField(msg, 'action')
+    if (!action || !this.callbacks) return
+    const cmd: SyncIncomingCommand = { action: action }
+    if (typeof msg['positionMs'] === 'number' && Number.isFinite(msg['positionMs'] as number)) {
+      cmd.positionMs = msg['positionMs'] as number
+    }
+    if (typeof msg['index'] === 'number' && Number.isFinite(msg['index'] as number)) {
+      cmd.index = msg['index'] as number
+    }
+    const modeStr = strField(msg, 'mode')
+    if (modeStr === 'sequential' || modeStr === 'loop' || modeStr === 'repeat' || modeStr === 'shuffle') {
+      cmd.mode = modeStr
+    }
+    if (typeof msg['volume'] === 'number' && Number.isFinite(msg['volume'] as number)) {
+      cmd.volume = msg['volume'] as number
+    }
+    const singleTrack = parseTrackItem(msg['track'])
+    if (singleTrack) cmd.track = singleTrack
+    const rawTracks = msg['tracks']
+    if (Array.isArray(rawTracks)) {
+      const list: SyncTrackDto[] = []
+      for (let i = 0; i < rawTracks.length; i++) {
+        const item = parseTrackItem(rawTracks[i] as Object)
+        if (item) list.push(item)
+      }
+      if (list.length > 0) cmd.tracks = list
+    }
+    this.callbacks.onCommand(cmd, peer)
+  }
+
+  private startBeacon(ip: string, port: number, broadcasts: string[]): void {
+    try {
+      const udp = socket.constructUDPSocketInstance()
+      this.beacon = udp
+      udp.bind({ address: '0.0.0.0', port: 0, family: 1 }).then(() => {
+        udp.setExtraOptions({ broadcast: true }).catch(() => {})
+        const sendOnce = (): void => {
+          if (!this.running || !this.beacon) return
+          const payload = JSON.stringify({
+            magic: SYNC_MAGIC,
+            hostId: this.hostId,
+            hostName: this.hostName,
+            platform: 'harmony',
+            ip: ip,
+            port: port,
+            quickToken: this.allowLanQuickJoin ? this.roomCode : '',
+            trackTitle: this.latestState && this.latestState.track ? this.latestState.track.title : '',
+            playing: this.latestState ? this.latestState.playing : false
+          })
+          for (let i = 0; i < broadcasts.length; i++) {
+            udp.send({
+              data: payload,
+              address: { address: broadcasts[i], port: SYNC_DISCOVERY_PORT, family: 1 }
+            }).catch(() => {})
+          }
+        }
+        this.sendBeaconFn = sendOnce
+        sendOnce()
+        this.beaconTimer = setInterval(sendOnce, 1800)
+      }).catch(() => {})
+    } catch {}
+  }
+
+  private connectRelay(baseWsUrl: string): void {
+    if (!this.running) return
+    const sep = baseWsUrl.indexOf('?') >= 0 ? '&' : '?'
+    const fullUrl = `${baseWsUrl}${sep}token=${encodeURIComponent(this.roomCode)}&room=${encodeURIComponent(this.roomCode)}&role=host`
+    const ws = webSocket.createWebSocket()
+    this.relayWs = ws
+    ws.on('open', (_err, _val) => {
+      if (this.relayWs !== ws) return
+      if (this.latestState) {
+        this.sendViaRelay(JSON.stringify({ type: 'state', state: this.latestState }))
+      }
+    })
+    ws.on('message', (_err, data: string | ArrayBuffer) => {
+      if (this.relayWs !== ws) return
+      const text = typeof data === 'string' ? data : this.decoder.decodeToString(new Uint8Array(data))
+      if (!text) return
+      this.handleRelayMessage(text)
+    })
+    ws.on('close', () => {
+      if (this.relayWs !== ws) return
+      this.relayWs = null
+      this.relayPeers.clear()
+      this.notifyPeers()
+      if (this.running) {
+        this.relayReconnectTimer = setTimeout(() => {
+          this.relayReconnectTimer = -1
+          if (this.running) this.connectRelay(baseWsUrl)
+        }, 4000)
+      }
+    })
+    ws.on('error', () => {})
+    ws.connect(fullUrl).catch(() => {})
+  }
+
+  private handleRelayMessage(raw: string): void {
+    let msg: Record<string, Object>
+    try {
+      msg = JSON.parse(raw) as Record<string, Object>
+    } catch {
+      return
+    }
+    const type = strField(msg, 'type')
+    const peerId = strField(msg, '_relayPeerId') || strField(msg, 'clientId') || 'relay'
+    if (type === 'relayPeerLeft') {
+      if (this.relayPeers.delete(peerId)) {
+        this.notifyPeers()
+        this.broadcastPeers()
+      }
+      return
+    }
+    if (type === 'hello') {
+      this.relayPeers.set(peerId, {
+        id: peerId,
+        name: strField(msg, 'name') || '远程设备',
+        platform: strField(msg, 'platform') || 'desktop',
+        listenTogether: msg['listenTogether'] === true,
+        rttMs: 0
+      })
+      const welcome: Record<string, Object> = {
+        'type': 'welcome',
+        'hostId': this.hostId,
+        'hostName': this.hostName,
+        'serverNowMs': Date.now(),
+        'peers': this.allPeers()
+      }
+      if (this.latestState) welcome['state'] = this.latestState
+      this.sendViaRelay(JSON.stringify(welcome))
+      this.notifyPeers()
+      this.broadcastPeers()
+    } else if (type === 'listenMode') {
+      const existing = this.relayPeers.get(peerId)
+      if (existing) {
+        this.relayPeers.set(peerId, {
+          id: existing.id,
+          name: existing.name,
+          platform: existing.platform,
+          listenTogether: msg['listenTogether'] === true,
+          rttMs: existing.rttMs
+        })
+        this.notifyPeers()
+        this.broadcastPeers()
+      }
+    } else if (type === 'ping') {
+      const sent = numField(msg, 'clientSentMs') || Date.now()
+      this.sendViaRelay(JSON.stringify({
+        type: 'pong',
+        clientSentMs: sent,
+        serverNowMs: Date.now()
+      }))
+    } else if (type === 'cmd') {
+      const peer = this.relayPeers.get(peerId) || {
+        id: peerId,
+        name: '远程设备',
+        platform: 'desktop',
+        listenTogether: false,
+        rttMs: 0
+      }
+      this.dispatchCommand(msg, peer)
+    }
+  }
+
+  private sendViaRelay(text: string): void {
+    if (!this.relayWs) return
+    try { this.relayWs.send(text).catch(() => {}) } catch {}
+  }
+
+  publishState(state: SyncRoomStateDto): void {
+    const stamped: SyncRoomStateDto = {
+      revision: state.revision,
+      hostId: this.hostId,
+      hostName: this.hostName,
+      playing: state.playing,
+      track: state.track,
+      queue: state.queue,
+      currentIndex: state.currentIndex,
+      positionMs: state.positionMs,
+      positionAtMs: state.positionAtMs || Date.now(),
+      playMode: state.playMode,
+      volume: state.volume
+    }
+    this.latestState = stamped
+    if (!this.running) return
+    const text = JSON.stringify({ type: 'state', state: stamped })
+    this.clients.forEach((c: WsClientConn) => { this.sendWsText(c, text) })
+    this.sendViaRelay(text)
+  }
+
+  isRunning(): boolean {
+    return this.running
+  }
+
+  stop(): void {
+    this.running = false
+    this.sendBeaconFn = null
+    if (this.beaconTimer >= 0) {
+      clearInterval(this.beaconTimer)
+      this.beaconTimer = -1
+    }
+    if (this.beacon) {
+      try { this.beacon.close().catch(() => {}) } catch {}
+      this.beacon = null
+    }
+    if (this.relayReconnectTimer >= 0) {
+      clearTimeout(this.relayReconnectTimer)
+      this.relayReconnectTimer = -1
+    }
+    if (this.relayWs) {
+      const old = this.relayWs
+      this.relayWs = null
+      try { old.close().catch(() => {}) } catch {}
+    }
+    this.clients.forEach((c: WsClientConn) => { this.closeClient(c, 1000) })
+    this.clients.clear()
+    this.relayPeers.clear()
+    if (this.server) {
+      try { this.server.close().catch(() => {}) } catch {}
+      this.server = null
+    }
+  }
+}

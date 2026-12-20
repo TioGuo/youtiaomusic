@@ -27,7 +27,10 @@ import './styles.css'
 function App() {
   const [account, setAccount] = useState<Account | null>(null)
   const accountId = account?.id
-  const player = usePlayer(accountId)
+  const localPlayer = usePlayer(accountId)
+  const { notice, notify } = useNotice()
+  const sync = useSync(localPlayer, notify)
+  const player = sync.effectivePlayer
   usePreloadLyrics(player.selected?.id, player.upNext?.id)
   const cover = player.selected?.cover
   const nextCover = player.upNext?.cover
@@ -40,7 +43,6 @@ function App() {
   const theme = useCoverTheme(cover, nextCover, lyricsOpen)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const requestedLyrics = useRef(false)
-  const { notice, notify } = useNotice()
   const likes = useLikedSongs(accountId, openLogin, notify)
   const [saving, setSaving] = useState(false)
   const [libraryRevision, setLibraryRevision] = useState(0)
@@ -48,7 +50,6 @@ function App() {
   const [recognizeOpen, setRecognizeOpen] = useState(false)
   const [syncOpen, setSyncOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const sync = useSync(player, notify)
   const [playlistRevision, setPlaylistRevision] = useState({ id: '', version: 0 })
 
   function libraryChanged(id: string, nextGroup?: Playlist['group']) {
@@ -244,7 +245,7 @@ function App() {
       }} />}
     {recognizeOpen && <RecognizeDialog player={player} notify={notify} close={() => setRecognizeOpen(false)} />}
     {syncOpen && <SyncDialog sync={sync} notify={notify} close={() => setSyncOpen(false)} />}
-    {settingsOpen && <SettingsDialog player={player} downloads={downloads}
+    {settingsOpen && <SettingsDialog player={localPlayer} downloads={downloads}
       theme={colorScheme.preference} setTheme={colorScheme.setPreference}
       notify={notify} close={() => setSettingsOpen(false)} />}
   </div>
