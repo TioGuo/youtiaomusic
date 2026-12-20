@@ -59,7 +59,7 @@ def check():
   screen('home')
   if find(home, '重试') is not None:
     print('::warning::Guest recommendations were unavailable after retry')
-  tap(home, '识曲')
+  tap(home, '听歌识曲')
   dialog = layout()
   screen('recognition')
   for label in ['系统声音', '麦克风', '本地文件']:
@@ -80,7 +80,9 @@ def check():
       screen('match-response')
       print('The synthetic WAV was decoded and the service returned no match.')
       return
-    if find(result, '听歌识曲') is not None and find(result, '取消') is None:
+    # The launcher and dialog title also say 听歌识曲. Only matches populate the search field.
+    if any(node.get('class') == 'android.widget.EditText' and node.get('text') == '听歌识曲'
+           for node in result.iter('node')):
       screen('match-response')
       print('The service returned candidates.')
       return
