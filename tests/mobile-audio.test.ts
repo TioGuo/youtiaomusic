@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createContext, runInContext } from 'node:vm'
@@ -86,6 +87,7 @@ test('samplesAt8k mixes down stereo audio instead of dropping the right channel'
 })
 
 test('mobile fingerprint bundle runs shared AutoMix planner end-to-end', async () => {
+  execFileSync(process.execPath, ['scripts/mobile-audio.mjs'])
   const html = readFileSync('apps/harmony/entry/src/main/resources/rawfile/fingerprint.html', 'utf8')
   const scripts = [...html.matchAll(/<script>\n([\s\S]*?)\n<\/script>/g)].map(m => m[1])
   assert.equal(scripts.length, 4)

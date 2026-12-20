@@ -279,6 +279,11 @@ export struct NowPlayingStageView {
   @Prop actualQuality: AudioQuality = 'exhigh'
   @Prop heartbeatActive: boolean = false
   @Prop playMode: PlayMode = 'loop'
+  @Prop autoMix: boolean = false
+  @Prop mixWebReady: boolean = false
+  @Prop mixState: string = 'idle'
+  @Prop mixProgress: number = 0
+  @Prop mixStatusText: string = ''
   @Prop mixing: boolean = false
   @Prop seeking: boolean = false
   @Prop seekValue: number = 0
@@ -380,8 +385,9 @@ export struct NowPlayingStageView {
                   .fontSize(18)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.colors.textPrimary)
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.MARQUEE })
                 Text(artistText(this.song))
                   .fontSize(13)
                   .fontColor(this.colors.textSecondary)
@@ -756,8 +762,9 @@ export struct NowPlayingStageView {
                       .fontSize(22)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(this.colors.textPrimary)
+                      .width('100%')
                       .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .textOverflow({ overflow: TextOverflow.MARQUEE })
                     Row({ space: 6 }) {
                       Text(artistText(this.song))
                         .fontSize(14)
@@ -855,8 +862,51 @@ export struct NowPlayingStageView {
                         .borderRadius(12)
                         .backgroundColor(this.colors.statusWarningBg)
                     }
+
+                    if (this.autoMix) {
+                      Row({ space: 5 }) {
+                        if (this.mixState === 'preparing') {
+                          LoadingProgress().width(11).height(11).color(this.accent)
+                        } else if (this.mixState === 'ready' || this.mixState === 'mixing' || this.mixWebReady) {
+                          SymbolGlyph($r('sys.symbol.checkmark_circle_fill_1'))
+                            .fontSize(11)
+                            .fontColor([this.mixState === 'ready' || this.mixState === 'mixing' ? this.colors.statusSuccess : this.accent])
+                        }
+                        Text(
+                          this.mixing
+                            ? 'AutoMix 混音中'
+                            : this.mixState === 'ready'
+                              ? 'AutoMix 已就位'
+                              : this.mixState === 'preparing'
+                                ? `AutoMix ${Math.round(this.mixProgress)}%`
+                                : this.mixWebReady
+                                  ? 'AutoMix 待命'
+                                  : 'AutoMix 初始化'
+                        )
+                          .fontSize(11)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(
+                            this.mixState === 'ready' || this.mixState === 'mixing'
+                              ? this.colors.statusSuccess
+                              : this.accent
+                          )
+                      }
+                      .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                      .borderRadius(12)
+                      .backgroundColor(this.colors.surfaceElevated)
+                      .alignItems(VerticalAlign.Center)
+                      .onClick(() => { this.onOpenSettings() })
+                    }
                   }
                   .width('100%')
+
+                  if (this.autoMix && this.mixState === 'preparing') {
+                    Progress({ value: Math.max(4, Math.min(99, this.mixProgress)), total: 100, type: ProgressType.Linear })
+                      .width('100%')
+                      .height(3)
+                      .color(this.accent)
+                      .backgroundColor(this.colors.surfaceCard)
+                  }
 
                   Column({ space: 3 }) {
                     Text(this.lyricPreview)
@@ -901,8 +951,9 @@ export struct NowPlayingStageView {
                       .fontSize(15)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(this.colors.textPrimary)
+                      .width('100%')
                       .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .textOverflow({ overflow: TextOverflow.MARQUEE })
                     Text(artistText(this.song))
                       .fontSize(12)
                       .fontColor(this.colors.textSecondary)

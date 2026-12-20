@@ -224,6 +224,10 @@ struct Index {
   private manualScrollUntil: number = 0
   private openLocalFd: number = -1
   @State private autoMix: boolean = false
+  @State private mixWebReady: boolean = false
+  @State private mixState: string = 'idle'
+  @State private mixProgress: number = 0
+  @State private mixStatusText: string = ''
   @State private mixing: boolean = false
   private mixWeb: webview.WebviewController = new webview.WebviewController()
   private mixId: number = 0
@@ -795,6 +799,7 @@ struct Index {
       }
       this.heartbeatActive = true
       this.playMode = 'loop'
+      this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), 'loop').catch(() => {})
       this.playFromList(tracks, 0, true, true)
       this.showBanner(`心动模式已开启 · ${tracks.length} 首`)
     } catch {
@@ -1902,7 +1907,7 @@ struct Index {
     for (let i = 0; i < songs.length; i++) copy.push(songs[i])
     this.syncQueue(copy)
     if (shuffleStart) {
-      this.playMode = 'shuffle'
+      if (!keepHeartbeat) this.playMode = 'shuffle'
       const randomIdx = Math.floor(Math.random() * copy.length)
       this.playAt(randomIdx)
     } else {
@@ -2136,6 +2141,9 @@ struct Index {
     this.mixId++
     this.mixAttempt = false
     this.mixing = false
+    this.mixState = 'idle'
+    this.mixProgress = 0
+    this.mixStatusText = ''
     if (this.mixTimer >= 0) clearInterval(this.mixTimer)
     this.mixTimer = -1
     const next = this.deck
@@ -2154,10 +2162,26 @@ struct Index {
     const index = this.nextIndex(1, true)
     if (index < 0 || index === this.currentIndex) return
     const song = this.queue[index]
-    if (song.dt > 0 && song.dt < 30000) return
+    if (song.dt > 0 && song.dt < 30000) {
+      this.mixState = 'fallback'
+      this.mixProgress = 0
+      this.mixStatusText = '下首曲目短于 30 秒（将使用常规淡入淡出）'
+      return
+    }
+    this.mixState = 'preparing'
+    this.mixProgress = 6
+    this.mixStatusText = `正在预取《${song.name}》音源…`
     const local = this.findDownload(song.id)
     const stream = local ? null : await resolveStream(song.id, this.playQuality)
-    if (!active() || (!local && (!stream || stream.isTrial))) return
+    if (!active()) return
+    if (!local && (!stream || stream.isTrial)) {
+      this.mixState = 'fallback'
+      this.mixProgress = 0
+      this.mixStatusText = '下首为试听或无授权音源（将使用常规淡入淡出）'
+      return
+    }
+    this.mixProgress = 12
+    this.mixStatusText = '正在初始化副轨播放器…'
     const player = await media.createAVPlayer()
     if (!active()) {
       await player.release()
@@ -2200,26 +2224,67 @@ struct Index {
     player.url = next.url
     const outDurSec = Math.max(30, this.duration / 1000)
     const inDurSec = song.dt > 0 ? Math.max(30, song.dt / 1000) : 180
-    const plan = await planMobileMix(this.mixWeb, this.mixSource, outDurSec, local?.filePath ?? next.url, inDurSec, this.fadeWindow(), active)
+    const plan = await planMobileMix(
+      this.mixWeb,
+      this.mixSource,
+      outDurSec,
+      local?.filePath ?? next.url,
+      inDurSec,
+      this.fadeWindow(),
+      active,
+      (percent: number, stage: string) => {
+        if (!active()) return
+        this.mixState = 'preparing'
+        this.mixProgress = percent
+        this.mixStatusText = stage
+      }
+    )
     if (!active() || next.window > 0) return
     if (plan) {
       next.plan = plan
       next.rate = computeBridgeRate(plan.outPlaybackRate, 0)
+      this.mixState = 'ready'
+      this.mixProgress = 100
+      const bpmLabel = plan.bpmOut > 0 && plan.bpmIn > 0
+        ? `（${Math.round(plan.bpmOut)} → ${Math.round(plan.bpmIn)} BPM）`
+        : ''
+      this.mixStatusText = plan.kind === 'beatmatch'
+        ? `已就位 · 保音调对拍${bpmLabel}`
+        : plan.kind === 'bridge'
+          ? `已就位 · 桥接变速${bpmLabel}`
+          : '已就位 · 等功率交叉淡化'
       if (player.state === 'prepared' && plan.inStartMs > 250 && !next.inSeekApplied) {
         next.inSeekApplied = true
         try { player.seek(plan.inStartMs) } catch {}
       }
       return
     }
+    this.mixProgress = 86
+    this.mixStatusText = '正在尝试基础节拍对齐…'
     const a = await beatGrid(this.mixWeb, this.mixSource, active)
-    if (a.length !== 2 || !active()) return
-    const b = await beatGrid(this.mixWeb, local?.filePath ?? next.url, active)
-    if (b.length !== 2 || !active() || next.window > 0) return
-    const ratio = b[0] / a[0]
-    if (ratio >= 0.94 && ratio <= 1.06) {
-      next.rate = ratio
-      next.shift = (this.duration - this.fadeWindow() * 1000 - a[1] + b[1] / ratio) % a[0]
+    if (!active()) return
+    if (a.length !== 2) {
+      this.mixState = 'ready'
+      this.mixProgress = 100
+      this.mixStatusText = '已就位 · 双轨等功率交叉淡化'
+      return
     }
+    const b = await beatGrid(this.mixWeb, local?.filePath ?? next.url, active)
+    if (!active() || next.window > 0) return
+    if (b.length === 2) {
+      const ratio = b[0] / a[0]
+      if (ratio >= 0.94 && ratio <= 1.06) {
+        next.rate = ratio
+        next.shift = (this.duration - this.fadeWindow() * 1000 - a[1] + b[1] / ratio) % a[0]
+        this.mixState = 'ready'
+        this.mixProgress = 100
+        this.mixStatusText = '已就位 · 本地节拍对拍'
+        return
+      }
+    }
+    this.mixState = 'ready'
+    this.mixProgress = 100
+    this.mixStatusText = '已就位 · 双轨等功率交叉淡化'
   }
 
   private tickMix(next: MixDeck): void {
@@ -2260,6 +2325,11 @@ struct Index {
       : Math.max(0, Math.min(1, 1 - left / Math.max(next.window, 1)))
     const phase = progress * Math.PI / 2
     this.mixing = progress > 0
+    if (this.mixing && this.mixState !== 'mixing') {
+      this.mixState = 'mixing'
+      this.mixProgress = 100
+      this.mixStatusText = '正在 AutoMix 混音衔接…'
+    }
     if (plan && Math.abs(plan.outPlaybackRate - 1) > 0.004) {
       const targetRate = computeBridgeRate(plan.outPlaybackRate, progress)
       if (Math.abs(targetRate - next.lastAppliedRate) >= 0.008) {
@@ -2885,6 +2955,11 @@ struct Index {
       actualQuality: this.actualQuality,
       heartbeatActive: this.heartbeatActive,
       playMode: this.playMode,
+      autoMix: this.autoMix,
+      mixWebReady: this.mixWebReady,
+      mixState: this.mixState,
+      mixProgress: this.mixProgress,
+      mixStatusText: this.mixStatusText,
       mixing: this.mixing,
       seeking: this.seeking,
       seekValue: this.seekValue,
@@ -3027,6 +3102,10 @@ struct Index {
       showTranslation: this.showTranslation,
       showRomanization: this.showRomanization,
       autoMix: this.autoMix,
+      mixWebReady: this.mixWebReady,
+      mixState: this.mixState,
+      mixProgress: this.mixProgress,
+      mixStatusText: this.mixStatusText,
       fadeWindow: this.fadeWindow(),
       playbackSpeed: this.playbackSpeed,
       sleepMode: this.sleepMode,
@@ -3050,6 +3129,7 @@ struct Index {
       onToggleAutoMix: (enabled: boolean) => {
         this.cancelMix()
         this.autoMix = enabled
+        if (!enabled) this.mixWebReady = false
         this.store.saveString('autoMix', enabled ? '1' : '0').catch(() => {})
       },
       onSetFadeSeconds: (sec: number) => { this.setFadeSeconds(sec) },
@@ -3255,6 +3335,7 @@ struct Index {
       if (this.autoMix) {
         Web({ src: $rawfile('fingerprint.html'), controller: this.mixWeb })
           .javaScriptAccess(true).width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)
+          .onPageEnd(() => { this.mixWebReady = true })
       }
       if (this.statusBanner) {
         Text(this.statusBanner)

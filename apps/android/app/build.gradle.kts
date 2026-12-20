@@ -5,7 +5,9 @@ plugins {
 
 android {
   namespace = "com.youtiaomusic.app"
-  compileSdk = 37
+  compileSdk {
+    version = release(37) { minorApiLevel = 1 }
+  }
   defaultConfig {
     applicationId = "com.youtiaomusic.app"
     minSdk = 29

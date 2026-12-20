@@ -1139,7 +1139,7 @@ final class Player: ObservableObject {
     if !keepHeartbeat { heartbeatActive = false }
     queue = songs
     if shuffleStart {
-      playMode = .shuffle
+      if !keepHeartbeat { playMode = .shuffle }
       playAt(Int.random(in: songs.indices))
     } else {
       playAt(min(max(0, startIndex), songs.count - 1))

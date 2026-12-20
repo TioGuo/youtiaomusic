@@ -1197,7 +1197,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     if (!keepHeartbeat) heartbeatActive = false
     queue = songs.toList()
     if (shuffleStart) {
-      playMode = PlayMode.SHUFFLE
+      if (!keepHeartbeat) playMode = PlayMode.SHUFFLE
       playAt(queue.indices.random())
     } else {
       playAt(startIndex.coerceIn(0, queue.lastIndex))

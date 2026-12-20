@@ -185,11 +185,14 @@ export async function planMobileMix(
   inPath: string,
   inDurationSec: number,
   fadeSec: number,
-  active: () => boolean
+  active: () => boolean,
+  onProgress?: (percent: number, stage: string) => void
 ): Promise<MobileMixPlan | null> {
   try {
+    if (onProgress) onProgress(18, '拉取当前曲尾片段…')
     const outSeg = await readAudioSegment(outPath, true, outDurationSec)
     if (!outSeg || !active()) return null
+    if (onProgress) onProgress(42, '分析当前曲尾节拍…')
     const stored = await audioCall(
       controller,
       outSeg.bytes,
@@ -197,8 +200,10 @@ export async function planMobileMix(
       active
     )
     if (stored !== 'ok' || !active()) return null
+    if (onProgress) onProgress(58, '拉取下一首开头片段…')
     const inSeg = await readAudioSegment(inPath, false, inDurationSec)
     if (!inSeg || !active()) return null
+    if (onProgress) onProgress(82, '规划 AutoMix 节拍衔接…')
     const raw = await audioCall(
       controller,
       inSeg.bytes,
@@ -217,6 +222,7 @@ export async function planMobileMix(
     const bpmOut = Number(parts[6])
     const bpmIn = Number(parts[7])
     if (!Number.isFinite(outStartSec) || !Number.isFinite(durationSec) || durationSec < 1.5) return null
+    if (onProgress) onProgress(100, 'AutoMix 已就位')
     return {
       kind: kind,
       outStartMs: Math.max(0, Math.round(outStartSec * 1000)),

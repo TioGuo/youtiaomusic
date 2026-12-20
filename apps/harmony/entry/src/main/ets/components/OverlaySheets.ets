@@ -286,6 +286,10 @@ export struct SettingsSheet {
   @Prop showTranslation: boolean = true
   @Prop showRomanization: boolean = false
   @Prop autoMix: boolean = false
+  @Prop mixWebReady: boolean = false
+  @Prop mixState: string = 'idle'
+  @Prop mixProgress: number = 0
+  @Prop mixStatusText: string = ''
   @Prop fadeWindow: number = 2
   @Prop playbackSpeed: number = 1.0
   @Prop sleepMode: string = 'off'
@@ -463,13 +467,83 @@ export struct SettingsSheet {
               .width('100%')
             }
 
-            Column({ space: 8 }) {
+            Column({ space: 10 }) {
               Row() {
-                Text('AutoMix 智能衔接').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody)
-                Blank()
+                Column({ space: 2 }) {
+                  Text('AutoMix 智能衔接').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody)
+                  Text(
+                    this.autoMix
+                      ? (this.mixStatusText || (this.mixWebReady ? '等待播至曲尾前 26 秒自动预取并分析下首' : '正在初始化本地节拍引擎…'))
+                      : '在本机分析曲尾与下首开头，自动切歌时对齐重拍'
+                  )
+                    .fontSize(11)
+                    .fontColor(this.colors.textMuted)
+                    .maxLines(2)
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
                 Toggle({ type: ToggleType.Switch, isOn: this.autoMix }).selectedColor(this.accent)
                   .onChange((enabled: boolean) => { this.onToggleAutoMix(enabled) })
               }.width('100%')
+
+              if (this.autoMix) {
+                Column({ space: 8 }) {
+                  Row({ space: 6 }) {
+                    SymbolGlyph(this.mixWebReady ? $r('sys.symbol.checkmark_circle_fill_1') : $r('sys.symbol.waveform'))
+                      .fontSize(14)
+                      .fontColor([this.mixWebReady ? this.colors.statusSuccess : this.accent])
+                    Text('本地节拍引擎')
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.colors.textPrimary)
+                    Blank()
+                    Text(
+                      this.mixState === 'mixing'
+                        ? '混音衔接中'
+                        : this.mixState === 'ready'
+                          ? '下首已就位'
+                          : this.mixState === 'preparing'
+                            ? `预取分析 ${Math.round(this.mixProgress)}%`
+                            : this.mixWebReady
+                              ? '已就位 · 本地内置'
+                              : '初始化中…'
+                    )
+                      .fontSize(11)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(
+                        this.mixState === 'ready' || this.mixState === 'mixing' || this.mixWebReady
+                          ? this.colors.statusSuccess
+                          : this.accent
+                      )
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
+
+                  if (this.mixState === 'preparing' || this.mixState === 'ready' || this.mixState === 'mixing') {
+                    Progress({
+                      value: this.mixState === 'preparing' ? Math.max(4, Math.min(99, this.mixProgress)) : 100,
+                      total: 100,
+                      type: ProgressType.Linear
+                    })
+                      .width('100%')
+                      .height(4)
+                      .color(this.mixState === 'ready' || this.mixState === 'mixing' ? this.colors.statusSuccess : this.accent)
+                      .backgroundColor(this.colors.surfaceElevated)
+                  } else if (!this.mixWebReady) {
+                    Progress({ value: 35, total: 100, type: ProgressType.Linear })
+                      .width('100%')
+                      .height(4)
+                      .color(this.accent)
+                      .backgroundColor(this.colors.surfaceElevated)
+                  }
+                }
+                .width('100%')
+                .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                .borderRadius(14)
+                .backgroundColor(this.colors.surfaceCard)
+                .border({ width: 0.7, color: this.colors.borderSubtle })
+              }
+
               Text('平滑淡入淡出').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')
               Row({ space: 6 }) {
                 ForEach(FADE_OPTIONS, (opt: FadeOption) => {
