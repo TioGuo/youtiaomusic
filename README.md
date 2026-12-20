@@ -3,6 +3,13 @@
   <h1>油条音乐</h1>
   <p>为 Windows 打造的第三方网易云音乐客户端</p>
   <p>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/youtiaostudio-motion-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="docs/youtiaostudio-motion.svg">
+      <img src="docs/youtiaostudio-motion.svg" width="180" alt="youtiaostudio">
+    </picture>
+  </p>
+  <p>
     <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-3578CE?style=flat-square">
     <img alt="Electron" src="https://img.shields.io/badge/Electron-242938?style=flat-square&amp;logo=electron&amp;logoColor=9FEAF9">
     <img alt="React" src="https://img.shields.io/badge/React-242938?style=flat-square&amp;logo=react">
