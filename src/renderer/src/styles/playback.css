@@ -767,5 +767,114 @@
     color: var(--text);
     font: 600 11px/1.2 inherit;
   }
+
+  .sync-toggle { position: relative; }
+  .sync-toggle.is-live { color: var(--accent); }
+  .sync-toggle-dot {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #3dd68c;
+    box-shadow: 0 0 8px #3dd68c;
+  }
+  .sync-dialog { width: min(490px, calc(100vw - 30px)); }
+  .sync-title { display: flex; align-items: center; gap: 8px; }
+  .sync-card, .sync-form { display: grid; gap: 12px; }
+  .sync-card {
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface-raised);
+  }
+  .sync-badge-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .sync-live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #3dd68c;
+    box-shadow: 0 0 8px #3dd68c;
+    flex-shrink: 0;
+  }
+  .sync-live-dot.is-warn { background: #f2b84b; box-shadow: 0 0 8px #f2b84b; }
+  .sync-pill {
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--selected);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .sync-code-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  .sync-label { display: block; font-size: 11px; color: var(--muted); }
+  .sync-code { font-size: 24px; font-weight: 700; letter-spacing: 0.14em; color: var(--accent); }
+  .sync-meta-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); word-break: break-all; }
+  .sync-peers, .sync-discovered { display: grid; gap: 6px; }
+  .sync-empty { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .sync-peer-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .sync-peer-list li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .sync-peer-list li.is-clickable { cursor: pointer; }
+  .sync-peer-list li.is-clickable:hover { border-color: var(--accent); }
+  .sync-peer-name { font-weight: 600; margin-right: auto; }
+  .sync-tag {
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--surface-raised);
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .sync-tag.is-accent { background: var(--selected); color: var(--accent); font-weight: 600; }
+  .sync-field { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+  .sync-field input {
+    width: 100%;
+    padding: 9px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface-raised);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .sync-inline-input { display: flex; align-items: center; gap: 6px; }
+  .sync-checkbox { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); cursor: pointer; }
+  .sync-error { margin: 0; font-size: 12px; color: #ff6b7a; }
+  .sync-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .sync-now-playing {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  .sync-now-playing img { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; flex-shrink: 0; }
+  .sync-track-meta { flex: 1; min-width: 0; display: grid; gap: 3px; }
+  .sync-track-meta strong { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sync-track-meta > span { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sync-progress-row { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); }
+  .sync-progress-bar { flex: 1; height: 3px; border-radius: 3px; background: var(--range); overflow: hidden; }
+  .sync-progress-bar > div { height: 100%; background: var(--accent); border-radius: 3px; }
+  .sync-transport { display: flex; align-items: center; gap: 2px; }
 }
 

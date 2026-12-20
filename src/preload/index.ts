@@ -1,5 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { beatModelEvent, channels, type BeatModelStatus, type MusicBridge } from '../shared/music'
+import {
+  beatModelEvent,
+  channels,
+  syncCommandEvent,
+  syncStatusEvent,
+  type BeatModelStatus,
+  type MusicBridge,
+} from '../shared/music'
+import type { SyncCommand, SyncPeer, SyncStatus } from '../shared/sync'
 import { windowChannels, type WindowControls } from '../shared/window'
 
 const music: MusicBridge = {
@@ -46,6 +54,25 @@ const music: MusicBridge = {
   ttmlLyrics: (id, refresh) => ipcRenderer.invoke(channels.ttmlLyrics, id, refresh),
   coverTheme: cover => ipcRenderer.invoke(channels.coverTheme, cover),
   recognizeAudio: (samples, durationSeconds) => ipcRenderer.invoke(channels.recognizeAudio, samples, durationSeconds),
+  syncStatus: () => ipcRenderer.invoke(channels.syncStatus),
+  syncStartHost: options => ipcRenderer.invoke(channels.syncStartHost, options),
+  syncJoin: options => ipcRenderer.invoke(channels.syncJoin, options),
+  syncStop: () => ipcRenderer.invoke(channels.syncStop),
+  syncPublishState: state => ipcRenderer.invoke(channels.syncPublishState, state),
+  syncSendCommand: command => ipcRenderer.invoke(channels.syncSendCommand, command),
+  syncSetListenTogether: enabled => ipcRenderer.invoke(channels.syncSetListenTogether, enabled),
+  syncStartDiscovery: () => ipcRenderer.invoke(channels.syncStartDiscovery),
+  syncStopDiscovery: () => ipcRenderer.invoke(channels.syncStopDiscovery),
+  onSyncStatus(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, status: SyncStatus) => callback(status)
+    ipcRenderer.on(syncStatusEvent, listener)
+    return () => ipcRenderer.removeListener(syncStatusEvent, listener)
+  },
+  onSyncCommand(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, command: SyncCommand, peer: SyncPeer) => callback(command, peer)
+    ipcRenderer.on(syncCommandEvent, listener)
+    return () => ipcRenderer.removeListener(syncCommandEvent, listener)
+  },
 }
 contextBridge.exposeInMainWorld('music', music)
 

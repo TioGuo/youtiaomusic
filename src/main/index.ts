@@ -2,7 +2,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, nativeTheme, net, session as electronSession, type IpcMainInvokeEvent } from 'electron'
 import { BeatModelStore, MixStreams, streamSegment } from './mix-assets'
-import { beatModelEvent, channels, PAGE_SIZE, type MusicApi, type SearchKind } from '../shared/music'
+import { beatModelEvent, channels, PAGE_SIZE, syncCommandEvent, syncStatusEvent, type MusicApi, type SearchKind } from '../shared/music'
+import { SyncManager } from './sync-server'
 import { windowChannels } from '../shared/window'
 import { recognizeAudio } from './audio-match'
 import { writePlaylistTracks } from './playlist-edits'
@@ -91,6 +92,18 @@ const beatModels = new BeatModelStore(modelFiles, fetchAsset, status => {
     if (isTrustedFrame(window.webContents.getURL())) window.webContents.send(beatModelEvent, status)
   }
 })
+const syncManager = new SyncManager(
+  status => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (isTrustedFrame(window.webContents.getURL())) window.webContents.send(syncStatusEvent, status)
+    }
+  },
+  (command, peer) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (isTrustedFrame(window.webContents.getURL())) window.webContents.send(syncCommandEvent, command, peer)
+    }
+  },
+)
 const community = new CommunityIndex()
 // 空字符串表示 AMLL 没有匹配的歌词，避免每次播放都重新检索。
 const ttml = new MemoryCache<string>(64, 60 * 60_000)
@@ -400,6 +413,33 @@ const endpoints: MusicApi = {
     const cache = catalogFor(currentAccount())
     return recognizeAudio(samples, durationSeconds, ids => tracksById(ids, auth, cache))
   },
+  async syncStatus() {
+    return syncManager.getStatus()
+  },
+  async syncStartHost(options) {
+    return syncManager.startHost(options)
+  },
+  async syncJoin(options) {
+    return syncManager.joinRoom(options)
+  },
+  async syncStop() {
+    return syncManager.stopSession()
+  },
+  async syncPublishState(state) {
+    syncManager.publishHostState(state)
+  },
+  async syncSendCommand(command) {
+    return syncManager.sendCommand(command)
+  },
+  async syncSetListenTogether(enabled) {
+    return syncManager.setListenTogether(Boolean(enabled))
+  },
+  async syncStartDiscovery() {
+    syncManager.startDiscovery()
+  },
+  async syncStopDiscovery() {
+    syncManager.stopDiscovery()
+  },
 }
 
 function isTrustedFrame(address: string): boolean {
@@ -534,5 +574,6 @@ if (!app.requestSingleInstanceLock()) {
       if (BrowserWindow.getAllWindows().length === 0) openWindow()
     })
   })
+  app.on('before-quit', () => syncManager.dispose())
   app.on('window-all-closed', () => app.quit())
 }

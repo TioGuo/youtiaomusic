@@ -42,10 +42,12 @@ export struct HomeTabView {
   @Prop safeLeft: number = 0
   @Prop safeRight: number = 0
   @Prop isLandscapePhone: boolean = false
+  @Prop syncConnected: boolean = false
   @Prop bottomPad: number = 140
   @Prop accent: string = '#FF9EAE'
   @Prop colors: ThemeColors = DARK_THEME_COLORS
   fingerprintController: webview.WebviewController = new webview.WebviewController()
+  onOpenSync: () => void = () => {}
   onOpenSettings: () => void = () => {}
   onOpenLogin: () => void = () => {}
   onQueryChange: (val: string) => void = () => {}
@@ -80,36 +82,50 @@ export struct HomeTabView {
 
   @Builder
   private accountAction() {
-    if (this.account) {
-      if (this.account.avatar) {
-        Image(this.account.avatar)
+    Row({ space: 8 }) {
+      Column() {
+        SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
+          .fontSize(17)
+          .fontColor([this.syncConnected ? this.colors.onAccent : this.accent])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(17)
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor(this.syncConnected ? this.accent : this.colors.surfaceCard)
+      .onClick(() => { this.onOpenSync() })
+
+      if (this.account) {
+        if (this.account.avatar) {
+          Image(this.account.avatar)
+            .width(34)
+            .height(34)
+            .borderRadius(17)
+            .objectFit(ImageFit.Cover)
+            .onClick(() => { this.onOpenSettings() })
+        } else {
+          Column() {
+            SymbolGlyph($r('sys.symbol.gearshape'))
+              .fontSize(18)
+              .fontColor([this.colors.textBody])
+          }
           .width(34)
           .height(34)
           .borderRadius(17)
-          .objectFit(ImageFit.Cover)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor(this.colors.surfaceCard)
           .onClick(() => { this.onOpenSettings() })
-      } else {
-        Column() {
-          SymbolGlyph($r('sys.symbol.gearshape'))
-            .fontSize(18)
-            .fontColor([this.colors.textBody])
         }
-        .width(34)
-        .height(34)
-        .borderRadius(17)
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor(this.colors.surfaceCard)
-        .onClick(() => { this.onOpenSettings() })
+      } else {
+        Text('登录')
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.colors.onAccent)
+          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .borderRadius(16)
+          .backgroundColor(this.accent)
+          .onClick(() => { this.onOpenLogin() })
       }
-    } else {
-      Text('登录')
-        .fontSize(13)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.colors.onAccent)
-        .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-        .borderRadius(16)
-        .backgroundColor(this.accent)
-        .onClick(() => { this.onOpenLogin() })
     }
   }
 

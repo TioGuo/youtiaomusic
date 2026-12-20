@@ -1,0 +1,546 @@
+import { socket, webSocket } from '@kit.NetworkKit'
+import { util } from '@kit.ArkTS'
+import { Artist, Song } from './Catalog'
+import { PlayMode } from './UiModels'
+
+export const SYNC_DEFAULT_PORT: number = 41826
+export const SYNC_DISCOVERY_PORT: number = 41825
+export const SYNC_MAGIC: string = 'youtiao-sync-v1'
+
+export interface SyncTrackDto {
+  id: string
+  title: string
+  artists: string
+  album: string
+  cover: string
+  durationMs: number
+}
+
+export interface SyncRoomStateDto {
+  revision: number
+  hostId: string
+  hostName: string
+  playing: boolean
+  track: SyncTrackDto | null
+  queue: SyncTrackDto[]
+  currentIndex: number
+  positionMs: number
+  positionAtMs: number
+  playMode: PlayMode
+  volume: number
+}
+
+export interface SyncDiscoveredHostDto {
+  hostId: string
+  hostName: string
+  address: string
+  port: number
+  wsUrl: string
+  trackTitle: string
+  playing: boolean
+  lastSeenMs: number
+}
+
+export interface SyncPeerDto {
+  id: string
+  name: string
+  platform: string
+  listenTogether: boolean
+  rttMs: number
+}
+
+export interface SyncParsedTarget {
+  wsUrl: string
+  token: string
+}
+
+export interface SyncCmdExtra {
+  positionMs?: number
+  index?: number
+  mode?: PlayMode
+  volume?: number
+  track?: SyncTrackDto
+  tracks?: SyncTrackDto[]
+}
+
+export interface SyncClientCallbacks {
+  onConnected: (hostName: string) => void
+  onDisconnected: (reason: string, reconnecting: boolean) => void
+  onState: (state: SyncRoomStateDto, clockOffsetMs: number) => void
+  onPeers: (peers: SyncPeerDto[]) => void
+  onMetrics: (clockOffsetMs: number, rttMs: number) => void
+}
+
+export function normalizeSyncCode(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)
+}
+
+export function parseSyncTargetUrl(rawInput: string, fallbackToken: string): SyncParsedTarget | null {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return null
+  let token = normalizeSyncCode(fallbackToken)
+  let target = trimmed
+
+  if (trimmed.toLowerCase().startsWith('youtiaosync://')) {
+    const qIdx = trimmed.indexOf('?')
+    if (qIdx < 0) return null
+    const query = trimmed.slice(qIdx + 1)
+    const parts = query.split('&')
+    let foundUrl = ''
+    for (let i = 0; i < parts.length; i++) {
+      const kv = parts[i].split('=')
+      if (kv.length < 2) continue
+      const k = decodeURIComponent(kv[0])
+      const v = decodeURIComponent(kv.slice(1).join('='))
+      if (k === 'url') foundUrl = v.trim()
+      else if (k === 'token' && v.trim()) token = normalizeSyncCode(v)
+    }
+    if (!foundUrl) return null
+    target = foundUrl
+  }
+
+  if (target.startsWith('http://')) {
+    target = 'ws://' + target.slice(7)
+  } else if (target.startsWith('https://')) {
+    target = 'wss://' + target.slice(8)
+  } else if (!target.startsWith('ws://') && !target.startsWith('wss://')) {
+    const slashIdx = target.indexOf('/')
+    const hostPart = slashIdx >= 0 ? target.slice(0, slashIdx) : target
+    const pathPart = slashIdx >= 0 ? target.slice(slashIdx) : '/sync'
+    const hasPort = hostPart.indexOf(':') >= 0
+    target = `ws://${hostPart}${hasPort ? '' : ':' + SYNC_DEFAULT_PORT}${pathPart}`
+  }
+
+  // Strip existing token/room/role query params so we rebuild cleanly
+  const qPos = target.indexOf('?')
+  if (qPos >= 0) {
+    const base = target.slice(0, qPos)
+    const pairs = target.slice(qPos + 1).split('&')
+    const kept: string[] = []
+    for (let i = 0; i < pairs.length; i++) {
+      const kv = pairs[i].split('=')
+      const k = kv[0]
+      const v = kv.length > 1 ? decodeURIComponent(kv.slice(1).join('=')) : ''
+      if ((k === 'token' || k === 'room') && v && !token) {
+        token = normalizeSyncCode(v)
+      } else if (k !== 'token' && k !== 'room' && k !== 'role' && pairs[i].length > 0) {
+        kept.push(pairs[i])
+      }
+    }
+    target = kept.length > 0 ? `${base}?${kept.join('&')}` : base
+  }
+  return { wsUrl: target, token: token }
+}
+
+export function buildSyncWsUrl(baseUrl: string, token: string): string {
+  const sep = baseUrl.indexOf('?') >= 0 ? '&' : '?'
+  const clean = normalizeSyncCode(token)
+  if (clean.length > 0) {
+    return `${baseUrl}${sep}token=${encodeURIComponent(clean)}&room=${encodeURIComponent(clean)}&role=client`
+  }
+  return `${baseUrl}${sep}role=client`
+}
+
+export function estimateSyncPositionMs(state: SyncRoomStateDto, nowMs: number, clockOffsetMs: number): number {
+  let pos = state.positionMs
+  if (state.playing && state.positionAtMs > 0) {
+    const hostNow = nowMs + clockOffsetMs
+    const elapsed = Math.max(0, hostNow - state.positionAtMs)
+    pos += elapsed
+  }
+  const dur = state.track ? state.track.durationMs : 0
+  if (dur > 0) return Math.max(0, Math.min(dur, Math.round(pos)))
+  return Math.max(0, Math.round(pos))
+}
+
+export function syncTrackToSong(track: SyncTrackDto): Song {
+  const names = track.artists ? track.artists.split('/').map((s: string) => s.trim()).filter((s: string) => s.length > 0) : []
+  const ar: Artist[] = []
+  for (let i = 0; i < names.length; i++) {
+    ar.push({ id: 0, name: names[i] })
+  }
+  const numId = Number(track.id)
+  return {
+    id: Number.isFinite(numId) ? numId : 0,
+    name: track.title,
+    ar: ar,
+    al: { name: track.album, picUrl: track.cover },
+    dt: track.durationMs
+  }
+}
+
+export function songToSyncTrack(song: Song): SyncTrackDto {
+  const names: string[] = []
+  for (let i = 0; i < song.ar.length; i++) {
+    if (song.ar[i].name) names.push(song.ar[i].name)
+  }
+  return {
+    id: String(song.id),
+    title: song.name,
+    artists: names.join(' / '),
+    album: song.al.name,
+    cover: song.al.picUrl,
+    durationMs: song.dt
+  }
+}
+
+function strVal(obj: Record<string, Object>, key: string): string {
+  const v = obj[key]
+  return typeof v === 'string' ? v : ''
+}
+
+function numVal(obj: Record<string, Object>, key: string): number {
+  const v = obj[key]
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
+}
+
+function boolVal(obj: Record<string, Object>, key: string): boolean {
+  return obj[key] === true
+}
+
+function parseTrackObj(raw: Object | undefined): SyncTrackDto | null {
+  if (!raw || typeof raw !== 'object') return null
+  const o = raw as Record<string, Object>
+  const id = strVal(o, 'id')
+  const title = strVal(o, 'title')
+  if (!id && !title) return null
+  return {
+    id: id,
+    title: title,
+    artists: strVal(o, 'artists'),
+    album: strVal(o, 'album'),
+    cover: strVal(o, 'cover'),
+    durationMs: numVal(o, 'durationMs')
+  }
+}
+
+function parseStateObj(raw: Object | undefined): SyncRoomStateDto | null {
+  if (!raw || typeof raw !== 'object') return null
+  const o = raw as Record<string, Object>
+  const queueRaw = o['queue']
+  const queue: SyncTrackDto[] = []
+  if (Array.isArray(queueRaw)) {
+    for (let i = 0; i < queueRaw.length; i++) {
+      const t = parseTrackObj(queueRaw[i] as Object)
+      if (t !== null) queue.push(t)
+    }
+  }
+  const modeStr = strVal(o, 'playMode')
+  const playMode: PlayMode =
+    modeStr === 'sequential' || modeStr === 'repeat' || modeStr === 'shuffle' ? modeStr : 'loop'
+  return {
+    revision: numVal(o, 'revision'),
+    hostId: strVal(o, 'hostId'),
+    hostName: strVal(o, 'hostName'),
+    playing: boolVal(o, 'playing'),
+    track: parseTrackObj(o['track']),
+    queue: queue,
+    currentIndex: numVal(o, 'currentIndex'),
+    positionMs: numVal(o, 'positionMs'),
+    positionAtMs: numVal(o, 'positionAtMs'),
+    playMode: playMode,
+    volume: numVal(o, 'volume')
+  }
+}
+
+function parsePeersArr(raw: Object | undefined): SyncPeerDto[] {
+  const out: SyncPeerDto[] = []
+  if (!Array.isArray(raw)) return out
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as Record<string, Object>
+    if (!item || typeof item !== 'object') continue
+    out.push({
+      id: strVal(item, 'id'),
+      name: strVal(item, 'name') || '设备',
+      platform: strVal(item, 'platform') || 'harmony',
+      listenTogether: boolVal(item, 'listenTogether'),
+      rttMs: numVal(item, 'rttMs')
+    })
+  }
+  return out
+}
+
+export class HarmonySyncClient {
+  private readonly clientId: string = 'hm-' + String(Date.now()).slice(-6)
+  private ws: webSocket.WebSocket | null = null
+  private udp: socket.UDPSocket | null = null
+  private pruneTimer: number = -1
+  private pingTimer: number = -1
+  private reconnectTimer: number = -1
+  private reconnectAttempt: number = 0
+  private discovered: Map<string, SyncDiscoveredHostDto> = new Map()
+  private decoder: util.TextDecoder = util.TextDecoder.create('utf-8')
+  private callbacks: SyncClientCallbacks | null = null
+  private activeUrl: string = ''
+  private activeToken: string = ''
+  private activeClientName: string = '鸿蒙手机'
+  private listenTogether: boolean = false
+  private intentionalClose: boolean = false
+  private hasClockSample: boolean = false
+  private clockOffsetMs: number = 0
+  private rttMs: number = 0
+  private connected: boolean = false
+
+  startDiscovery(onChange: (hosts: SyncDiscoveredHostDto[]) => void): void {
+    this.stopDiscovery()
+    try {
+      const sock = socket.constructUDPSocketInstance()
+      this.udp = sock
+      sock.on('message', (info: socket.SocketMessageInfo) => {
+        try {
+          const text = this.decoder.decodeToString(new Uint8Array(info.message))
+          const parsed = JSON.parse(text) as Record<string, Object>
+          if (strVal(parsed, 'magic') !== SYNC_MAGIC) return
+          const hostId = strVal(parsed, 'hostId')
+          if (!hostId) return
+          const ip = strVal(parsed, 'ip') || info.remoteInfo.address
+          const port = numVal(parsed, 'port') || SYNC_DEFAULT_PORT
+          const hostName = strVal(parsed, 'hostName') || ip
+          const host: SyncDiscoveredHostDto = {
+            hostId: hostId,
+            hostName: hostName,
+            address: ip,
+            port: port,
+            wsUrl: `ws://${ip}:${port}/sync`,
+            trackTitle: strVal(parsed, 'trackTitle'),
+            playing: boolVal(parsed, 'playing'),
+            lastSeenMs: Date.now()
+          }
+          this.discovered.set(hostId, host)
+          onChange(this.sortedDiscovered())
+        } catch {}
+      })
+      sock.bind({ address: '0.0.0.0', port: SYNC_DISCOVERY_PORT, family: 1 }).then(() => {
+        sock.setExtraOptions({ broadcast: true, receiveBufferSize: 16384 }).catch(() => {})
+      }).catch(() => {})
+      this.pruneTimer = setInterval(() => {
+        const now = Date.now()
+        let changed = false
+        this.discovered.forEach((h: SyncDiscoveredHostDto, k: string) => {
+          if (now - h.lastSeenMs > 9000) {
+            this.discovered.delete(k)
+            changed = true
+          }
+        })
+        if (changed) onChange(this.sortedDiscovered())
+      }, 3000)
+    } catch {}
+  }
+
+  private sortedDiscovered(): SyncDiscoveredHostDto[] {
+    const arr: SyncDiscoveredHostDto[] = []
+    this.discovered.forEach((h: SyncDiscoveredHostDto) => { arr.push(h) })
+    arr.sort((a: SyncDiscoveredHostDto, b: SyncDiscoveredHostDto) => b.lastSeenMs - a.lastSeenMs)
+    return arr
+  }
+
+  stopDiscovery(): void {
+    if (this.pruneTimer >= 0) {
+      clearInterval(this.pruneTimer)
+      this.pruneTimer = -1
+    }
+    if (this.udp) {
+      try { this.udp.close().catch(() => {}) } catch {}
+      this.udp = null
+    }
+  }
+
+  connect(
+    rawTarget: string,
+    token: string,
+    clientName: string,
+    listenTogether: boolean,
+    callbacks: SyncClientCallbacks
+  ): boolean {
+    const parsed = parseSyncTargetUrl(rawTarget, token)
+    if (!parsed) return false
+    this.disconnect()
+    this.activeUrl = parsed.wsUrl
+    this.activeToken = parsed.token
+    this.activeClientName = clientName || '鸿蒙手机'
+    this.listenTogether = listenTogether
+    this.callbacks = callbacks
+    this.intentionalClose = false
+    this.reconnectAttempt = 0
+    this.hasClockSample = false
+    this.clockOffsetMs = 0
+    this.rttMs = 0
+    this.openSocket()
+    return true
+  }
+
+  private openSocket(): void {
+    if (this.intentionalClose || !this.activeUrl) return
+    const url = buildSyncWsUrl(this.activeUrl, this.activeToken)
+    const ws = webSocket.createWebSocket()
+    this.ws = ws
+
+    ws.on('open', (_err, _val) => {
+      if (this.ws !== ws) return
+      this.connected = true
+      this.reconnectAttempt = 0
+      this.sendRaw(JSON.stringify({
+        type: 'hello',
+        clientId: this.clientId,
+        name: this.activeClientName,
+        platform: 'harmony',
+        listenTogether: this.listenTogether
+      }))
+      this.sendRaw(JSON.stringify({ type: 'ping', clientSentMs: Date.now() }))
+      if (this.pingTimer >= 0) clearInterval(this.pingTimer)
+      this.pingTimer = setInterval(() => {
+        if (this.ws === ws && this.connected) {
+          this.sendRaw(JSON.stringify({ type: 'ping', clientSentMs: Date.now() }))
+        }
+      }, 4000)
+      if (this.callbacks) this.callbacks.onConnected('')
+    })
+
+    ws.on('message', (_err, data: string | ArrayBuffer) => {
+      if (this.ws !== ws) return
+      let text = ''
+      if (typeof data === 'string') {
+        text = data
+      } else {
+        text = this.decoder.decodeToString(new Uint8Array(data))
+      }
+      if (!text) return
+      this.handleMessage(text)
+    })
+
+    ws.on('close', (_err, result) => {
+      if (this.ws !== ws) return
+      this.ws = null
+      this.connected = false
+      if (this.pingTimer >= 0) { clearInterval(this.pingTimer); this.pingTimer = -1 }
+      if (this.intentionalClose) return
+      const code = result ? result.code : 1006
+      if (code === 1008 || code === 4001) {
+        if (this.callbacks) this.callbacks.onDisconnected('配对码错误，请核对后重试', false)
+        return
+      }
+      this.scheduleReconnect('连接中断，正在自动重连…')
+    })
+
+    ws.on('error', () => {
+      if (this.ws !== ws) return
+      this.ws = null
+      this.connected = false
+      if (this.pingTimer >= 0) { clearInterval(this.pingTimer); this.pingTimer = -1 }
+      if (this.intentionalClose) return
+      this.scheduleReconnect('无法连接到主机（检查 Wi-Fi 或配对码）')
+    })
+
+    ws.connect(url).catch(() => {
+      if (this.ws === ws && !this.intentionalClose) {
+        this.ws = null
+        this.connected = false
+        this.scheduleReconnect('无法连接到主机，正在重试…')
+      }
+    })
+  }
+
+  private scheduleReconnect(reason: string): void {
+    this.reconnectAttempt++
+    if (this.reconnectAttempt > 6) {
+      if (this.callbacks) this.callbacks.onDisconnected(reason, false)
+      return
+    }
+    if (this.callbacks) this.callbacks.onDisconnected(reason, true)
+    const delay = Math.min(8000, 1200 * this.reconnectAttempt)
+    if (this.reconnectTimer >= 0) clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = -1
+      if (!this.intentionalClose) this.openSocket()
+    }, delay)
+  }
+
+  private handleMessage(raw: string): void {
+    let msg: Record<string, Object>
+    try {
+      msg = JSON.parse(raw) as Record<string, Object>
+    } catch {
+      return
+    }
+    const type = strVal(msg, 'type')
+    if (type === 'welcome') {
+      const hostName = strVal(msg, 'hostName')
+      const serverNow = numVal(msg, 'serverNowMs')
+      if (!this.hasClockSample && serverNow > 0) {
+        this.clockOffsetMs = Math.round(serverNow - Date.now())
+      }
+      if (this.callbacks && hostName) this.callbacks.onConnected(hostName)
+      const peers = parsePeersArr(msg['peers'])
+      if (this.callbacks) this.callbacks.onPeers(peers)
+      const state = parseStateObj(msg['state'])
+      if (state && this.callbacks) this.callbacks.onState(state, this.clockOffsetMs)
+    } else if (type === 'state') {
+      const state = parseStateObj(msg['state'])
+      if (state && this.callbacks) this.callbacks.onState(state, this.clockOffsetMs)
+    } else if (type === 'peers') {
+      const peers = parsePeersArr(msg['peers'])
+      if (this.callbacks) this.callbacks.onPeers(peers)
+    } else if (type === 'pong') {
+      const sent = numVal(msg, 'clientSentMs')
+      const serverNow = numVal(msg, 'serverNowMs')
+      if (sent > 0 && serverNow > 0) {
+        const recv = Date.now()
+        const rtt = Math.max(0, recv - sent)
+        const sampleOffset = serverNow + rtt / 2 - recv
+        if (!this.hasClockSample) {
+          this.clockOffsetMs = Math.round(sampleOffset)
+          this.rttMs = Math.round(rtt)
+          this.hasClockSample = true
+        } else {
+          this.clockOffsetMs = Math.round(this.clockOffsetMs * 0.7 + sampleOffset * 0.3)
+          this.rttMs = Math.round(this.rttMs * 0.7 + rtt * 0.3)
+        }
+        if (this.callbacks) this.callbacks.onMetrics(this.clockOffsetMs, this.rttMs)
+      }
+    }
+  }
+
+  private sendRaw(text: string): boolean {
+    if (!this.ws || !this.connected) return false
+    try {
+      this.ws.send(text).catch(() => {})
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  sendCommand(action: string, extra?: SyncCmdExtra): boolean {
+    const payload: Record<string, Object> = { 'type': 'cmd', 'action': action }
+    if (extra) {
+      if (extra.positionMs !== undefined) payload['positionMs'] = extra.positionMs
+      if (extra.index !== undefined) payload['index'] = extra.index
+      if (extra.mode !== undefined) payload['mode'] = extra.mode
+      if (extra.volume !== undefined) payload['volume'] = extra.volume
+      if (extra.track !== undefined) payload['track'] = extra.track
+      if (extra.tracks !== undefined) payload['tracks'] = extra.tracks
+    }
+    return this.sendRaw(JSON.stringify(payload))
+  }
+
+  setListenTogether(enabled: boolean): void {
+    this.listenTogether = enabled
+    this.sendRaw(JSON.stringify({ type: 'listenMode', listenTogether: enabled }))
+  }
+
+  getClockOffsetMs(): number {
+    return this.clockOffsetMs
+  }
+
+  disconnect(): void {
+    this.intentionalClose = true
+    this.connected = false
+    if (this.pingTimer >= 0) { clearInterval(this.pingTimer); this.pingTimer = -1 }
+    if (this.reconnectTimer >= 0) { clearTimeout(this.reconnectTimer); this.reconnectTimer = -1 }
+    if (this.ws) {
+      const old = this.ws
+      this.ws = null
+      try { old.close().catch(() => {}) } catch {}
+    }
+  }
+}

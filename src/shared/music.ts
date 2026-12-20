@@ -1,3 +1,12 @@
+import type {
+  SyncCommand,
+  SyncHostStartOptions,
+  SyncJoinOptions,
+  SyncPeer,
+  SyncRoomState,
+  SyncStatus,
+} from './sync'
+
 export const PAGE_SIZE = 30
 
 export interface ArtistCredit {
@@ -100,9 +109,13 @@ export interface BeatModelStatus {
 }
 
 export const beatModelEvent = 'music:beat-model-status-changed'
+export const syncStatusEvent = 'music:sync-status-changed'
+export const syncCommandEvent = 'music:sync-command'
 
 export interface MusicBridge extends MusicApi {
   onBeatModelStatus(listener: (status: BeatModelStatus) => void): () => void
+  onSyncStatus(listener: (status: SyncStatus) => void): () => void
+  onSyncCommand(listener: (command: SyncCommand, peer: SyncPeer) => void): () => void
 }
 
 export interface MusicApi {
@@ -144,6 +157,15 @@ export interface MusicApi {
   ttmlLyrics(id: string, refresh?: boolean): Promise<string | null>
   coverTheme(cover: string): Promise<string | null>
   recognizeAudio(samples: Float32Array, durationSeconds: number): Promise<RecognizedTrack[]>
+  syncStatus(): Promise<SyncStatus>
+  syncStartHost(options?: SyncHostStartOptions): Promise<SyncStatus>
+  syncJoin(options: SyncJoinOptions): Promise<SyncStatus>
+  syncStop(): Promise<SyncStatus>
+  syncPublishState(state: SyncRoomState): Promise<void>
+  syncSendCommand(command: SyncCommand): Promise<boolean>
+  syncSetListenTogether(enabled: boolean): Promise<SyncStatus>
+  syncStartDiscovery(): Promise<void>
+  syncStopDiscovery(): Promise<void>
 }
 
 export const channels = {
@@ -185,4 +207,13 @@ export const channels = {
   ttmlLyrics: 'music:ttml-lyrics',
   coverTheme: 'music:cover-theme',
   recognizeAudio: 'music:recognize-audio',
+  syncStatus: 'music:sync-status',
+  syncStartHost: 'music:sync-start-host',
+  syncJoin: 'music:sync-join',
+  syncStop: 'music:sync-stop',
+  syncPublishState: 'music:sync-publish-state',
+  syncSendCommand: 'music:sync-send-command',
+  syncSetListenTogether: 'music:sync-set-listen-together',
+  syncStartDiscovery: 'music:sync-start-discovery',
+  syncStopDiscovery: 'music:sync-stop-discovery',
 } satisfies Record<keyof MusicApi, string>

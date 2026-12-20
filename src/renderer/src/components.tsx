@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, CaseSensitive, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Languages, ListMusic, LoaderCircle,
-  ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Settings, Shuffle, SkipBack, SkipForward,
+  ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, Radio, RefreshCw, Repeat, Repeat1, Settings, Shuffle, SkipBack, SkipForward,
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
 import { audioQualities, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
@@ -13,9 +13,13 @@ import type { Player } from './player'
 import { clockTime } from './view-helpers'
 import { LikedSongsContext, LikeSongButton } from './song-actions'
 
-export function WindowTitleBar({ account, openAccount, openSettings, settingsOpen, children }: {
+export function WindowTitleBar({ account, openAccount, openSync, syncOpen, syncActive, syncPeers, openSettings, settingsOpen, children }: {
   account: Account | null
   openAccount: () => void
+  openSync: () => void
+  syncOpen: boolean
+  syncActive: boolean
+  syncPeers: number
   openSettings: () => void
   settingsOpen: boolean
   children: ReactNode
@@ -42,6 +46,14 @@ export function WindowTitleBar({ account, openAccount, openSettings, settingsOpe
       {account ? <Cover url={account.avatar} /> : <UserRound size={17} />}
       <span className="account-name">{account ? account.name : '扫码登录'}</span>
       {account?.isVip && <span className="account-vip">VIP</span>}
+    </button>
+    <button type="button"
+      className={'icon-button sync-toggle' + (syncOpen ? ' is-active' : '') + (syncActive ? ' is-live' : '')}
+      title={syncActive ? `多端协同中（${syncPeers} 台设备）` : '多端协同播放'}
+      aria-label="多端协同播放"
+      onClick={openSync}>
+      <Radio size={18} />
+      {syncActive && <span className="sync-toggle-dot" aria-hidden="true" />}
     </button>
     <button type="button" className={'icon-button settings-toggle' + (settingsOpen ? ' is-active' : '')}
       title="设置" aria-label="设置" onClick={openSettings}>

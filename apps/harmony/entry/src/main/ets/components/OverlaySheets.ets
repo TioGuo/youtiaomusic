@@ -12,6 +12,7 @@ import {
   Song
 } from '../Catalog'
 import { ThemeMode } from '../Storage'
+import { SyncDiscoveredHostDto, SyncRoomStateDto } from '../SyncClient'
 import { DARK_THEME_COLORS, ThemeColors } from '../ThemeTokens'
 import {
   FADE_OPTIONS,
@@ -792,6 +793,9 @@ export struct PlaylistPickerSheet {
   @Prop batch: Song[] = []
   @Prop playlists: PlaylistSummary[] = []
   @Prop safeBottom: number = 20
+  @Prop safeLeft: number = 0
+  @Prop safeRight: number = 0
+  @Prop isLandscapePhone: boolean = false
   @Prop accent: string = '#FF9EAE'
   @Prop sheetTint: string = '#EB16131D'
   @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
@@ -847,7 +851,10 @@ export struct PlaylistPickerSheet {
             .onClick(() => { this.onClose() })
         }
         .width('100%')
-        .padding({ left: 20, right: 20 })
+        .padding({
+          left: this.isLandscapePhone ? Math.max(20, this.safeLeft + 12) : 20,
+          right: this.isLandscapePhone ? Math.max(20, this.safeRight + 12) : 20
+        })
 
         Scroll() {
           Column({ space: 8 }) {
@@ -891,13 +898,17 @@ export struct PlaylistPickerSheet {
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: this.safeBottom + 24 })
+          .padding({
+            left: this.isLandscapePhone ? Math.max(16, this.safeLeft + 10) : 16,
+            right: this.isLandscapePhone ? Math.max(16, this.safeRight + 10) : 16,
+            bottom: this.safeBottom + 24
+          })
         }
         .align(Alignment.Top)
         .scrollBar(BarState.Off)
       }
       .width('100%')
-      .constraintSize({ maxHeight: '68%' })
+      .constraintSize({ maxHeight: this.isLandscapePhone ? '88%' : '68%' })
       .borderRadius({ topLeft: 28, topRight: 28 })
       .clip(true)
       .backgroundColor(this.sheetTint)
@@ -1027,7 +1038,6 @@ export struct QualityPickerSheet {
     .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut }))
   }
 }
-
 
 interface RecognizeSourceOption {
   key: string
@@ -1218,6 +1228,320 @@ export struct RecognizeSheet {
       }
       .width('100%')
       .constraintSize({ maxWidth: 440 })
+      .borderRadius({ topLeft: 28, topRight: 28 })
+      .clip(true)
+      .backgroundColor(this.sheetTint)
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
+      .border({ width: 0.9, color: this.colors.borderStrong })
+      .shadow({ radius: 34, color: this.colors.scrimMedium, offsetY: -8 })
+      .transition(
+        TransitionEffect.asymmetric(
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ curve: curves.interpolatingSpring(0, 1, 240, 26) }),
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 220, curve: Curve.EaseIn })
+        )
+      )
+    }
+    .width('100%')
+    .height('100%')
+    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut }))
+  }
+}
+
+@Component
+export struct SyncSheet {
+  @Prop connected: boolean = false
+  @Prop connecting: boolean = false
+  @Prop hostName: string = ''
+  @Prop targetInput: string = ''
+  @Prop codeInput: string = ''
+  @Prop listenTogether: boolean = false
+  @Prop rttMs: number = 0
+  @Prop errorText: string = ''
+  @Prop discovered: SyncDiscoveredHostDto[] = []
+  @Prop remoteState: SyncRoomStateDto | null = null
+  @Prop safeBottom: number = 20
+  @Prop safeLeft: number = 0
+  @Prop safeRight: number = 0
+  @Prop isLandscapePhone: boolean = false
+  @Prop accent: string = '#FF9EAE'
+  @Prop sheetTint: string = '#EB16131D'
+  @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
+  @Prop colors: ThemeColors = DARK_THEME_COLORS
+  onClose: () => void = () => {}
+  onTargetChange: (val: string) => void = () => {}
+  onCodeChange: (val: string) => void = () => {}
+  onPickDiscovered: (host: SyncDiscoveredHostDto) => void = () => {}
+  onToggleListenTogether: (enabled: boolean) => void = () => {}
+  onConnect: () => void = () => {}
+  onHandoff: () => void = () => {}
+  onLeaveKeepPlaying: () => void = () => {}
+  onDisconnect: () => void = () => {}
+
+  private hLeft(): number {
+    return this.isLandscapePhone ? Math.max(20, this.safeLeft + 12) : 20
+  }
+
+  private hRight(): number {
+    return this.isLandscapePhone ? Math.max(20, this.safeRight + 12) : 20
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.colors.scrimHeavy)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
+        .onClick(() => { this.onClose() })
+
+      Column() {
+        Column()
+          .width(38)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor(this.colors.surfaceStrong)
+          .margin({ top: 10 })
+
+        Row({ space: 10 }) {
+          SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
+            .fontSize(20)
+            .fontColor([this.connected ? this.colors.statusSuccess : this.accent])
+          Column({ space: 2 }) {
+            Text('多端协同播放')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.textPrimary)
+            Text(
+              this.connected
+                ? `已连入 ${this.hostName || '主设备'}${this.rttMs > 0 ? ' · ' + this.rttMs + 'ms' : ''}`
+                : this.connecting
+                  ? '正在连接主设备…'
+                  : '支持局域网自动发现与自定义中继远程协同'
+            )
+              .fontSize(12)
+              .fontColor(this.colors.textMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(20)
+            .fontColor([this.colors.textMuted])
+            .onClick(() => { this.onClose() })
+        }
+        .width('100%')
+        .padding({ left: this.hLeft(), right: this.hRight(), top: 12, bottom: 12 })
+
+        Scroll() {
+          Column({ space: 14 }) {
+            if (this.connected || this.connecting) {
+              if (this.remoteState && this.remoteState.track) {
+                Row({ space: 12 }) {
+                  Image(this.remoteState.track.cover)
+                    .width(48)
+                    .height(48)
+                    .borderRadius(10)
+                    .objectFit(ImageFit.Cover)
+                    .backgroundColor(this.colors.surfaceSolid)
+                  Column({ space: 3 }) {
+                    Text(this.remoteState.track.title)
+                      .fontSize(15)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.colors.textPrimary)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(this.remoteState.track.artists || '未知艺人')
+                      .fontSize(12)
+                      .fontColor(this.colors.textMuted)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Text(this.listenTogether ? '一起听' : '遥控中')
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.colors.onAccent)
+                    .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                    .borderRadius(10)
+                    .backgroundColor(this.listenTogether ? this.colors.statusSuccess : this.accent)
+                }
+                .width('100%')
+                .padding(12)
+                .borderRadius(16)
+                .backgroundColor(this.colors.surfaceCard)
+              }
+
+              Row({ space: 12 }) {
+                Column({ space: 3 }) {
+                  Text('本机同步出声（一起听）')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.colors.textPrimary)
+                  Text('开启后手机同步拉流并与主机对齐进度，关闭为纯遥控')
+                    .fontSize(11)
+                    .fontColor(this.colors.textMuted)
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                Toggle({ type: ToggleType.Switch, isOn: this.listenTogether })
+                  .selectedColor(this.accent)
+                  .onChange((enabled: boolean) => { this.onToggleListenTogether(enabled) })
+              }
+              .width('100%')
+              .padding(14)
+              .borderRadius(16)
+              .backgroundColor(this.colors.surfaceSubtle)
+
+              Row({ space: 10 }) {
+                Button('接力到本机')
+                  .layoutWeight(1)
+                  .height(42)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.colors.onAccent)
+                  .backgroundColor(this.accent)
+                  .borderRadius(16)
+                  .onClick(() => { this.onHandoff() })
+
+                Button('退出独立续播')
+                  .layoutWeight(1)
+                  .height(42)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.textPrimary)
+                  .backgroundColor(this.colors.surfaceCard)
+                  .borderRadius(16)
+                  .onClick(() => { this.onLeaveKeepPlaying() })
+              }
+              .width('100%')
+
+              Button('断开协同')
+                .width('100%')
+                .height(40)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.statusDanger)
+                .backgroundColor(this.colors.statusDangerBg)
+                .borderRadius(14)
+                .onClick(() => { this.onDisconnect() })
+            } else {
+              if (this.discovered.length > 0) {
+                Column({ space: 8 }) {
+                  Text('局域网发现的设备（点击一键填入）')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.colors.textMuted)
+                    .width('100%')
+
+                  ForEach(this.discovered, (host: SyncDiscoveredHostDto) => {
+                    Row({ space: 10 }) {
+                      SymbolGlyph($r('sys.symbol.wireless_projection'))
+                        .fontSize(18)
+                        .fontColor([this.accent])
+                      Column({ space: 2 }) {
+                        Text(host.hostName)
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(this.colors.textPrimary)
+                          .maxLines(1)
+                        Text(host.trackTitle ? `正在播：${host.trackTitle}` : `${host.address}:${host.port}`)
+                          .fontSize(11)
+                          .fontColor(this.colors.textMuted)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      }
+                      .layoutWeight(1)
+                      .alignItems(HorizontalAlign.Start)
+
+                      Text('选择')
+                        .fontSize(12)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.accent)
+                    }
+                    .width('100%')
+                    .padding(12)
+                    .borderRadius(14)
+                    .backgroundColor(this.colors.surfaceCard)
+                    .onClick(() => { this.onPickDiscovered(host) })
+                  }, (host: SyncDiscoveredHostDto) => 'sh-' + host.hostId)
+                }
+                .width('100%')
+              } else {
+                Text('正在扫描同 Wi-Fi 下的油条音乐主设备…也可直接输入电脑 IP 或自定义中继地址')
+                  .fontSize(12)
+                  .fontColor(this.colors.textMuted)
+                  .width('100%')
+              }
+
+              Column({ space: 10 }) {
+                TextInput({ placeholder: '电脑 IP:端口 / wss://中继地址 / 粘贴配对口令', text: this.targetInput })
+                  .fontSize(14)
+                  .fontColor(this.colors.textPrimary)
+                  .placeholderColor(this.colors.textFaint)
+                  .backgroundColor(this.colors.borderSubtle)
+                  .borderRadius(14)
+                  .height(44)
+                  .padding({ left: 14, right: 14 })
+                  .onChange((val: string) => { this.onTargetChange(val) })
+
+                TextInput({ placeholder: '6 位配对码（若粘贴了完整口令可留空）', text: this.codeInput })
+                  .fontSize(14)
+                  .fontColor(this.colors.textPrimary)
+                  .placeholderColor(this.colors.textFaint)
+                  .backgroundColor(this.colors.borderSubtle)
+                  .borderRadius(14)
+                  .height(44)
+                  .padding({ left: 14, right: 14 })
+                  .onChange((val: string) => { this.onCodeChange(val) })
+
+                Row({ space: 10 }) {
+                  Text('加入后本机同步出声（一起听）')
+                    .fontSize(13)
+                    .fontColor(this.colors.textBody)
+                    .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.listenTogether })
+                    .selectedColor(this.accent)
+                    .onChange((enabled: boolean) => { this.onToggleListenTogether(enabled) })
+                }
+                .width('100%')
+                .padding({ left: 4, right: 4 })
+
+                if (this.errorText.length > 0) {
+                  Text(this.errorText)
+                    .fontSize(12)
+                    .fontColor(this.colors.statusDanger)
+                    .width('100%')
+                }
+
+                Button('加入多端协同')
+                  .width('100%')
+                  .height(44)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.colors.onAccent)
+                  .backgroundColor(this.accent)
+                  .borderRadius(16)
+                  .onClick(() => { this.onConnect() })
+              }
+              .width('100%')
+            }
+          }
+          .padding({ left: this.hLeft(), right: this.hRight(), top: 4, bottom: this.safeBottom + 24 })
+        }
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      }
+      .width('100%')
+      .constraintSize({ maxHeight: this.isLandscapePhone ? '88%' : '82%' })
       .borderRadius({ topLeft: 28, topRight: 28 })
       .clip(true)
       .backgroundColor(this.sheetTint)

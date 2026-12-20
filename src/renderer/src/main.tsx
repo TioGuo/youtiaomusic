@@ -10,6 +10,8 @@ import { usePreloadLyrics } from './lyrics'
 import { usePlayer } from './player'
 import { RecognizeDialog } from './recognize-dialog'
 import { SettingsDialog } from './settings-dialog'
+import { SyncDialog } from './sync-dialog'
+import { useSync } from './use-sync'
 import { useColorScheme } from './theme'
 import { LikedSongsContext, LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
@@ -44,7 +46,9 @@ function App() {
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false)
   const [recognizeOpen, setRecognizeOpen] = useState(false)
+  const [syncOpen, setSyncOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const sync = useSync(player, notify)
   const [playlistRevision, setPlaylistRevision] = useState({ id: '', version: 0 })
 
   function libraryChanged(id: string, nextGroup?: Playlist['group']) {
@@ -154,6 +158,9 @@ function App() {
   const viewClass = 'application' + (lyricsOpen ? ' lyrics-open' : '') + (sidebarCollapsed ? ' sidebar-collapsed' : '')
   return <div className={viewClass} style={themeStyle}>
     <WindowTitleBar account={account} openAccount={openLogin}
+      openSync={() => setSyncOpen(true)} syncOpen={syncOpen}
+      syncActive={sync.status.role !== 'off' && sync.status.connected}
+      syncPeers={sync.status.peers.length}
       openSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen}>
       <div className="navigation-tools">
         <button className="icon-button sidebar-toggle" title={sidebarLabel} aria-label={sidebarLabel}
@@ -236,6 +243,7 @@ function App() {
         go({ kind: 'playlist', id: created.id, summary: created }, { fromHome: true })
       }} />}
     {recognizeOpen && <RecognizeDialog player={player} notify={notify} close={() => setRecognizeOpen(false)} />}
+    {syncOpen && <SyncDialog sync={sync} notify={notify} close={() => setSyncOpen(false)} />}
     {settingsOpen && <SettingsDialog player={player} downloads={downloads}
       theme={colorScheme.preference} setTheme={colorScheme.setPreference}
       notify={notify} close={() => setSettingsOpen(false)} />}

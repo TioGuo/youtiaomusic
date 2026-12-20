@@ -63,6 +63,15 @@ import { BackgroundMediaController } from '../BackgroundMedia'
 import { CoverPalette, DEFAULT_PALETTE, extractCoverPalette } from '../CoverTheme'
 import { applyWindowBarTheme } from '../EntryAbility'
 import { LocalStore, ThemeMode } from '../Storage'
+import {
+  estimateSyncPositionMs,
+  HarmonySyncClient,
+  songToSyncTrack,
+  SyncDiscoveredHostDto,
+  SyncRoomStateDto,
+  SyncTrackDto,
+  syncTrackToSong
+} from '../SyncClient'
 import { resolveThemeColors, ThemeColors } from '../ThemeTokens'
 import { FADE_OPTIONS, FadeOption, HOME_FILTERS, PlayMode, SLEEP_OPTIONS, SleepOption, SongListDataSource, SPEED_OPTIONS, SpeedOption, TabItem, THEME_OPTIONS, ThemeOption } from '../UiModels'
 import { FloatingGlassDockView, FloatingMiniPlayerView } from '../components/FloatingChrome'
@@ -75,7 +84,8 @@ import {
   QrLoginSheet,
   QualityPickerSheet,
   RecognizeSheet,
-  SettingsSheet
+  SettingsSheet,
+  SyncSheet
 } from '../components/OverlaySheets'
 
 const TABS: TabItem[] = [
@@ -246,12 +256,31 @@ struct Index {
   private webController: webview.WebviewController = new webview.WebviewController()
   private store: LocalStore = new LocalStore()
   private bgMedia: BackgroundMediaController = new BackgroundMediaController()
+  @State private syncOpen: boolean = false
+  @State private syncConnected: boolean = false
+  @State private syncConnecting: boolean = false
+  @State private syncHostName: string = ''
+  @State private syncTargetInput: string = ''
+  @State private syncCodeInput: string = ''
+  @State private syncListenTogether: boolean = false
+  @State private syncRttMs: number = 0
+  @State private syncError: string = ''
+  @State private syncDiscovered: SyncDiscoveredHostDto[] = []
+  @State private syncRemoteState: SyncRoomStateDto | null = null
+  private syncClient: HarmonySyncClient = new HarmonySyncClient()
+  private syncClockTimer: number = -1
+  private syncClockOffsetMs: number = 0
+  private syncApplyingRemote: boolean = false
+  private syncDriftTickCount: number = 0
 
   aboutToAppear(): void {
     this.bootstrap()
   }
 
   aboutToDisappear(): void {
+    this.stopSyncClockTimer()
+    this.syncClient.stopDiscovery()
+    this.syncClient.disconnect()
     this.cancelMix()
     this.recognitionId++
     this.searchId++
@@ -1797,6 +1826,11 @@ struct Index {
   }
 
   private enqueueNext(song: Song): void {
+    if (this.syncConnected && !this.syncApplyingRemote) {
+      this.syncClient.sendCommand('enqueue', { track: songToSyncTrack(song) })
+      this.showBanner('已添加到主设备待播队列')
+      return
+    }
     if (this.queue.length === 0) {
       this.playFromList([song], 0, false)
       return
@@ -1835,6 +1869,224 @@ struct Index {
     this.store.saveString('recentTracks', JSON.stringify(next)).catch(() => {})
   }
 
+  private stopSyncClockTimer(): void {
+    if (this.syncClockTimer >= 0) {
+      clearInterval(this.syncClockTimer)
+      this.syncClockTimer = -1
+    }
+  }
+
+  private openSyncSheet(): void {
+    this.syncOpen = true
+    this.syncError = ''
+    this.syncClient.startDiscovery((hosts: SyncDiscoveredHostDto[]) => {
+      this.syncDiscovered = hosts
+    })
+  }
+
+  private closeSyncSheet(): void {
+    this.syncOpen = false
+    this.syncClient.stopDiscovery()
+  }
+
+  private startSyncClockTimer(): void {
+    this.stopSyncClockTimer()
+    this.syncDriftTickCount = 0
+    this.syncClockTimer = setInterval(() => {
+      if (!this.syncConnected || !this.syncRemoteState) return
+      const state = this.syncRemoteState
+      const liveMs = estimateSyncPositionMs(state, Date.now(), this.syncClockOffsetMs)
+      if (!this.syncListenTogether) {
+        if (!this.seeking && state.playing) {
+          this.elapsedMs = liveMs
+          this.seekValue = liveMs
+          this.syncSmoothClock(liveMs, false)
+          this.syncLyricCursor(liveMs)
+        }
+        return
+      }
+      this.syncDriftTickCount++
+      if (this.syncDriftTickCount % 6 === 0 && state.playing && this.player && this.player.state === 'playing') {
+        const localMs = this.player.currentTime
+        const diff = liveMs - localMs
+        const absDiff = Math.abs(diff)
+        if (absDiff > 650) {
+          try { this.player.seek(liveMs) } catch {}
+        } else if (absDiff > 200) {
+          const nudge = diff > 0 ? 1.04 : 0.96
+          try { this.player.setPlaybackRate(this.playbackSpeed * nudge) } catch {}
+        } else {
+          try { this.player.setPlaybackRate(this.playbackSpeed) } catch {}
+        }
+      }
+    }, 250)
+  }
+
+  private connectSync(): void {
+    const raw = this.syncTargetInput.trim()
+    if (!raw) {
+      this.syncError = '请输入电脑局域网 IP、中继地址或粘贴配对口令'
+      return
+    }
+    this.syncError = ''
+    this.syncConnecting = true
+    const deviceLabel = this.account ? `${this.account.nickname}的鸿蒙设备` : 'Mate 80 Pro Max'
+    const ok = this.syncClient.connect(raw, this.syncCodeInput, deviceLabel, this.syncListenTogether, {
+      onConnected: (hostName: string) => {
+        this.syncConnected = true
+        this.syncConnecting = false
+        if (hostName) this.syncHostName = hostName
+        this.syncError = ''
+        this.startSyncClockTimer()
+        if (!this.syncListenTogether) {
+          this.pausePlayback()
+        }
+        this.showBanner(`已连入多端协同 · ${this.syncHostName || '主设备'}`)
+      },
+      onDisconnected: (reason: string, reconnecting: boolean) => {
+        this.syncConnected = false
+        this.syncConnecting = reconnecting
+        this.syncError = reason
+        if (!reconnecting) this.stopSyncClockTimer()
+      },
+      onState: (state: SyncRoomStateDto, offsetMs: number) => {
+        this.applyRemoteSyncState(state, offsetMs)
+      },
+      onPeers: () => {},
+      onMetrics: (offsetMs: number, rttMs: number) => {
+        this.syncClockOffsetMs = offsetMs
+        this.syncRttMs = rttMs
+      }
+    })
+    if (!ok) {
+      this.syncConnecting = false
+      this.syncError = '协同地址格式无效，请检查后重试'
+    }
+  }
+
+  private applyRemoteSyncState(state: SyncRoomStateDto, offsetMs: number): void {
+    this.syncRemoteState = state
+    this.syncClockOffsetMs = offsetMs
+    if (state.hostName) this.syncHostName = state.hostName
+    this.playMode = state.playMode
+    if (!state.track) return
+
+    const mappedQueue: Song[] = []
+    for (let i = 0; i < state.queue.length; i++) {
+      mappedQueue.push(syncTrackToSong(state.queue[i]))
+    }
+    const targetSong = syncTrackToSong(state.track)
+    if (mappedQueue.length === 0) mappedQueue.push(targetSong)
+    const targetIdx = state.currentIndex >= 0 && state.currentIndex < mappedQueue.length ? state.currentIndex : 0
+    const liveMs = estimateSyncPositionMs(state, Date.now(), offsetMs)
+    const prevSongId = this.song ? this.song.id : -1
+
+    this.syncApplyingRemote = true
+    try {
+      this.syncQueue(mappedQueue)
+      this.currentIndex = targetIdx
+      if (!this.syncListenTogether) {
+        if (this.player && this.player.state === 'playing') {
+          this.pausePlayback()
+        }
+        this.song = targetSong
+        this.playing = state.playing
+        this.duration = Math.max(targetSong.dt, 1)
+        if (!this.seeking) {
+          this.elapsedMs = liveMs
+          this.seekValue = liveMs
+          this.syncSmoothClock(liveMs, true)
+        }
+        if (prevSongId !== targetSong.id) {
+          this.updateCoverTheme(targetSong.al.picUrl)
+          this.reloadLyricsFor(targetSong.id, ++this.playId, targetSong.name, artistText(targetSong), false)
+        } else {
+          this.syncLyricCursor(liveMs)
+        }
+        this.updateLyricClockState()
+      } else {
+        if (prevSongId !== targetSong.id) {
+          this.playAt(targetIdx, liveMs)
+        } else {
+          if (state.playing && this.player && this.player.state === 'paused') {
+            this.resumePlayback()
+          } else if (!state.playing && this.player && this.player.state === 'playing') {
+            this.pausePlayback()
+          }
+          if (this.player && (this.player.state === 'playing' || this.player.state === 'paused')) {
+            if (Math.abs(liveMs - this.player.currentTime) > 650) {
+              try { this.player.seek(liveMs) } catch {}
+            }
+          }
+        }
+      }
+    } finally {
+      this.syncApplyingRemote = false
+    }
+  }
+
+  private toggleSyncListenTogether(enabled: boolean): void {
+    this.syncListenTogether = enabled
+    if (!this.syncConnected) return
+    this.syncClient.setListenTogether(enabled)
+    if (enabled && this.syncRemoteState && this.syncRemoteState.track) {
+      const liveMs = estimateSyncPositionMs(this.syncRemoteState, Date.now(), this.syncClockOffsetMs)
+      const idx = this.currentIndex >= 0 && this.currentIndex < this.queue.length ? this.currentIndex : 0
+      this.playAt(idx, liveMs)
+      this.showBanner('已开启本机同步出声（一起听）')
+    } else if (!enabled) {
+      this.pausePlayback()
+      this.showBanner('已切换为纯遥控模式')
+    }
+  }
+
+  private handoffSyncToLocal(pauseHost: boolean): void {
+    const state = this.syncRemoteState
+    const offset = this.syncClockOffsetMs
+    const wasListening = this.syncListenTogether
+    if (pauseHost && this.syncConnected) {
+      this.syncClient.sendCommand('pause')
+    }
+    this.stopSyncClockTimer()
+    this.syncClient.disconnect()
+    this.syncConnected = false
+    this.syncConnecting = false
+    this.syncListenTogether = false
+    this.syncRemoteState = null
+    this.syncOpen = false
+
+    if (state && state.track) {
+      const targetMs = estimateSyncPositionMs(state, Date.now(), offset)
+      const mappedQueue: Song[] = []
+      for (let i = 0; i < state.queue.length; i++) mappedQueue.push(syncTrackToSong(state.queue[i]))
+      if (mappedQueue.length === 0) mappedQueue.push(syncTrackToSong(state.track))
+      const idx = state.currentIndex >= 0 && state.currentIndex < mappedQueue.length ? state.currentIndex : 0
+      this.syncQueue(mappedQueue)
+      if (wasListening && this.player && (this.player.state === 'playing' || this.player.state === 'paused') && this.song?.id === mappedQueue[idx].id) {
+        try { this.player.setPlaybackRate(this.playbackSpeed) } catch {}
+        this.seekTo(targetMs)
+        if (this.player.state !== 'playing') this.resumePlayback()
+      } else {
+        this.playAt(idx, targetMs)
+      }
+      this.showBanner(pauseHost ? '已接力到本机继续播放' : '已退出协同，本机独立续播')
+    } else {
+      this.showBanner('已断开多端协同')
+    }
+  }
+
+  private disconnectSyncOnly(): void {
+    const wasListening = this.syncListenTogether
+    this.stopSyncClockTimer()
+    this.syncClient.disconnect()
+    this.syncConnected = false
+    this.syncConnecting = false
+    this.syncListenTogether = false
+    this.syncRemoteState = null
+    if (wasListening) this.pausePlayback()
+    this.showBanner('已断开多端协同')
+  }
+
   // --- Playback Engine ---
 
   private cyclePlayMode(): void {
@@ -1843,18 +2095,24 @@ struct Index {
       this.showBanner('心动模式下锁定列表循环')
       return
     }
+    let nextMode: PlayMode = 'loop'
     if (this.playMode === 'sequential') {
-      this.playMode = 'loop'
+      nextMode = 'loop'
       this.showBanner('播放方式：列表循环')
     } else if (this.playMode === 'loop') {
-      this.playMode = 'repeat'
+      nextMode = 'repeat'
       this.showBanner('播放方式：单曲循环')
     } else if (this.playMode === 'repeat') {
-      this.playMode = 'shuffle'
+      nextMode = 'shuffle'
       this.showBanner('播放方式：随机播放')
     } else {
-      this.playMode = 'sequential'
+      nextMode = 'sequential'
       this.showBanner('播放方式：列表顺序')
+    }
+    this.playMode = nextMode
+    if (this.syncConnected && !this.syncApplyingRemote) {
+      this.syncClient.sendCommand('setMode', { mode: nextMode })
+      return
     }
     this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), this.playMode).catch(() => {})
   }
@@ -1902,6 +2160,14 @@ struct Index {
 
   private playFromList(songs: Song[], startIndex: number, shuffleStart: boolean = false, keepHeartbeat: boolean = false): void {
     if (songs.length === 0) return
+    if (this.syncConnected && !this.syncApplyingRemote) {
+      const limit = Math.min(40, songs.length)
+      const list: SyncTrackDto[] = []
+      for (let i = 0; i < limit; i++) list.push(songToSyncTrack(songs[i]))
+      const idx = shuffleStart ? Math.floor(Math.random() * limit) : Math.max(0, Math.min(limit - 1, startIndex))
+      this.syncClient.sendCommand('playTracks', { tracks: list, index: idx })
+      return
+    }
     if (!keepHeartbeat) this.heartbeatActive = false
     const copy: Song[] = []
     for (let i = 0; i < songs.length; i++) copy.push(songs[i])
@@ -1932,6 +2198,10 @@ struct Index {
   }
 
   private stepTrack(delta: number): void {
+    if (this.syncConnected && !this.syncApplyingRemote) {
+      this.syncClient.sendCommand(delta >= 0 ? 'next' : 'prev')
+      return
+    }
     const target = this.nextIndex(delta, false)
     if (target >= 0) this.playAt(target)
   }
@@ -2633,6 +2903,10 @@ struct Index {
   }
 
   private togglePlay(): void {
+    if (this.syncConnected && !this.syncApplyingRemote) {
+      this.syncClient.sendCommand('toggle')
+      return
+    }
     if (this.player?.state === 'playing') {
       this.pausePlayback()
     } else {
@@ -2641,6 +2915,14 @@ struct Index {
   }
 
   private seekTo(ms: number): void {
+    if (this.syncConnected && !this.syncApplyingRemote) {
+      const clamped = Math.max(0, Math.min(Math.floor(ms), Math.max(this.duration, 1)))
+      this.elapsedMs = clamped
+      this.seekValue = clamped
+      this.syncSmoothClock(clamped, true)
+      this.syncClient.sendCommand('seek', { positionMs: clamped })
+      return
+    }
     this.cancelMix()
     const clamped = Math.max(0, Math.min(Math.floor(ms), Math.max(this.duration, 1)))
     this.elapsedMs = clamped
@@ -2742,10 +3024,12 @@ struct Index {
       safeLeft: this.safeLeft,
       safeRight: this.safeRight,
       isLandscapePhone: this.isLandscapePhone,
+      syncConnected: this.syncConnected,
       bottomPad: this.bottomListPadding(),
       accent: this.accent(),
       colors: this.colors(),
       fingerprintController: this.fingerprint,
+      onOpenSync: () => { this.openSyncSheet() },
       onOpenSettings: () => { this.settingsOpen = true },
       onOpenLogin: () => { this.openQrSheet() },
       onQueryChange: (val: string) => {
@@ -3064,7 +3348,13 @@ struct Index {
       onCloseQueue: () => { this.closeQueueSheet() },
       onOpenSettings: () => { this.settingsOpen = true },
       onClearUpcoming: () => { this.clearUpcomingQueue() },
-      onPlayFromQueue: (index: number) => { this.playFromList(this.queue, index, false) },
+      onPlayFromQueue: (index: number) => {
+        if (this.syncConnected && !this.syncApplyingRemote) {
+          this.syncClient.sendCommand('playIndex', { index: index })
+        } else {
+          this.playFromList(this.queue, index, false)
+        }
+      },
       onEnqueueSong: (song: Song) => { this.enqueueNext(song) },
       onRemoveQueueAt: (index: number) => { this.removeQueueAt(index) }
     })
@@ -3177,6 +3467,9 @@ struct Index {
       batch: this.playlistPickerBatch,
       playlists: this.createdPlaylists(),
       safeBottom: this.safeBottom,
+      safeLeft: this.safeLeft,
+      safeRight: this.safeRight,
+      isLandscapePhone: this.isLandscapePhone,
       accent: this.accent(),
       sheetTint: this.sheetTint(),
       blurMode: this.blurMode(),
@@ -3370,6 +3663,42 @@ struct Index {
             this.recognizeOpen = false
             this.recognizeText = ''
           }
+        })
+      }
+
+      if (this.syncOpen) {
+        SyncSheet({
+          connected: this.syncConnected,
+          connecting: this.syncConnecting,
+          hostName: this.syncHostName,
+          targetInput: this.syncTargetInput,
+          codeInput: this.syncCodeInput,
+          listenTogether: this.syncListenTogether,
+          rttMs: this.syncRttMs,
+          errorText: this.syncError,
+          discovered: this.syncDiscovered,
+          remoteState: this.syncRemoteState,
+          safeBottom: this.safeBottom,
+          safeLeft: this.safeLeft,
+          safeRight: this.safeRight,
+          isLandscapePhone: this.isLandscapePhone,
+          accent: this.accent(),
+          sheetTint: this.sheetTint(),
+          blurMode: this.blurMode(),
+          colors: this.colors(),
+          onClose: () => { this.closeSyncSheet() },
+          onTargetChange: (val: string) => { this.syncTargetInput = val },
+          onCodeChange: (val: string) => { this.syncCodeInput = val },
+          onPickDiscovered: (host: SyncDiscoveredHostDto) => {
+            this.syncTargetInput = host.wsUrl
+            this.syncHostName = host.hostName
+            this.showBanner(`已选择 ${host.hostName}，输入 6 位配对码即可连入`)
+          },
+          onToggleListenTogether: (enabled: boolean) => { this.toggleSyncListenTogether(enabled) },
+          onConnect: () => { this.connectSync() },
+          onHandoff: () => { this.handoffSyncToLocal(true) },
+          onLeaveKeepPlaying: () => { this.handoffSyncToLocal(false) },
+          onDisconnect: () => { this.disconnectSyncOnly() }
         })
       }
 
