@@ -72,6 +72,7 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
     const started = await host.startHost({ hostName: 'Test-PC', port: 0, roomCode: '654321' })
     assert.equal(started.role, 'host')
     assert.equal(started.roomCode, '654321')
+    assert.ok(started.shareQr.startsWith('data:image/png;base64,'))
     const port = Number(new URL(started.hostUrl).port)
     assert.ok(port > 0)
 

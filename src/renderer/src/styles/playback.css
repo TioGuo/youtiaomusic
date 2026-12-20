@@ -808,16 +808,24 @@
     font-size: 11px;
     font-weight: 600;
   }
-  .sync-code-box {
+  .sync-qr-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: 10px;
+    gap: 14px;
+    padding: 12px;
+    border-radius: 12px;
     background: var(--surface);
     border: 1px solid var(--line);
   }
+  .sync-qr-frame {
+    padding: 6px;
+    border-radius: 10px;
+    background: #ffffff;
+    flex-shrink: 0;
+    line-height: 0;
+  }
+  .sync-qr-frame img { display: block; border-radius: 4px; }
+  .sync-qr-side { display: grid; gap: 8px; justify-items: start; min-width: 0; }
   .sync-label { display: block; font-size: 11px; color: var(--muted); }
   .sync-code { font-size: 24px; font-weight: 700; letter-spacing: 0.14em; color: var(--accent); }
   .sync-meta-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); word-break: break-all; }

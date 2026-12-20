@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import dgram from 'node:dgram'
 import http, { type IncomingMessage } from 'node:http'
+import { createRequire } from 'node:module'
 import type { Duplex } from 'node:stream'
 import os from 'node:os'
 import {
@@ -25,6 +26,16 @@ import {
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const MAX_FRAME_BYTES = 2 * 1024 * 1024
+const require = createRequire(import.meta.url)
+
+async function buildQrDataUrl(text: string): Promise<string> {
+  try {
+    const qr = require('qrcode') as { toDataURL: (value: string, opts: Record<string, unknown>) => Promise<string> }
+    return await qr.toDataURL(text, { width: 220, margin: 2, errorCorrectionLevel: 'M' })
+  } catch {
+    return ''
+  }
+}
 
 interface WsClient {
   id: string
@@ -322,6 +333,8 @@ export class SyncManager {
     const lan = pickLanIpv4()
     const hostUrl = `ws://${lan.ip}:${boundPort}/sync`
     const shareBase = relayUrl ? (parseSyncTarget(relayUrl, roomCode)?.wsUrl ?? hostUrl) : hostUrl
+    const shareLink = formatSyncShareLink(shareBase, roomCode, hostName)
+    const shareQr = await buildQrDataUrl(shareLink)
     this.status = {
       ...emptySyncStatus(),
       role: 'host',
@@ -330,7 +343,8 @@ export class SyncManager {
       hostUrl,
       relayUrl,
       roomCode,
-      shareLink: formatSyncShareLink(shareBase, roomCode, hostName),
+      shareLink,
+      shareQr,
       discovered: this.status.discovered,
     }
     this.startBeacon(lan.ip, boundPort, hostName, lan.broadcasts)

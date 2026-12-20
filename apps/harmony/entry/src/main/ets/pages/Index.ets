@@ -4,6 +4,7 @@ import { matchAudio } from '../Catalog'
 import { common } from '@kit.AbilityKit'
 import { audio } from '@kit.AudioKit'
 import { media } from '@kit.MediaKit'
+import { scanBarcode, scanCore } from '@kit.ScanKit'
 import { curves, window } from '@kit.ArkUI'
 import { webview } from '@kit.ArkWeb'
 import {
@@ -66,6 +67,7 @@ import { LocalStore, ThemeMode } from '../Storage'
 import {
   estimateSyncPositionMs,
   HarmonySyncClient,
+  parseSyncTargetUrl,
   songToSyncTrack,
   SyncDiscoveredHostDto,
   SyncRoomStateDto,
@@ -1889,6 +1891,34 @@ struct Index {
     this.syncClient.stopDiscovery()
   }
 
+  private async scanSyncQr(): Promise<void> {
+    try {
+      const ctx = this.getUIContext().getHostContext()
+      if (!ctx) {
+        this.syncError = '无法启动系统扫码'
+        return
+      }
+      const opts: scanBarcode.ScanOptions = {
+        scanTypes: [scanCore.ScanType.QR_CODE],
+        enableMultiMode: false,
+        enableAlbum: true
+      }
+      const res = await scanBarcode.startScanForResult(ctx, opts)
+      const raw = res?.originalValue?.trim() ?? ''
+      if (!raw) return
+      const parsed = parseSyncTargetUrl(raw, '')
+      if (!parsed) {
+        this.syncError = '未识别到有效的油条音乐协同二维码'
+        return
+      }
+      this.syncTargetInput = parsed.wsUrl
+      this.syncCodeInput = parsed.token
+      this.connectSync()
+    } catch {
+      // User cancelled scan
+    }
+  }
+
   private startSyncClockTimer(): void {
     this.stopSyncClockTimer()
     this.syncDriftTickCount = 0
@@ -3695,6 +3725,7 @@ struct Index {
             this.showBanner(`已选择 ${host.hostName}，输入 6 位配对码即可连入`)
           },
           onToggleListenTogether: (enabled: boolean) => { this.toggleSyncListenTogether(enabled) },
+          onScanQr: () => { this.scanSyncQr().catch(() => {}) },
           onConnect: () => { this.connectSync() },
           onHandoff: () => { this.handoffSyncToLocal(true) },
           onLeaveKeepPlaying: () => { this.handoffSyncToLocal(false) },

@@ -78,6 +78,7 @@ export interface SyncStatus {
   relayUrl: string
   roomCode: string
   shareLink: string
+  shareQr: string
   listenTogether: boolean
   clockOffsetMs: number
   rttMs: number
@@ -245,6 +246,7 @@ export function emptySyncStatus(): SyncStatus {
     relayUrl: '',
     roomCode: '',
     shareLink: '',
+    shareQr: '',
     listenTogether: false,
     clockOffsetMs: 0,
     rttMs: 0,

@@ -1276,6 +1276,7 @@ export struct SyncSheet {
   onCodeChange: (val: string) => void = () => {}
   onPickDiscovered: (host: SyncDiscoveredHostDto) => void = () => {}
   onToggleListenTogether: (enabled: boolean) => void = () => {}
+  onScanQr: () => void = () => {}
   onConnect: () => void = () => {}
   onHandoff: () => void = () => {}
   onLeaveKeepPlaying: () => void = () => {}
@@ -1434,6 +1435,23 @@ export struct SyncSheet {
                 .borderRadius(14)
                 .onClick(() => { this.onDisconnect() })
             } else {
+              Row({ space: 10 }) {
+                SymbolGlyph($r('sys.symbol.line_viewfinder'))
+                  .fontSize(20)
+                  .fontColor([this.colors.onAccent])
+                Text('扫码加入（扫电脑端二维码）')
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.colors.onAccent)
+              }
+              .width('100%')
+              .height(48)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
+              .borderRadius(16)
+              .backgroundColor(this.accent)
+              .onClick(() => { this.onScanQr() })
+
               if (this.discovered.length > 0) {
                 Column({ space: 8 }) {
                   Text('局域网发现的设备（点击一键填入）')

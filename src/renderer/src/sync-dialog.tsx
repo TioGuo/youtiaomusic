@@ -131,15 +131,20 @@ export function SyncDialog({ sync, notify, close }: {
                   <strong>正在广播 · {status.hostName}</strong>
                   <span className="sync-pill">{status.peers.length} 台设备在线</span>
                 </div>
-                <div className="sync-code-box">
-                  <div>
-                    <span className="sync-label">6 位配对码</span>
+                <div className="sync-qr-row">
+                  {status.shareQr && (
+                    <div className="sync-qr-frame">
+                      <img src={status.shareQr} alt="手机扫码加入协同" width={132} height={132} />
+                    </div>
+                  )}
+                  <div className="sync-qr-side">
+                    <span className="sync-label">手机端打开「多端协同」点「扫码加入」</span>
                     <div className="sync-code">{status.roomCode.slice(0, 3)} {status.roomCode.slice(3)}</div>
+                    <button type="button" className="button secondary small"
+                      onClick={() => copyText(status.shareLink, '配对口令')}>
+                      {copied ? <Check size={14} /> : <Copy size={14} />} 复制配对口令
+                    </button>
                   </div>
-                  <button type="button" className="button secondary small"
-                    onClick={() => copyText(status.shareLink, '配对口令')}>
-                    {copied ? <Check size={14} /> : <Copy size={14} />} 复制配对口令
-                  </button>
                 </div>
                 <div className="sync-meta-line">
                   <Wifi size={14} />
