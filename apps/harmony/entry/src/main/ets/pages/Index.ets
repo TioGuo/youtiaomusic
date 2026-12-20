@@ -800,7 +800,7 @@ struct Index {
       this.heartbeatActive = true
       this.playMode = 'loop'
       this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), 'loop').catch(() => {})
-      this.playFromList(tracks, 0, true, true)
+      this.playFromList(tracks, 0, false, true)
       this.showBanner(`心动模式已开启 · ${tracks.length} 首`)
     } catch {
       this.showBanner('心动模式加载失败')

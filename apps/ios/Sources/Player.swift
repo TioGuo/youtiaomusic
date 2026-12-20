@@ -588,7 +588,7 @@ final class Player: ObservableObject {
       } else {
         heartbeatActive = true
         playMode = .loop
-        playFromList(tracks, startIndex: 0, shuffleStart: true, keepHeartbeat: true)
+        playFromList(tracks, startIndex: 0, shuffleStart: false, keepHeartbeat: true)
         showBanner("心动模式已开启 · \(tracks.count) 首")
       }
     }

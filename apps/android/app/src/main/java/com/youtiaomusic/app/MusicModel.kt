@@ -612,7 +612,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
       } else {
         heartbeatActive = true
         playMode = PlayMode.LOOP
-        playFromList(tracks, 0, shuffleStart = true, keepHeartbeat = true)
+        playFromList(tracks, 0, shuffleStart = false, keepHeartbeat = true)
         showBanner("心动模式已开启 · ${tracks.size} 首")
       }
     }
