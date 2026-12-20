@@ -26,13 +26,32 @@
     <img alt="Swift" src="https://img.shields.io/badge/Swift-242938?style=flat-square&amp;logo=swift&amp;logoColor=F05138">
   </p>
   <p>
-    <a href="#全屏歌词">全屏歌词</a>　·　<a href="#播放与下载">播放与下载</a>　·　<a href="#从源码运行">从源码运行</a>　·　<a href="AGENTS.md">贡献指南</a>
+    <a href="#移动端预览">移动端预览</a>　·　<a href="#全屏歌词">全屏歌词</a>　·　<a href="#播放与下载">播放与下载</a>　·　<a href="#从源码运行">从源码运行</a>　·　<a href="AGENTS.md">贡献指南</a>
   </p>
 </div>
 
 ![油条音乐首页，展示每日推荐唱片、侧栏歌单和随封面变化的播放器](docs/home.jpg)
 
 打开首页，今天推荐的第一首歌就是唱片封套。点开「每日推荐」或开启「心动模式」开始播放，界面会随系统自动切换浅色/深色并随当前歌曲的封面换色。想听自己的收藏，「我喜欢的音乐」和个人歌单就在左侧。
+
+## 移动端预览
+
+除了 Windows / macOS / Linux 桌面端，油条音乐同时提供原生 **HarmonyOS（ArkTS）**、**Android（Jetpack Compose）** 与 **iOS（SwiftUI）** 客户端，共享封面动态取色、AMLL 逐字歌词与间奏动效、12 秒听歌识曲和双轨 AutoMix 规划引擎。详见[移动端构建与复测说明](docs/mobile-audio.md)。
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center"><img src="docs/mobile-harmony-lyrics.jpg" width="220" alt="鸿蒙端全屏歌词与封面取色"></td>
+      <td align="center"><img src="docs/mobile-android-home.jpg" width="220" alt="Android 端首页与液态玻璃底栏"></td>
+      <td align="center"><img src="docs/mobile-ios-home.jpg" width="220" alt="iOS 端首页与液态玻璃底栏"></td>
+    </tr>
+    <tr>
+      <td align="center"><sub>HarmonyOS · 歌词与间奏动效</sub></td>
+      <td align="center"><sub>Android · 首页与液态底栏</sub></td>
+      <td align="center"><sub>iOS · 首页与液态底栏</sub></td>
+    </tr>
+  </table>
+</div>
 
 ## 全屏歌词
 
