@@ -1389,7 +1389,7 @@ final class Player: ObservableObject {
             let localMs = Int64(self.elapsed * 1000)
             let diff = liveMs - localMs
             if abs(diff) > 650 {
-              self.audio.seek(to: CMTime(seconds: Double(liveMs) / 1000.0, preferredTimescale: 600))
+              await self.audio.seek(to: CMTime(seconds: Double(liveMs) / 1000.0, preferredTimescale: 600))
             } else if abs(diff) > 200 {
               self.audio.rate = self.playbackSpeed * (diff > 0 ? 1.04 : 0.96)
             } else {
