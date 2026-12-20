@@ -422,8 +422,8 @@ const endpoints: MusicApi = {
   async syncJoin(options) {
     return syncManager.joinRoom(options)
   },
-  async syncStop() {
-    return syncManager.stopSession()
+  async syncStop(keepHost) {
+    return syncManager.stopSession(keepHost === true)
   },
   async syncPublishState(state) {
     syncManager.publishHostState(state)
@@ -569,6 +569,7 @@ if (!app.requestSingleInstanceLock()) {
     registerWindowControls()
     openWindow()
     syncManager.startDiscovery()
+    void syncManager.startHost({ allowLanQuickJoin: true }).catch(() => {})
     // 错开首屏会话校验与推荐请求，避免冷启动大索引下载挤占代理连接。
     setTimeout(() => void community.refresh(lyricFiles), 5_000).unref()
     app.on('activate', () => {

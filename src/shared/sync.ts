@@ -81,6 +81,7 @@ export interface SyncStatus {
   roomCode: string
   shareLink: string
   shareQr: string
+  localHostReady: boolean
   allowLanQuickJoin: boolean
   listenTogether: boolean
   clockOffsetMs: number
@@ -103,6 +104,7 @@ export interface SyncJoinOptions {
   roomCode?: string
   clientName?: string
   listenTogether?: boolean
+  initialCommand?: SyncCommand
 }
 
 export type SyncDriftAction =
@@ -251,6 +253,7 @@ export function emptySyncStatus(): SyncStatus {
     roomCode: '',
     shareLink: '',
     shareQr: '',
+    localHostReady: false,
     allowLanQuickJoin: true,
     listenTogether: false,
     clockOffsetMs: 0,

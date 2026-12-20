@@ -71,6 +71,7 @@ import {
   parseSyncTargetUrl,
   songToSyncTrack,
   SyncDiscoveredHostDto,
+  SyncInitialCmd,
   SyncPeerDto,
   SyncRoomStateDto,
   SyncTrackDto,
@@ -267,9 +268,11 @@ struct Index {
   private bgMedia: BackgroundMediaController = new BackgroundMediaController()
   @State private syncOpen: boolean = false
   @State private syncRole: string = 'off'
+  @State private syncLocalHostReady: boolean = false
   @State private syncConnected: boolean = false
   @State private syncConnecting: boolean = false
   @State private syncHostName: string = ''
+  @State private syncActiveRemoteUrl: string = ''
   @State private syncHostUrl: string = ''
   @State private syncHostRoomCode: string = generateSyncRoomCode()
   @State private syncHostShareLink: string = ''
@@ -389,6 +392,7 @@ struct Index {
     this.syncClient.startDiscovery((hosts: SyncDiscoveredHostDto[]) => {
       this.syncDiscovered = hosts
     })
+    this.startSyncHost(true).catch(() => {})
     this.loadHome()
   }
 
@@ -1981,7 +1985,10 @@ struct Index {
   }
 
   private handleSyncHostCommand(cmd: SyncIncomingCommand, peer: SyncPeerDto): void {
-    if (this.syncRole !== 'host') return
+    if (!this.syncHost.isRunning()) return
+    if (this.syncRole === 'client' && (cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')) {
+      this.disconnectSyncClientOnly(true)
+    }
     if (cmd.action === 'play') {
       if (!this.playing) this.resumePlayback()
     } else if (cmd.action === 'pause') {
@@ -2012,8 +2019,14 @@ struct Index {
           list.push(syncTrackToSong(cmd.tracks[i]))
         }
         const idx = cmd.index !== undefined && cmd.index >= 0 && cmd.index < list.length ? cmd.index : 0
-        this.playFromList(list, idx, false, false)
-        this.showBanner(`${peer.name} 切换了播放列表`)
+        const resumeMs = cmd.positionMs !== undefined && Number.isFinite(cmd.positionMs) && cmd.positionMs > 0
+          ? Math.floor(cmd.positionMs)
+          : 0
+        this.heartbeatActive = false
+        if (cmd.mode) this.playMode = cmd.mode
+        this.syncQueue(list)
+        this.playAt(idx, resumeMs)
+        this.showBanner(`已切换至本机播放 · 来自 ${peer.name}`)
       }
     } else if (cmd.action === 'enqueue') {
       if (cmd.track) {
@@ -2034,10 +2047,7 @@ struct Index {
     }
   }
 
-  private async startSyncHost(): Promise<void> {
-    if (this.syncRole === 'client') {
-      this.disconnectSyncOnly()
-    }
+  private async startSyncHost(silent: boolean = false): Promise<void> {
     this.syncError = ''
     const hostLabel = this.account ? `${this.account.nickname}的手机` : 'Mate 80 Pro Max'
     try {
@@ -2058,10 +2068,13 @@ struct Index {
           }
         }
       )
-      this.syncRole = 'host'
-      this.syncConnected = true
-      this.syncConnecting = false
-      this.syncHostName = res.hostName
+      this.syncLocalHostReady = true
+      if (this.syncRole !== 'client') {
+        this.syncRole = 'host'
+        this.syncConnected = true
+        this.syncConnecting = false
+        this.syncHostName = res.hostName
+      }
       this.syncHostUrl = res.hostUrl
       this.syncHostRoomCode = res.roomCode
       this.syncHostShareLink = res.shareLink
@@ -2071,9 +2084,10 @@ struct Index {
         this.publishSyncHostState()
       }, 1500)
       this.publishSyncHostState()
-      this.showBanner(`已开启本机协同广播 · 配对码 ${res.roomCode}`)
+      if (!silent) this.showBanner('已开启附近设备发现')
     } catch {
-      this.syncError = '开启本机协同失败，请确认已连接 Wi-Fi'
+      this.syncLocalHostReady = false
+      if (!silent) this.syncError = '开启本机发现失败，请确认已连接 Wi-Fi'
     }
   }
 
@@ -2083,24 +2097,88 @@ struct Index {
       this.syncHostTimer = -1
     }
     this.syncHost.stop()
+    this.syncLocalHostReady = false
+    this.syncPeers = []
     if (this.syncRole === 'host') {
       this.syncRole = 'off'
       this.syncConnected = false
-      this.syncPeers = []
-      if (!silent) this.showBanner('已停止本机协同广播')
     }
+    if (!silent) this.showBanner('已关闭附近设备发现')
   }
 
-  private quickJoinDiscovered(host: SyncDiscoveredHostDto): void {
+  private disconnectSyncClientOnly(silent: boolean = false): void {
+    const wasListening = this.syncListenTogether
+    this.stopSyncClockTimer()
+    this.syncClient.disconnect()
+    this.syncRole = this.syncHost.isRunning() ? 'host' : 'off'
+    this.syncConnected = this.syncHost.isRunning()
+    this.syncConnecting = false
+    this.syncListenTogether = false
+    this.syncRemoteState = null
+    this.syncActiveRemoteUrl = ''
+    if (wasListening) this.pausePlayback()
+    if (!silent) this.showBanner('已断开远端设备连接')
+  }
+
+  private switchToDevice(host: SyncDiscoveredHostDto): void {
+    if (this.syncRole === 'client' && this.syncActiveRemoteUrl === host.wsUrl) {
+      this.syncOpen = false
+      return
+    }
     this.syncTargetInput = host.wsUrl
     this.syncHostName = host.hostName
-    if (host.quickToken.length > 0) {
-      this.syncCodeInput = host.quickToken
-      this.connectSync()
-    } else {
+    if (host.quickToken.length === 0) {
       this.syncCodeInput = ''
       this.showBanner(`已填入 ${host.hostName}，请在下方输入 6 位配对码`)
+      return
     }
+    let initCmd: SyncInitialCmd | undefined = undefined
+    if (this.syncRole === 'client' && this.syncConnected && this.syncRemoteState && this.syncRemoteState.track) {
+      const remote = this.syncRemoteState
+      const remoteTrack = remote.track
+      if (remote.playing && remoteTrack) {
+        const liveMs = estimateSyncPositionMs(remote, Date.now(), this.syncClockOffsetMs)
+        const list = remote.queue.length > 0 ? remote.queue.slice(0, 60) : [remoteTrack]
+        const idx = Math.max(0, Math.min(list.length - 1, remote.currentIndex))
+        initCmd = {
+          action: 'playTracks',
+          extra: {
+            tracks: list,
+            index: idx,
+            positionMs: liveMs,
+            mode: remote.playMode
+          }
+        }
+        this.syncClient.sendCommand('pause')
+      }
+    } else if (!this.isSyncClientActive() && this.song && this.playing) {
+      const curIdx = this.currentIndex
+      const windowStart = Math.max(0, curIdx - 15)
+      const list: SyncTrackDto[] = []
+      for (let i = windowStart; i < this.queue.length && list.length < 60; i++) {
+        const item = songToSyncTrack(this.queue[i])
+        if (i === curIdx && item.durationMs <= 0 && this.duration > 1) {
+          item.durationMs = Math.round(this.duration)
+        }
+        list.push(item)
+      }
+      if (list.length === 0) list.push(songToSyncTrack(this.song))
+      const mappedIdx = curIdx >= 0 ? Math.max(0, Math.min(list.length - 1, curIdx - windowStart)) : 0
+      const curPosMs = this.player && this.player.state === 'playing' ? this.player.currentTime : this.elapsedMs
+      initCmd = {
+        action: 'playTracks',
+        extra: {
+          tracks: list,
+          index: mappedIdx,
+          positionMs: Math.max(0, Math.round(curPosMs)),
+          mode: this.playMode
+        }
+      }
+      this.pausePlayback()
+    }
+    this.syncCodeInput = host.quickToken
+    this.syncOpen = false
+    this.connectSync(initCmd)
   }
 
   private async scanSyncQr(): Promise<void> {
@@ -2166,18 +2244,16 @@ struct Index {
     }, 200)
   }
 
-  private connectSync(): void {
+  private connectSync(initialCmd?: SyncInitialCmd): void {
     const raw = this.syncTargetInput.trim()
     if (!raw) {
       this.syncError = '请输入电脑局域网 IP、中继地址或粘贴配对口令'
       return
     }
-    if (this.syncRole === 'host') {
-      this.stopSyncHost(true)
-    }
     this.syncError = ''
     this.syncRole = 'client'
     this.syncConnecting = true
+    this.syncActiveRemoteUrl = raw
     const deviceLabel = this.account ? `${this.account.nickname}的鸿蒙设备` : 'Mate 80 Pro Max'
     const ok = this.syncClient.connect(raw, this.syncCodeInput, deviceLabel, this.syncListenTogether, {
       onConnected: (hostName: string) => {
@@ -2191,14 +2267,15 @@ struct Index {
         if (!this.syncListenTogether) {
           this.pausePlayback()
         }
-        this.showBanner(`已连入多端协同 · ${this.syncHostName || '主设备'}`)
+        this.showBanner(`已切换至 ${this.syncHostName || '主设备'} 播放`)
       },
       onDisconnected: (reason: string, reconnecting: boolean) => {
-        this.syncConnected = false
+        this.syncConnected = reconnecting ? false : this.syncHost.isRunning()
         this.syncConnecting = reconnecting
         this.syncError = reason
         if (!reconnecting) {
-          this.syncRole = 'off'
+          this.syncRole = this.syncHost.isRunning() ? 'host' : 'off'
+          this.syncActiveRemoteUrl = ''
           this.stopSyncClockTimer()
         }
       },
@@ -2210,9 +2287,10 @@ struct Index {
         this.syncClockOffsetMs = offsetMs
         this.syncRttMs = rttMs
       }
-    })
+    }, initialCmd)
     if (!ok) {
-      this.syncRole = 'off'
+      this.syncRole = this.syncHost.isRunning() ? 'host' : 'off'
+      this.syncActiveRemoteUrl = ''
       this.syncConnecting = false
       this.syncError = '协同地址格式无效，请检查后重试'
     }
@@ -2302,13 +2380,7 @@ struct Index {
     if (pauseHost && this.syncRole === 'client' && this.syncConnected) {
       this.syncClient.sendCommand('pause')
     }
-    this.stopSyncClockTimer()
-    this.syncClient.disconnect()
-    this.syncRole = 'off'
-    this.syncConnected = false
-    this.syncConnecting = false
-    this.syncListenTogether = false
-    this.syncRemoteState = null
+    this.disconnectSyncClientOnly(true)
     this.heartbeatActive = false
     this.syncOpen = false
 
@@ -2326,27 +2398,18 @@ struct Index {
       } else {
         this.playAt(idx, targetMs)
       }
-      this.showBanner(pauseHost ? '已接力到本机继续播放' : '已退出协同，本机独立续播')
+      this.showBanner(pauseHost ? '已切换回本机播放' : '已退出协同，本机独立续播')
     } else {
-      this.showBanner('已断开多端协同')
+      this.showBanner('已切换回本机播放')
     }
   }
 
   private disconnectSyncOnly(): void {
-    if (this.syncRole === 'host') {
-      this.stopSyncHost(false)
+    if (this.syncRole === 'client') {
+      this.disconnectSyncClientOnly(false)
       return
     }
-    const wasListening = this.syncListenTogether
-    this.stopSyncClockTimer()
-    this.syncClient.disconnect()
-    this.syncRole = 'off'
-    this.syncConnected = false
-    this.syncConnecting = false
-    this.syncListenTogether = false
-    this.syncRemoteState = null
-    if (wasListening) this.pausePlayback()
-    this.showBanner('已断开多端协同')
+    this.stopSyncHost(false)
   }
 
   // --- Playback Engine ---
@@ -3307,7 +3370,7 @@ struct Index {
       safeLeft: this.safeLeft,
       safeRight: this.safeRight,
       isLandscapePhone: this.isLandscapePhone,
-      syncConnected: this.syncRole === 'host' || this.syncConnected,
+      syncConnected: (this.syncRole === 'client' && this.syncConnected) || this.syncPeers.length > 0,
       bottomPad: this.bottomListPadding(),
       accent: this.accent(),
       colors: this.colors(),
@@ -3566,6 +3629,8 @@ struct Index {
       safeBottom: this.safeBottom,
       safeLeft: this.safeLeft,
       safeRight: this.safeRight,
+      syncRemoteName: this.syncRole === 'client' && this.syncConnected ? (this.syncHostName || '其他设备') : '',
+      syncPeersCount: this.syncPeers.length,
       accent: this.accent(),
       glowTop: this.glowTop(),
       glowMid: this.glowMid(),
@@ -3629,6 +3694,7 @@ struct Index {
       onTogglePlay: () => { this.togglePlay() },
       onOpenQueue: () => { this.openQueueSheet() },
       onCloseQueue: () => { this.closeQueueSheet() },
+      onOpenDevices: () => { this.openSyncSheet() },
       onOpenSettings: () => { this.settingsOpen = true },
       onClearUpcoming: () => { this.clearUpcomingQueue() },
       onPlayFromQueue: (index: number) => {
@@ -3952,9 +4018,12 @@ struct Index {
       if (this.syncOpen) {
         SyncSheet({
           role: this.syncRole,
+          localHostReady: this.syncLocalHostReady,
           connected: this.syncConnected,
           connecting: this.syncConnecting,
+          localTrackTitle: this.song ? this.song.name : '',
           hostName: this.syncHostName,
+          activeRemoteUrl: this.syncActiveRemoteUrl,
           hostUrl: this.syncHostUrl,
           hostRoomCode: this.syncHostRoomCode,
           hostShareLink: this.syncHostShareLink,
@@ -3978,23 +4047,26 @@ struct Index {
           colors: this.colors(),
           onClose: () => { this.closeSyncSheet() },
           onRefreshDiscovery: () => { this.syncClient.sendDiscoveryProbe() },
-          onToggleHost: (enabled: boolean) => {
-            if (enabled) this.startSyncHost().catch(() => {})
+          onPickThisDevice: () => {
+            if (this.syncRole === 'client') this.handoffSyncToLocal(true)
+            else this.syncOpen = false
+          },
+          onSwitchToDevice: (host: SyncDiscoveredHostDto) => { this.switchToDevice(host) },
+          onToggleDiscoverable: (enabled: boolean) => {
+            if (enabled) this.startSyncHost(false).catch(() => {})
             else this.stopSyncHost(false)
           },
           onToggleLanQuick: (enabled: boolean) => {
             this.syncHostAllowLanQuick = enabled
-            if (this.syncRole === 'host') this.startSyncHost().catch(() => {})
+            if (this.syncLocalHostReady) this.startSyncHost(true).catch(() => {})
           },
           onRelayChange: (val: string) => { this.syncHostRelayInput = val },
           onCopyShareLink: () => { this.copySyncShareLink() },
           onTargetChange: (val: string) => { this.syncTargetInput = val },
           onCodeChange: (val: string) => { this.syncCodeInput = val },
-          onQuickJoinDiscovered: (host: SyncDiscoveredHostDto) => { this.quickJoinDiscovered(host) },
           onToggleListenTogether: (enabled: boolean) => { this.toggleSyncListenTogether(enabled) },
           onScanQr: () => { this.scanSyncQr().catch(() => {}) },
           onConnect: () => { this.connectSync() },
-          onHandoff: () => { this.handoffSyncToLocal(true) },
           onLeaveKeepPlaying: () => { this.handoffSyncToLocal(false) },
           onDisconnect: () => { this.disconnectSyncOnly() }
         })

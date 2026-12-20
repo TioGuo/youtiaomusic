@@ -1,28 +1,22 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowRightLeft,
   Check,
   ChevronDown,
   Copy,
   Laptop,
-  Pause,
-  Play,
-  Radio,
+  MonitorSpeaker,
   RefreshCw,
-  SkipBack,
-  SkipForward,
   Smartphone,
   Unplug,
+  Volume2,
   Wifi,
   X,
 } from 'lucide-react'
 import {
-  estimateRoomPositionMs,
   generateSyncRoomCode,
   type SyncDiscoveredHost,
   type SyncPlatform,
 } from '../../shared/sync'
-import { Cover } from './components'
 import { ModalDialog } from './modal-dialog'
 import { loadSavedRelayUrl, type SyncController } from './use-sync'
 import { errorText } from './view-helpers'
@@ -32,13 +26,6 @@ function platformLabel(platform?: SyncPlatform) {
   if (platform === 'android') return 'Android'
   if (platform === 'ios') return 'iOS'
   return '桌面端'
-}
-
-function formatClock(ms: number) {
-  const sec = Math.max(0, Math.floor(ms / 1000))
-  const m = Math.floor(sec / 60)
-  const s = sec % 60
-  return `${m}:${String(s).padStart(2, '0')}`
 }
 
 export function SyncDialog({ sync, notify, close }: {
@@ -55,27 +42,23 @@ export function SyncDialog({ sync, notify, close }: {
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
     void window.music.syncStartDiscovery().catch(() => {})
   }, [])
 
-  useEffect(() => {
-    if (status.role !== 'client' || !status.remoteState?.playing) return
-    const timer = window.setInterval(() => setNowMs(Date.now()), 400)
-    return () => window.clearInterval(timer)
-  }, [status.role, status.remoteState?.playing])
+  const isClient = status.role === 'client' && (status.connected || status.connecting)
+  const activeRemoteUrl = isClient ? status.hostUrl : ''
 
-  async function onToggleHost(enable: boolean) {
+  async function onPickThisDevice() {
+    if (!isClient) {
+      close()
+      return
+    }
     setBusy(true)
     try {
-      if (enable) {
-        const next = await sync.startHost({ roomCode, relayUrl, allowLanQuickJoin })
-        setRoomCode(next.roomCode)
-      } else {
-        await sync.stop()
-      }
+      await sync.handoffToLocal()
+      close()
     } catch (reason) {
       notify(errorText(reason))
     } finally {
@@ -83,17 +66,37 @@ export function SyncDialog({ sync, notify, close }: {
     }
   }
 
-  async function onQuickJoin(host: SyncDiscoveredHost) {
+  async function onPickRemoteDevice(host: SyncDiscoveredHost) {
+    if (isClient && host.wsUrl === activeRemoteUrl) {
+      close()
+      return
+    }
     if (!host.quickToken) {
       setJoinTarget(host.wsUrl)
       setShowAdvanced(true)
-      notify(`已填入 ${host.hostName}，请输入配对码`)
+      notify(`已填入 ${host.hostName}，请输入 6 位配对码`)
       return
     }
     setBusy(true)
     try {
-      await sync.join({ target: host.wsUrl, roomCode: host.quickToken, listenTogether: false })
-      notify(`正在连接 ${host.hostName}…`)
+      await sync.switchToDevice(host)
+      close()
+    } catch (reason) {
+      notify(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onToggleDiscoverable(enable: boolean) {
+    setBusy(true)
+    try {
+      if (enable) {
+        const next = await sync.startHost({ roomCode, relayUrl, allowLanQuickJoin })
+        setRoomCode(next.roomCode)
+      } else {
+        await sync.stop(false)
+      }
     } catch (reason) {
       notify(errorText(reason))
     } finally {
@@ -109,6 +112,7 @@ export function SyncDialog({ sync, notify, close }: {
     setBusy(true)
     try {
       await sync.join({ target: joinTarget, roomCode: joinCode, listenTogether: false })
+      close()
     } catch (reason) {
       notify(errorText(reason))
     } finally {
@@ -124,11 +128,8 @@ export function SyncDialog({ sync, notify, close }: {
     }, reason => notify(errorText(reason)))
   }
 
-  const remote = status.remoteState
-  const livePosMs = remote ? estimateRoomPositionMs(remote, nowMs, status.clockOffsetMs) : 0
-  const remoteDurMs = remote?.track?.durationMs ?? 0
-  const isHost = status.role === 'host'
-  const isClient = status.role === 'client' && (status.connected || status.connecting)
+  const localPlayingTitle = sync.effectivePlayer.selected?.title
+  const currentHostLabel = isClient ? (status.hostName || '其他设备') : '此电脑'
 
   return (
     <ModalDialog heading="sync-heading" className="settings-dialog sync-dialog" close={close}>
@@ -136,211 +137,204 @@ export function SyncDialog({ sync, notify, close }: {
         <button type="button" className="icon-button modal-close" onClick={close} aria-label="关闭窗口">
           <X size={20} />
         </button>
-        <h2 id="sync-heading" className="sync-title">
-          <Radio size={20} /> 多端协同播放
-        </h2>
 
-        {isClient ? (
+        <div className="sync-header">
+          <h2 id="sync-heading" className="sync-title">
+            <MonitorSpeaker size={20} /> 选择播放设备
+          </h2>
+          <span className="sync-subtitle">
+            当前主设备：<strong>{currentHostLabel}</strong>
+            {isClient && status.rttMs > 0 ? ` · ${status.rttMs} ms` : ''}
+          </span>
+        </div>
+
+        <section className="settings-group">
+          <div className="sync-section-head">
+            <h3>可用设备（点击即可切换主设备）</h3>
+            <button type="button" className="icon-button" title="刷新附近设备" aria-label="刷新附近设备"
+              onClick={() => void window.music.syncStartDiscovery().catch(() => {})}>
+              <RefreshCw size={14} />
+            </button>
+          </div>
+
+          <ul className="sync-peer-list sync-device-list">
+            <li
+              className={'is-clickable sync-device-row' + (!isClient ? ' is-active-device' : '')}
+              onClick={() => void onPickThisDevice()}
+            >
+              <Laptop size={20} className="sync-device-icon" />
+              <div className="sync-device-copy">
+                <span className="sync-peer-name">此电脑（本机）</span>
+                <span className="sync-device-sub">
+                  {!isClient
+                    ? (localPlayingTitle ? `正在播放：${localPlayingTitle}` : '准备就绪')
+                    : '点击将当前播放切回此电脑'}
+                </span>
+              </div>
+              {!isClient ? (
+                <span className="sync-active-badge"><Volume2 size={13} /> 当前主设备</span>
+              ) : (
+                <span className="sync-switch-hint">切回本机</span>
+              )}
+            </li>
+
+            {status.discovered.map(host => {
+              const active = isClient && host.wsUrl === activeRemoteUrl
+              return (
+                <li
+                  key={host.hostId}
+                  className={'is-clickable sync-device-row' + (active ? ' is-active-device' : '')}
+                  onClick={() => void onPickRemoteDevice(host)}
+                >
+                  {host.platform === 'desktop'
+                    ? <Laptop size={20} className="sync-device-icon" />
+                    : <Smartphone size={20} className="sync-device-icon" />}
+                  <div className="sync-device-copy">
+                    <span className="sync-peer-name">{host.hostName}</span>
+                    <span className="sync-device-sub">
+                      {platformLabel(host.platform)} · {host.trackTitle ? `正在播：${host.trackTitle}` : (active ? '已连接' : '同 Wi-Fi 待命')}
+                    </span>
+                  </div>
+                  {active ? (
+                    <span className="sync-active-badge"><Volume2 size={13} /> 当前主设备</span>
+                  ) : (
+                    <span className="sync-switch-hint">{host.quickToken ? '设为主设备' : '输码连接'}</span>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+
+          {status.discovered.length === 0 && (
+            <p className="sync-empty sync-hint-row">
+              <Wifi size={14} /> 同一 Wi-Fi 下打开手机端油条音乐，会自动出现在这里，点一下即可切换。
+            </p>
+          )}
+        </section>
+
+        {isClient && (
           <section className="settings-group">
             <div className="sync-card">
-              <div className="sync-badge-row">
-                <span className={'sync-live-dot' + (status.connected ? '' : ' is-warn')} />
-                <strong>{status.connected ? `已连接 · ${status.hostName || status.hostUrl}` : '正在连接主设备…'}</strong>
-                {status.connected && status.rttMs > 0 && <span className="sync-pill">{status.rttMs} ms</span>}
-              </div>
-
-              {remote?.track ? (
-                <div className="sync-now-playing">
-                  <Cover url={remote.track.cover} size={128} />
-                  <div className="sync-track-meta">
-                    <strong>{remote.track.title}</strong>
-                    <span>{remote.track.artists}</span>
-                    <div className="sync-progress-row">
-                      <span>{formatClock(livePosMs)}</span>
-                      <div className="sync-progress-bar">
-                        <div style={{ width: `${remoteDurMs > 0 ? Math.min(100, (livePosMs * 100) / remoteDurMs) : 0}%` }} />
-                      </div>
-                      <span>{formatClock(remoteDurMs)}</span>
-                    </div>
-                  </div>
-                  <div className="sync-transport">
-                    <button type="button" className="icon-button" aria-label="上一首"
-                      onClick={() => void sync.sendCommand({ action: 'prev' })}><SkipBack size={17} /></button>
-                    <button type="button" className="icon-button" aria-label={remote.playing ? '暂停' : '播放'}
-                      onClick={() => void sync.sendCommand({ action: 'toggle' })}>
-                      {remote.playing ? <Pause size={18} /> : <Play size={18} />}
-                    </button>
-                    <button type="button" className="icon-button" aria-label="下一首"
-                      onClick={() => void sync.sendCommand({ action: 'next' })}><SkipForward size={17} /></button>
-                  </div>
-                </div>
-              ) : (
-                <p className="sync-empty">主设备当前未播放歌曲，直接在本机点歌即可控制对方播放。</p>
-              )}
-
-              <div className="settings-segment sync-mode-seg" role="group" aria-label="听歌模式">
+              <div className="settings-segment sync-mode-seg" role="group" aria-label="输出模式">
                 <button type="button" aria-pressed={!status.listenTogether}
                   onClick={() => { if (status.listenTogether) void sync.setListenTogether(false) }}>
-                  纯遥控（对方出声）
+                  仅主设备出声（遥控）
                 </button>
                 <button type="button" aria-pressed={status.listenTogether}
                   onClick={() => { if (!status.listenTogether) void sync.setListenTogether(true) }}>
-                  一起听（本机同步出声）
+                  多端一起听（本机也出声）
                 </button>
               </div>
-
               {status.error && <p className="sync-error">{status.error}</p>}
-
               <div className="sync-actions">
-                <button type="button" className="button primary small" onClick={() => void sync.handoffToLocal()}>
-                  <ArrowRightLeft size={14} /> 接力到本机播
-                </button>
                 <button type="button" className="button secondary small" onClick={() => void sync.leaveKeepPlaying()}>
-                  退出独立续播
+                  退出并本机独立续播
                 </button>
-                <button type="button" className="button secondary small" onClick={() => void sync.stop()}>
-                  <Unplug size={14} /> 断开
+                <button type="button" className="button secondary small" onClick={() => void sync.stop(true)}>
+                  <Unplug size={14} /> 断开连接
                 </button>
               </div>
             </div>
           </section>
-        ) : (
-          <>
-            <section className="settings-group">
-              <div className="sync-section-head">
-                <h3>附近设备（同 Wi-Fi 一键连）</h3>
-                <button type="button" className="icon-button" title="重新扫描附近设备" aria-label="重新扫描"
-                  onClick={() => void window.music.syncStartDiscovery().catch(() => {})}>
-                  <RefreshCw size={14} />
+        )}
+
+        {status.peers.length > 0 && !isClient && (
+          <section className="settings-group">
+            <h3>正在协同的设备</h3>
+            <ul className="sync-peer-list">
+              {status.peers.map(peer => (
+                <li key={peer.id}>
+                  {peer.platform === 'desktop' ? <Laptop size={15} /> : <Smartphone size={15} />}
+                  <span className="sync-peer-name">{peer.name}</span>
+                  <span className="sync-tag">{platformLabel(peer.platform)}</span>
+                  <span className={'sync-tag' + (peer.listenTogether ? ' is-accent' : '')}>
+                    {peer.listenTogether ? '一起听' : '遥控中'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section className="settings-group">
+          <button type="button" className="sync-disclosure" aria-expanded={showAdvanced}
+            onClick={() => setShowAdvanced(v => !v)}>
+            <span>二维码配对 / 5G 远程中继 / 发现设置</span>
+            <ChevronDown size={15} className={showAdvanced ? 'is-open' : ''} />
+          </button>
+
+          {showAdvanced && (
+            <div className="sync-card sync-advanced">
+              <div className="settings-row">
+                <div className="settings-copy">
+                  <strong>允许同 Wi-Fi 设备发现本机</strong>
+                  <span>开启后手机端无需手动开广播即可直接看到此电脑</span>
+                </div>
+                <button type="button" role="switch" disabled={busy}
+                  className={'settings-switch' + (status.localHostReady ? ' is-on' : '')}
+                  aria-checked={status.localHostReady}
+                  onClick={() => void onToggleDiscoverable(!status.localHostReady)}>
+                  <span />
                 </button>
               </div>
 
-              {status.discovered.length > 0 ? (
-                <ul className="sync-peer-list">
-                  {status.discovered.map(host => (
-                    <li key={host.hostId} className="is-clickable sync-device-row" onClick={() => void onQuickJoin(host)}>
-                      {host.platform === 'desktop' ? <Laptop size={18} /> : <Smartphone size={18} />}
-                      <div className="sync-device-copy">
-                        <span className="sync-peer-name">{host.hostName}</span>
-                        <span className="sync-device-sub">
-                          {platformLabel(host.platform)} · {host.trackTitle ? `正在播：${host.trackTitle}` : host.address}
-                        </span>
-                      </div>
-                      <span className="sync-connect-pill">{host.quickToken ? '一键连接' : '输码连接'}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="sync-empty sync-hint-row">
-                  <Wifi size={14} /> 正在自动发现同 Wi-Fi 下开启广播的手机或电脑…
-                </p>
-              )}
-            </section>
-
-            <section className="settings-group">
-              <div className="sync-card">
-                <div className="settings-row">
-                  <div className="settings-copy">
-                    <strong>本机协同广播（让手机连过来）</strong>
-                    <span>{isHost ? `已开启 · ${status.peers.length} 台设备在线` : '开启后手机可一键发现、扫码直连或双向控播'}</span>
-                  </div>
-                  <button type="button" role="switch" disabled={busy}
-                    className={'settings-switch' + (isHost ? ' is-on' : '')}
-                    aria-checked={isHost}
-                    onClick={() => void onToggleHost(!isHost)}>
-                    <span />
-                  </button>
+              <div className="settings-row">
+                <div className="settings-copy">
+                  <strong>同 Wi-Fi 免输配对码一键切换</strong>
+                  <span>公共 Wi-Fi 可关闭此项，切换时需输入 6 位配对码</span>
                 </div>
-
-                {isHost && (
-                  <div className="sync-host-expand">
-                    <div className="sync-qr-row">
-                      {status.shareQr && (
-                        <div className="sync-qr-frame">
-                          <img src={status.shareQr} alt="手机扫码加入协同" width={118} height={118} />
-                        </div>
-                      )}
-                      <div className="sync-qr-side">
-                        <span className="sync-label">同 Wi-Fi 手机点一键连接，或直接扫码</span>
-                        <div className="sync-code">{status.roomCode.slice(0, 3)} {status.roomCode.slice(3)}</div>
-                        <button type="button" className="button secondary small"
-                          onClick={() => copyText(status.shareLink, '配对口令')}>
-                          {copied ? <Check size={14} /> : <Copy size={14} />} 复制配对口令
-                        </button>
-                      </div>
-                    </div>
-
-                    {status.peers.length > 0 && (
-                      <ul className="sync-peer-list">
-                        {status.peers.map(peer => (
-                          <li key={peer.id}>
-                            {peer.platform === 'desktop' ? <Laptop size={15} /> : <Smartphone size={15} />}
-                            <span className="sync-peer-name">{peer.name}</span>
-                            <span className="sync-tag">{platformLabel(peer.platform)}</span>
-                            <span className={'sync-tag' + (peer.listenTogether ? ' is-accent' : '')}>
-                              {peer.listenTogether ? '一起听' : '遥控中'}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
+                <button type="button" role="switch"
+                  className={'settings-switch' + (allowLanQuickJoin ? ' is-on' : '')}
+                  aria-checked={allowLanQuickJoin}
+                  onClick={() => {
+                    const nextVal = !allowLanQuickJoin
+                    setAllowLanQuickJoin(nextVal)
+                    if (status.localHostReady) void sync.startHost({ roomCode, relayUrl, allowLanQuickJoin: nextVal })
+                  }}>
+                  <span />
+                </button>
               </div>
-            </section>
 
-            <section className="settings-group">
-              <button type="button" className="sync-disclosure" aria-expanded={showAdvanced}
-                onClick={() => setShowAdvanced(v => !v)}>
-                <span>手动连接 / 5G 远程中继 / 安全选项</span>
-                <ChevronDown size={15} className={showAdvanced ? 'is-open' : ''} />
-              </button>
-
-              {showAdvanced && (
-                <div className="sync-card sync-advanced">
-                  <div className="settings-row">
-                    <div className="settings-copy">
-                      <strong>同 Wi-Fi 免输配对码一键连</strong>
-                      <span>关闭后局域网连接也必须输入 6 位配对码（适合公共 Wi-Fi）</span>
-                    </div>
-                    <button type="button" role="switch"
-                      className={'settings-switch' + (allowLanQuickJoin ? ' is-on' : '')}
-                      aria-checked={allowLanQuickJoin}
-                      onClick={() => {
-                        const nextVal = !allowLanQuickJoin
-                        setAllowLanQuickJoin(nextVal)
-                        if (isHost) void sync.startHost({ roomCode, relayUrl, allowLanQuickJoin: nextVal })
-                      }}>
-                      <span />
+              {status.localHostReady && status.shareQr && (
+                <div className="sync-qr-row">
+                  <div className="sync-qr-frame">
+                    <img src={status.shareQr} alt="手机扫码加入协同" width={108} height={108} />
+                  </div>
+                  <div className="sync-qr-side">
+                    <span className="sync-label">若路由器隔离广播，可手机扫码直连</span>
+                    <div className="sync-code">{status.roomCode.slice(0, 3)} {status.roomCode.slice(3)}</div>
+                    <button type="button" className="button secondary small"
+                      onClick={() => copyText(status.shareLink, '配对口令')}>
+                      {copied ? <Check size={14} /> : <Copy size={14} />} 复制配对口令
                     </button>
                   </div>
-
-                  <label className="sync-field">
-                    <span>自定义 5G 远程中继（可选，出门用）</span>
-                    <input value={relayUrl} placeholder="wss://sync.example.com/relay"
-                      onChange={e => setRelayUrl(e.currentTarget.value)} />
-                  </label>
-
-                  <label className="sync-field">
-                    <span>手动加入地址或配对口令</span>
-                    <input value={joinTarget} placeholder="192.168.1.x:41826 或粘贴 youtiaosync://..."
-                      onChange={e => setJoinTarget(e.currentTarget.value)} />
-                  </label>
-
-                  <div className="sync-inline-input">
-                    <input className="sync-code-input" value={joinCode} maxLength={16} placeholder="6 位配对码（口令已含可留空）"
-                      onChange={e => setJoinCode(e.currentTarget.value)} />
-                    <button type="button" className="button primary small" disabled={busy} onClick={() => void onManualJoin()}>
-                      加入
-                    </button>
-                  </div>
-
-                  {status.error && <p className="sync-error">{status.error}</p>}
                 </div>
               )}
-            </section>
-          </>
-        )}
+
+              <label className="sync-field">
+                <span>自定义 5G 远程中继（可选）</span>
+                <input value={relayUrl} placeholder="wss://sync.example.com/relay"
+                  onChange={e => setRelayUrl(e.currentTarget.value)} />
+              </label>
+
+              <label className="sync-field">
+                <span>手动连接地址 / 配对口令</span>
+                <input value={joinTarget} placeholder="192.168.1.x:41826 或粘贴 youtiaosync://..."
+                  onChange={e => setJoinTarget(e.currentTarget.value)} />
+              </label>
+
+              <div className="sync-inline-input">
+                <input className="sync-code-input" value={joinCode} maxLength={16} placeholder="6 位配对码（口令已含可留空）"
+                  onChange={e => setJoinCode(e.currentTarget.value)} />
+                <button type="button" className="button primary small" disabled={busy} onClick={() => void onManualJoin()}>
+                  连接
+                </button>
+              </div>
+
+              {status.error && <p className="sync-error">{status.error}</p>}
+            </div>
+          )}
+        </section>
       </div>
     </ModalDialog>
   )

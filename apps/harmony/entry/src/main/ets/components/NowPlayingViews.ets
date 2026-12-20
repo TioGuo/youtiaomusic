@@ -306,6 +306,8 @@ export struct NowPlayingStageView {
   @Prop safeBottom: number = 20
   @Prop safeLeft: number = 0
   @Prop safeRight: number = 0
+  @Prop syncRemoteName: string = ''
+  @Prop syncPeersCount: number = 0
   @Prop accent: string = '#FF9EAE'
   @Prop glowTop: string = '#3A1A2C'
   @Prop glowMid: string = '#1C0E18'
@@ -339,6 +341,7 @@ export struct NowPlayingStageView {
   onTogglePlay: () => void = () => {}
   onOpenQueue: () => void = () => {}
   onCloseQueue: () => void = () => {}
+  onOpenDevices: () => void = () => {}
   onOpenSettings: () => void = () => {}
   onClearUpcoming: () => void = () => {}
   onPlayFromQueue: (index: number) => void = () => {}
@@ -360,6 +363,26 @@ export struct NowPlayingStageView {
             .justifyContent(FlexAlign.Center)
             .onClick(() => { this.onCollapse() })
             Blank()
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
+                .fontSize(17)
+                .fontColor([(this.syncRemoteName.length > 0 || this.syncPeersCount > 0) ? this.colors.statusSuccess : this.colors.textSecondary])
+              if (this.syncRemoteName.length > 0) {
+                Text(this.syncRemoteName)
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.colors.statusSuccess)
+                  .maxLines(1)
+                  .constraintSize({ maxWidth: 96 })
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+            }
+            .height(32)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(16)
+            .backgroundColor(this.syncRemoteName.length > 0 ? this.colors.surfaceCard : Color.Transparent)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => { this.onOpenDevices() })
           }
           .width('100%')
 
@@ -741,7 +764,22 @@ export struct NowPlayingStageView {
 
             Blank()
 
-            Row().width(38).height(38)
+            Column() {
+              SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
+                .fontSize(19)
+                .fontColor([(this.syncRemoteName.length > 0 || this.syncPeersCount > 0) ? this.colors.statusSuccess : this.colors.textBody])
+            }
+            .width(38)
+            .height(38)
+            .borderRadius(19)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.colors.bgGlassPill)
+            .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
+            .border({
+              width: 0.8,
+              color: (this.syncRemoteName.length > 0 || this.syncPeersCount > 0) ? this.colors.statusSuccess : this.colors.borderStrong
+            })
+            .onClick(() => { this.onOpenDevices() })
           }
           .width('100%')
           .padding({ left: 20, right: 20, top: this.isSplitPane ? 18 : this.safeTop + 12 })
@@ -883,6 +921,26 @@ export struct NowPlayingStageView {
                       .borderRadius(12)
                       .backgroundColor(this.colors.surfaceElevated)
                       .onClick(() => { this.onOpenQuality() })
+
+                    if (this.syncRemoteName.length > 0) {
+                      Row({ space: 4 }) {
+                        SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
+                          .fontSize(12)
+                          .fontColor([this.colors.statusSuccess])
+                        Text(`正在 ${this.syncRemoteName} 播放 ▾`)
+                          .fontSize(11)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(this.colors.statusSuccess)
+                          .maxLines(1)
+                          .constraintSize({ maxWidth: 160 })
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      }
+                      .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                      .borderRadius(12)
+                      .backgroundColor(this.colors.surfaceElevated)
+                      .alignItems(VerticalAlign.Center)
+                      .onClick(() => { this.onOpenDevices() })
+                    }
 
                     if (this.isTrialStream) {
                       Text('试听片段')

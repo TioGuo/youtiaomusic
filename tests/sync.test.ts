@@ -71,6 +71,7 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
   try {
     const started = await host.startHost({ hostName: 'Test-PC', port: 0, roomCode: '654321' })
     assert.equal(started.role, 'host')
+    assert.equal(started.localHostReady, true)
     assert.equal(started.roomCode, '654321')
     assert.equal(started.allowLanQuickJoin, true)
     assert.ok(started.shareQr.startsWith('data:image/png;base64,'))
@@ -129,6 +130,41 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
       assert.equal(badClient.getStatus().connected, false)
     } finally {
       badClient.dispose()
+    }
+    // Verify initialCommand transfer on connect and keepHost disconnect
+    const transferCmds: SyncCommand[] = []
+    const hostB = new SyncManager(() => {}, cmd => { transferCmds.push(cmd) })
+    const peerA = new SyncManager(() => {}, () => {})
+    try {
+      const bStatus = await hostB.startHost({ hostName: 'Phone-B', port: 0, roomCode: '222333' })
+      const aStatus = await peerA.startHost({ hostName: 'PC-A', port: 0, roomCode: '111222' })
+      assert.equal(aStatus.localHostReady, true)
+      const bPort = Number(new URL(bStatus.hostUrl).port)
+      peerA.joinRoom({
+        target: `ws://127.0.0.1:${bPort}/sync`,
+        roomCode: '222333',
+        initialCommand: {
+          action: 'playTracks',
+          tracks: [{ id: '99', title: 'Handoff', artists: 'A', album: 'B', cover: null, durationMs: 210_000 }],
+          index: 0,
+          positionMs: 42_000,
+          mode: 'loop',
+        },
+      })
+      for (let i = 0; i < 40; i++) {
+        if (transferCmds.length >= 1) break
+        await sleep(25)
+      }
+      assert.equal(transferCmds.length, 1)
+      assert.equal(transferCmds[0].action, 'playTracks')
+      assert.equal(transferCmds[0].positionMs, 42_000)
+      assert.equal(peerA.getStatus().localHostReady, true)
+      const restored = peerA.stopSession(true)
+      assert.equal(restored.role, 'host')
+      assert.equal(restored.localHostReady, true)
+    } finally {
+      peerA.dispose()
+      hostB.dispose()
     }
   } finally {
     client.dispose()

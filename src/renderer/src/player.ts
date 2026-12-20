@@ -485,7 +485,7 @@ export function usePlayer(accountId?: string) {
     canPrevious,
     next: () => move(1),
     previous: () => move(-1),
-    playList(tracks: Track[], index: number | undefined, remainingIds: string[] = [], title?: string) {
+    playList(tracks: Track[], index: number | undefined, remainingIds: string[] = [], title?: string, resumeAt = 0) {
       const currentTrackId = currentQueue.current.entries[currentQueue.current.index]?.track.id
       const avoidIndex = index === undefined && currentTrackId
         ? tracks.findIndex(track => track.id === currentTrackId)
@@ -500,7 +500,7 @@ export function usePlayer(accountId?: string) {
       setQueueError('')
       setHeartbeatMode(false)
       updateQueue(replaceQueue(currentQueue.current, tracks, startIndex))
-      void load(tracks[startIndex])
+      void load(tracks[startIndex], resumeAt)
       if (pendingTracks.current.length) void completePlaylist()
     },
     enqueue: (track: Track | Track[]) => updateQueue(appendQueue(currentQueue.current, track)),

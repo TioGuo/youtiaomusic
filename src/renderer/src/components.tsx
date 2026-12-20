@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, CaseSensitive, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Languages, ListMusic, LoaderCircle,
-  ArrowRight, Check, MicVocal, Minus, Music2, Pause, Play, Plus, Radio, RefreshCw, Repeat, Repeat1, Settings, Shuffle, SkipBack, SkipForward,
+  ArrowRight, Check, MicVocal, Minus, MonitorSpeaker, Music2, Pause, Play, Plus, Radio, RefreshCw, Repeat, Repeat1, Settings, Shuffle, SkipBack, SkipForward,
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
 import { audioQualities, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
@@ -273,11 +273,14 @@ function NowPlaying({ player, toggleLyrics, openArtist, children }: {
   </div>
 }
 
-export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songActions }: {
+export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDevices, activeDeviceName, syncOpen, songActions }: {
   player: Player
   lyricsOpen: boolean
   toggleLyrics: () => void
   openArtist: (artist: ArtistCredit) => void
+  openDevices: () => void
+  activeDeviceName?: string
+  syncOpen: boolean
   songActions: ReactNode
 }) {
   const [queueOpen, setQueueOpen] = useState(false)
@@ -326,6 +329,14 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, songAc
         <PlayerOptions id="playback-quality" label="音质" options={audioQualities} value={player.quality} change={player.changeQuality}>
           {audioQualities[player.actualQuality ?? player.quality]}
         </PlayerOptions>
+        <button type="button"
+          className={'icon-button device-connect-toggle' + (syncOpen ? ' is-active' : '') + (activeDeviceName ? ' is-remote' : '')}
+          title={activeDeviceName ? `当前在「${activeDeviceName}」上播放 · 点击切换设备` : '选择播放设备'}
+          aria-label={activeDeviceName ? `当前在 ${activeDeviceName} 上播放，点击切换设备` : '选择播放设备'}
+          onClick={openDevices}>
+          <MonitorSpeaker size={19} />
+          {activeDeviceName && <span className="device-connect-label">{activeDeviceName}</span>}
+        </button>
         <button className={'icon-button queue-toggle' + (queueOpen ? ' is-active' : '')}
           title="播放队列" aria-label="播放队列" aria-expanded={queueOpen} aria-controls="playback-queue" popoverTarget="playback-queue">
           <ListMusic size={20} />

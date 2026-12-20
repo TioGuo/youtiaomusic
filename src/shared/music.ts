@@ -160,7 +160,7 @@ export interface MusicApi {
   syncStatus(): Promise<SyncStatus>
   syncStartHost(options?: SyncHostStartOptions): Promise<SyncStatus>
   syncJoin(options: SyncJoinOptions): Promise<SyncStatus>
-  syncStop(): Promise<SyncStatus>
+  syncStop(keepHost?: boolean): Promise<SyncStatus>
   syncPublishState(state: SyncRoomState): Promise<void>
   syncSendCommand(command: SyncCommand): Promise<boolean>
   syncSetListenTogether(enabled: boolean): Promise<SyncStatus>

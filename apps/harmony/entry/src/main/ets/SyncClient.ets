@@ -65,6 +65,11 @@ export interface SyncCmdExtra {
   tracks?: SyncTrackDto[]
 }
 
+export interface SyncInitialCmd {
+  action: string
+  extra?: SyncCmdExtra
+}
+
 export interface SyncClientCallbacks {
   onConnected: (hostName: string) => void
   onDisconnected: (reason: string, reconnecting: boolean) => void
@@ -282,6 +287,7 @@ export class HarmonySyncClient {
   private clockOffsetMs: number = 0
   private rttMs: number = 0
   private connected: boolean = false
+  private pendingInitCmd: SyncInitialCmd | null = null
 
   private selfHostId: string = ''
   private onProbeReceived: (() => void) | null = null
@@ -391,7 +397,8 @@ export class HarmonySyncClient {
     token: string,
     clientName: string,
     listenTogether: boolean,
-    callbacks: SyncClientCallbacks
+    callbacks: SyncClientCallbacks,
+    initialCmd?: SyncInitialCmd
   ): boolean {
     const parsed = parseSyncTargetUrl(rawTarget, token)
     if (!parsed) return false
@@ -401,6 +408,7 @@ export class HarmonySyncClient {
     this.activeClientName = clientName || '鸿蒙手机'
     this.listenTogether = listenTogether
     this.callbacks = callbacks
+    this.pendingInitCmd = initialCmd ?? null
     this.intentionalClose = false
     this.reconnectAttempt = 0
     this.hasClockSample = false
@@ -428,6 +436,11 @@ export class HarmonySyncClient {
         listenTogether: this.listenTogether
       }))
       this.sendRaw(JSON.stringify({ type: 'ping', clientSentMs: Date.now() }))
+      if (this.pendingInitCmd) {
+        const initCmd = this.pendingInitCmd
+        this.pendingInitCmd = null
+        this.sendCommand(initCmd.action, initCmd.extra)
+      }
       if (this.pingTimer >= 0) clearInterval(this.pingTimer)
       this.pingTimer = setInterval(() => {
         if (this.ws === ws && this.connected) {
@@ -576,6 +589,7 @@ export class HarmonySyncClient {
   disconnect(): void {
     this.intentionalClose = true
     this.connected = false
+    this.pendingInitCmd = null
     if (this.pingTimer >= 0) { clearInterval(this.pingTimer); this.pingTimer = -1 }
     if (this.reconnectTimer >= 0) { clearTimeout(this.reconnectTimer); this.reconnectTimer = -1 }
     if (this.ws) {

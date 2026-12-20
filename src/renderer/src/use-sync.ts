@@ -4,6 +4,7 @@ import {
   emptySyncStatus,
   estimateRoomPositionMs,
   type SyncCommand,
+  type SyncDiscoveredHost,
   type SyncHostStartOptions,
   type SyncJoinOptions,
   type SyncPlayMode,
@@ -148,7 +149,14 @@ export function useSync(player: Player, notify: (message: string) => void) {
           break
         case 'playTracks':
           if (Array.isArray(cmd.tracks) && cmd.tracks.length > 0) {
-            p.playList(cmd.tracks.map(syncToTrack), cmd.index ?? 0, [], `来自 ${peer.name}`)
+            const resumeSec = typeof cmd.positionMs === 'number' && Number.isFinite(cmd.positionMs) && cmd.positionMs > 0
+              ? cmd.positionMs / 1000
+              : 0
+            if (cmd.mode) {
+              if (p.heartbeat) p.exitHeartbeat()
+              p.changeMode(cmd.mode)
+            }
+            p.playList(cmd.tracks.map(syncToTrack), cmd.index ?? 0, [], `来自 ${peer.name}`, resumeSec)
           }
           break
         case 'enqueue':
@@ -284,10 +292,10 @@ export function useSync(player: Player, notify: (message: string) => void) {
     return next
   }, [])
 
-  const stop = useCallback(async () => {
-    const next = await window.music.syncStop()
+  const stop = useCallback(async (keepHost = true) => {
+    const next = await window.music.syncStop(keepHost)
     setStatus(next)
-    notifyRef.current('已断开多端协同')
+    notifyRef.current(keepHost ? '已断开远端协同' : '已关闭本机协同发现')
     return next
   }, [])
 
@@ -305,13 +313,61 @@ export function useSync(player: Player, notify: (message: string) => void) {
     return next
   }, [])
 
+  const switchToDevice = useCallback(async (host: SyncDiscoveredHost, roomCodeOverride?: string) => {
+    const token = roomCodeOverride ?? host.quickToken ?? ''
+    let transferCmd: SyncCommand | undefined
+    const p = playerRef.current
+
+    if (status.role === 'client' && status.connected && status.remoteState?.track) {
+      const remote = status.remoteState
+      const remoteTrack = remote.track
+      if (remote.playing && remoteTrack) {
+        const liveMs = estimateRoomPositionMs(remote, Date.now(), status.clockOffsetMs)
+        const list = remote.queue.length > 0 ? remote.queue : [remoteTrack]
+        const idx = Math.max(0, Math.min(list.length - 1, remote.currentIndex))
+        transferCmd = {
+          action: 'playTracks',
+          tracks: list.slice(0, 60),
+          index: idx,
+          positionMs: liveMs,
+          mode: remote.playMode,
+        }
+        await window.music.syncSendCommand({ action: 'pause' }).catch(() => false)
+      }
+    } else if (p.selected && p.status === 'playing') {
+      const entries = p.queue.entries
+      const curIdx = p.queue.index
+      const windowStart = Math.max(0, curIdx - 15)
+      const slice = entries.slice(windowStart, windowStart + 60)
+      const mappedIdx = curIdx >= 0 ? Math.max(0, curIdx - windowStart) : 0
+      transferCmd = {
+        action: 'playTracks',
+        tracks: slice.map(e => trackToSync(e.track, e.track.id === p.selected?.id ? p.duration : 0)),
+        index: mappedIdx,
+        positionMs: readPlayerPosMs(p),
+        mode: p.mode as SyncPlayMode,
+      }
+      p.toggle()
+    }
+
+    const next = await window.music.syncJoin({
+      target: host.wsUrl,
+      roomCode: token,
+      listenTogether: false,
+      initialCommand: transferCmd,
+    })
+    setStatus(next)
+    notifyRef.current(transferCmd ? `正在切换到 ${host.hostName} 播放…` : `正在连接到 ${host.hostName}…`)
+    return next
+  }, [status.role, status.connected, status.remoteState, status.clockOffsetMs])
+
   const takeOverLocally = useCallback(async (pauseHost: boolean) => {
     const remote = status.remoteState
     const offset = status.clockOffsetMs
     if (pauseHost) {
       await window.music.syncSendCommand({ action: 'pause' }).catch(() => false)
     }
-    const next = await window.music.syncStop()
+    const next = await window.music.syncStop(true)
     setStatus(next)
     if (remote?.track) {
       const targetMs = estimateRoomPositionMs(remote, Date.now(), offset)
@@ -322,12 +378,9 @@ export function useSync(player: Player, notify: (message: string) => void) {
         p.seek(targetMs / 1000)
         if (p.status !== 'playing') p.toggle()
       } else {
-        p.playList(list, idx, [], `接力自 ${remote.hostName}`)
-        window.setTimeout(() => {
-          playerRef.current.seek(targetMs / 1000)
-        }, 700)
+        p.playList(list, idx, [], `接力自 ${remote.hostName}`, targetMs / 1000)
       }
-      notifyRef.current(pauseHost ? '已接力到本机继续播放' : '已退出协同，本机独立续播')
+      notifyRef.current(pauseHost ? '已切换为本机播放' : '已退出协同，本机独立续播')
     }
   }, [status.remoteState, status.clockOffsetMs])
 
@@ -412,6 +465,7 @@ export function useSync(player: Player, notify: (message: string) => void) {
     startHost,
     join,
     stop,
+    switchToDevice,
     sendCommand,
     setListenTogether,
     handoffToLocal: () => takeOverLocally(true),

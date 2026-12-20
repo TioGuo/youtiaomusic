@@ -200,7 +200,16 @@ export class SyncManager {
   private clientPingTimer: NodeJS.Timeout | null = null
   private clientReconnectTimer: NodeJS.Timeout | null = null
   private clientReconnectAttempt = 0
-  private clientJoinOpts: { wsUrl: string; token: string; clientName: string } | null = null
+  private clientJoinOpts: { wsUrl: string; token: string; clientName: string; initialCommand?: SyncCommand } | null = null
+  private localHostInfo: {
+    hostName: string
+    hostUrl: string
+    relayUrl: string
+    roomCode: string
+    shareLink: string
+    shareQr: string
+    allowLanQuickJoin: boolean
+  } | null = null
   private hasClockSample = false
   private relayPeers = new Map<string, SyncPeer>()
 
@@ -320,7 +329,7 @@ export class SyncManager {
   }
 
   async startHost(options: SyncHostStartOptions = {}): Promise<SyncStatus> {
-    this.stopSession()
+    this.stopHostOnly()
     const hostName = (options.hostName || os.hostname() || '桌面端').slice(0, 32)
     const roomCode = normalizeSyncRoomCode(options.roomCode || '') || generateSyncRoomCode()
     const relayUrl = (options.relayUrl || '').trim()
@@ -362,10 +371,7 @@ export class SyncManager {
     const shareBase = relayUrl ? (parseSyncTarget(relayUrl, roomCode)?.wsUrl ?? hostUrl) : hostUrl
     const shareLink = formatSyncShareLink(shareBase, roomCode, hostName)
     const shareQr = await buildQrDataUrl(shareLink)
-    this.status = {
-      ...emptySyncStatus(),
-      role: 'host',
-      connected: true,
+    this.localHostInfo = {
       hostName,
       hostUrl,
       relayUrl,
@@ -373,7 +379,30 @@ export class SyncManager {
       shareLink,
       shareQr,
       allowLanQuickJoin,
-      discovered: this.status.discovered,
+    }
+    if (this.status.role !== 'client') {
+      this.status = {
+        ...emptySyncStatus(),
+        role: 'host',
+        connected: true,
+        localHostReady: true,
+        hostName,
+        hostUrl,
+        relayUrl,
+        roomCode,
+        shareLink,
+        shareQr,
+        allowLanQuickJoin,
+        discovered: this.status.discovered,
+      }
+    } else {
+      this.status = {
+        ...this.status,
+        localHostReady: true,
+        shareLink,
+        shareQr,
+        allowLanQuickJoin,
+      }
     }
     this.startBeacon(lan.ip, boundPort, hostName, lan.broadcasts, allowLanQuickJoin ? roomCode : '')
     if (relayUrl) {
@@ -488,6 +517,9 @@ export class SyncManager {
       sendWsText(client, JSON.stringify({ type: 'pong', clientSentMs, serverNowMs: Date.now() }))
     } else if (type === 'cmd' && typeof msg.action === 'string') {
       const cmd = msg as unknown as SyncCommand
+      if (this.status.role === 'client' && (cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')) {
+        this.stopClientOnly()
+      }
       this.onCommand(cmd, client.peer)
     }
   }
@@ -575,7 +607,11 @@ export class SyncManager {
             this.sendViaRelay(JSON.stringify({ type: 'pong', clientSentMs: msg.clientSentMs, serverNowMs: Date.now() }))
           } else if (msg.type === 'cmd' && typeof msg.action === 'string') {
             const peer: SyncPeer = { id: 'relay', name: '远程设备', platform: 'harmony', listenTogether: false, rttMs: 0 }
-            this.onCommand(msg as unknown as SyncCommand, peer)
+            const cmd = msg as unknown as SyncCommand
+            if (this.status.role === 'client' && (cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')) {
+              this.stopClientOnly()
+            }
+            this.onCommand(cmd, peer)
           }
         } catch { /* ignore */ }
       })
@@ -616,24 +652,34 @@ export class SyncManager {
   }
 
   joinRoom(options: SyncJoinOptions): SyncStatus {
-    this.stopSession()
+    this.stopClientOnly()
     const parsed = parseSyncTarget(options.target, options.roomCode || '')
     if (!parsed) {
-      this.status = { ...this.status, role: 'off', error: '协同地址格式无效，请输入局域网 IP 或配对口令' }
+      this.status = { ...this.status, error: '协同地址格式无效，请输入局域网 IP 或配对口令' }
       this.emitStatus()
       return this.getStatus()
     }
     const clientName = (options.clientName || os.hostname() || '桌面端').slice(0, 32)
-    this.clientJoinOpts = { wsUrl: parsed.wsUrl, token: parsed.token, clientName }
+    this.clientJoinOpts = {
+      wsUrl: parsed.wsUrl,
+      token: parsed.token,
+      clientName,
+      initialCommand: options.initialCommand,
+    }
     this.clientReconnectAttempt = 0
     this.hasClockSample = false
+    const hostMeta = this.localHostInfo
     this.status = {
       ...emptySyncStatus(),
       role: 'client',
       connecting: true,
       connected: false,
+      localHostReady: hostMeta !== null && this.server !== null,
       hostUrl: parsed.wsUrl,
       roomCode: parsed.token,
+      shareLink: hostMeta?.shareLink ?? '',
+      shareQr: hostMeta?.shareQr ?? '',
+      allowLanQuickJoin: hostMeta?.allowLanQuickJoin ?? true,
       listenTogether: options.listenTogether === true,
       discovered: this.status.discovered,
     }
@@ -667,6 +713,11 @@ export class SyncManager {
         listenTogether: this.status.listenTogether,
       }))
       ws.send(JSON.stringify({ type: 'ping', clientSentMs: Date.now() }))
+      if (opts.initialCommand) {
+        const initCmd = opts.initialCommand
+        opts.initialCommand = undefined
+        ws.send(JSON.stringify({ type: 'cmd', ...initCmd }))
+      }
       if (this.clientPingTimer) clearInterval(this.clientPingTimer)
       this.clientPingTimer = setInterval(() => {
         if (this.clientWs === ws && ws.readyState === WebSocket.OPEN) {
@@ -769,7 +820,38 @@ export class SyncManager {
     return this.getStatus()
   }
 
-  stopSession(): SyncStatus {
+  private stopClientOnly() {
+    if (this.clientReconnectTimer) { clearTimeout(this.clientReconnectTimer); this.clientReconnectTimer = null }
+    if (this.clientPingTimer) { clearInterval(this.clientPingTimer); this.clientPingTimer = null }
+    if (this.clientWs) {
+      const ws = this.clientWs
+      this.clientWs = null
+      try { ws.close() } catch { /* ignore */ }
+    }
+    this.clientJoinOpts = null
+    this.hasClockSample = false
+    const hostMeta = this.localHostInfo
+    if (hostMeta && this.server) {
+      this.status = {
+        ...emptySyncStatus(),
+        role: 'host',
+        connected: true,
+        localHostReady: true,
+        hostName: hostMeta.hostName,
+        hostUrl: hostMeta.hostUrl,
+        relayUrl: hostMeta.relayUrl,
+        roomCode: hostMeta.roomCode,
+        shareLink: hostMeta.shareLink,
+        shareQr: hostMeta.shareQr,
+        allowLanQuickJoin: hostMeta.allowLanQuickJoin,
+        discovered: this.status.discovered,
+      }
+    } else {
+      this.status = { ...emptySyncStatus(), discovered: this.status.discovered }
+    }
+  }
+
+  private stopHostOnly() {
     if (this.beaconTimer) { clearInterval(this.beaconTimer); this.beaconTimer = null }
     this.sendBeaconFn = null
     if (this.beaconSocket) { try { this.beaconSocket.close() } catch { /* ignore */ } this.beaconSocket = null }
@@ -783,16 +865,17 @@ export class SyncManager {
       this.server = null
       try { s.close() } catch { /* ignore */ }
     }
-    if (this.clientReconnectTimer) { clearTimeout(this.clientReconnectTimer); this.clientReconnectTimer = null }
-    if (this.clientPingTimer) { clearInterval(this.clientPingTimer); this.clientPingTimer = null }
-    if (this.clientWs) {
-      const ws = this.clientWs
-      this.clientWs = null
-      try { ws.close() } catch { /* ignore */ }
+    this.localHostInfo = null
+  }
+
+  stopSession(keepHost = false): SyncStatus {
+    if (keepHost) {
+      this.stopClientOnly()
+      this.emitStatus()
+      return this.getStatus()
     }
-    this.clientJoinOpts = null
-    this.hasClockSample = false
-    this.status = { ...emptySyncStatus(), discovered: this.status.discovered }
+    this.stopHostOnly()
+    this.stopClientOnly()
     this.emitStatus()
     return this.getStatus()
   }

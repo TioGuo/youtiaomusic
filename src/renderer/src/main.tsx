@@ -160,7 +160,7 @@ function App() {
   return <div className={viewClass} style={themeStyle}>
     <WindowTitleBar account={account} openAccount={openLogin}
       openSync={() => setSyncOpen(true)} syncOpen={syncOpen}
-      syncActive={sync.status.role !== 'off' && sync.status.connected}
+      syncActive={(sync.status.role === 'client' && sync.status.connected) || sync.status.peers.length > 0}
       syncPeers={sync.status.peers.length}
       openSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen}>
       <div className="navigation-tools">
@@ -228,6 +228,9 @@ function App() {
       <LyricsView player={player} close={closeLyrics} openArtist={openArtist} />
     </>}
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist}
+      openDevices={() => setSyncOpen(true)}
+      activeDeviceName={sync.status.role === 'client' && sync.status.connected ? (sync.status.hostName || '其他设备') : undefined}
+      syncOpen={syncOpen}
       songActions={<>
         <LikeSongButton track={player.selected} likes={likes} />
         {player.selected && <SaveSongButton key={accountId + ':' + libraryRevision} track={player.selected} signedIn={!!accountId}
