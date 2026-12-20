@@ -3,10 +3,71 @@ import SwiftUI
 struct HomeTab: View {
   @ObservedObject var model: Player
   let bottomPad: CGFloat
+  var isLandscapePhone: Bool = false
 
   var body: some View {
     ScrollView(showsIndicators: false) {
-      VStack(alignment: .leading, spacing: 24) {
+      VStack(alignment: .leading, spacing: isLandscapePhone ? 14 : 24) {
+        if isLandscapePhone {
+          HStack(spacing: 14) {
+            Text(greeting())
+              .font(.title2.bold())
+              .foregroundStyle(Color.adaptiveInk)
+
+            HStack(spacing: 10) {
+              Image(systemName: "magnifyingglass").foregroundStyle(AppTheme.textMuted)
+              TextField("搜索歌曲、歌手或歌单", text: $model.query)
+                .font(.subheadline)
+                .foregroundStyle(Color.adaptiveInk)
+                .submitLabel(.search)
+                .onSubmit { model.runSearch() }
+                .onChange(of: model.query) { _, val in
+                  if val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    model.songResults = []
+                    model.artistResults = []
+                    model.playlistResults = []
+                    model.searchMessage = ""
+                  }
+                }
+              RecognitionButton(model: model)
+              if !model.query.isEmpty {
+                Button { model.clearSearch() } label: {
+                  Image(systemName: "xmark.circle.fill").foregroundStyle(AppTheme.textFaint)
+                }
+              }
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: 420)
+            .frame(height: 38)
+            .background(Color.adaptiveInk.opacity(0.09), in: Capsule())
+
+            Spacer(minLength: 0)
+
+            if model.account != nil {
+              Button { model.settingsOpen = true } label: {
+                if let avatar = model.account?.avatar {
+                  AsyncImage(url: avatar) { img in img.resizable().scaledToFill() } placeholder: { Color.adaptiveInk.opacity(0.12) }
+                    .frame(width: 34, height: 34)
+                    .clipShape(Circle())
+                } else {
+                  Image(systemName: "gearshape")
+                    .foregroundStyle(Color.adaptiveInk)
+                    .frame(width: 34, height: 34)
+                    .background(Color.adaptiveInk.opacity(0.12), in: Circle())
+                }
+              }
+            } else {
+              Button("登录") { model.openQrLogin() }
+                .font(.footnote.bold())
+                .foregroundStyle(AppTheme.onAccent)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(model.palette.accent, in: Capsule())
+            }
+          }
+          .padding(.horizontal, 20)
+          .padding(.top, 8)
+        } else {
         HStack(spacing: 12) {
           Text(greeting())
             .font(.title.bold())
@@ -64,6 +125,7 @@ struct HomeTab: View {
         .frame(height: 42)
         .background(Color.adaptiveInk.opacity(0.09), in: Capsule())
         .padding(.horizontal, 20)
+        }
 
         if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           VStack(alignment: .leading, spacing: 12) {
@@ -190,15 +252,15 @@ struct HomeTab: View {
           .padding(.vertical, 36)
         } else {
           if !model.recommendedPlaylists.isEmpty {
-            PlaylistShelf(title: "推荐歌单", items: model.recommendedPlaylists) { model.openPlaylist($0) }
+            PlaylistShelf(title: "推荐歌单", items: model.recommendedPlaylists, compact: isLandscapePhone) { model.openPlaylist($0) }
           }
           if !model.topCharts.isEmpty {
-            PlaylistShelf(title: "热门榜单", items: model.topCharts) { model.openPlaylist($0) }
+            PlaylistShelf(title: "热门榜单", items: model.topCharts, compact: isLandscapePhone) { model.openPlaylist($0) }
           }
           if !model.newSongs.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
               HStack {
-                Text("新歌推荐").font(.title3.bold()).foregroundStyle(Color.adaptiveInk)
+                Text("新歌推荐").font(isLandscapePhone ? .headline.bold() : .title3.bold()).foregroundStyle(Color.adaptiveInk)
                 Spacer()
                 Button("播放全部") { model.playFromList(model.newSongs, startIndex: 0) }
                   .font(.footnote.weight(.medium))
@@ -206,12 +268,21 @@ struct HomeTab: View {
               }
               .padding(.horizontal, 20)
 
-              VStack(spacing: 2) {
-                ForEach(Array(model.newSongs.prefix(8).enumerated()), id: \.element.id) { idx, song in
-                  TrackRow(song: song, index: idx, list: model.newSongs, showIndex: false, model: model)
+              if isLandscapePhone {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 4) {
+                  ForEach(Array(model.newSongs.prefix(8).enumerated()), id: \.element.id) { idx, song in
+                    TrackRow(song: song, index: idx, list: model.newSongs, showIndex: false, model: model)
+                  }
                 }
+                .padding(.horizontal, 10)
+              } else {
+                VStack(spacing: 2) {
+                  ForEach(Array(model.newSongs.prefix(8).enumerated()), id: \.element.id) { idx, song in
+                    TrackRow(song: song, index: idx, list: model.newSongs, showIndex: false, model: model)
+                  }
+                }
+                .padding(.horizontal, 10)
               }
-              .padding(.horizontal, 10)
             }
           }
         }
@@ -225,23 +296,25 @@ struct HomeTab: View {
 struct PlaylistShelf: View {
   let title: String
   let items: [PlaylistSummary]
+  var compact: Bool = false
   let onTap: (PlaylistSummary) -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text(title).font(.title3.bold()).foregroundStyle(Color.adaptiveInk).padding(.horizontal, 20)
+    let cardSize: CGFloat = compact ? 116 : 142
+    VStack(alignment: .leading, spacing: compact ? 10 : 12) {
+      Text(title).font(compact ? .headline.bold() : .title3.bold()).foregroundStyle(Color.adaptiveInk).padding(.horizontal, 20)
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 14) {
+        HStack(spacing: compact ? 12 : 14) {
           ForEach(items) { pl in
             Button { onTap(pl) } label: {
-              VStack(alignment: .leading, spacing: 8) {
-                CoverImage(url: pl.cover, size: 142, radius: 14)
+              VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+                CoverImage(url: pl.cover, size: cardSize, radius: compact ? 12 : 14)
                 Text(pl.name)
-                  .font(.footnote.weight(.medium))
+                  .font(compact ? .caption.weight(.medium) : .footnote.weight(.medium))
                   .foregroundStyle(AppTheme.textBody)
                   .lineLimit(2)
                   .multilineTextAlignment(.leading)
-                  .frame(width: 142, alignment: .leading)
+                  .frame(width: cardSize, alignment: .leading)
               }
             }
           }

@@ -39,6 +39,9 @@ export struct HomeTabView {
   @Prop likedIds: number[] = []
   @Prop downloadIds: number[] = []
   @Prop safeTop: number = 38
+  @Prop safeLeft: number = 0
+  @Prop safeRight: number = 0
+  @Prop isLandscapePhone: boolean = false
   @Prop bottomPad: number = 140
   @Prop accent: string = '#FF9EAE'
   @Prop colors: ThemeColors = DARK_THEME_COLORS
@@ -61,6 +64,98 @@ export struct HomeTabView {
   onEnqueue: (song: Song) => void = () => {}
   onToggleLike: (song: Song) => void = () => {}
 
+  private hLeft(): number {
+    return this.isLandscapePhone ? Math.max(20, this.safeLeft + 10) : 20
+  }
+
+  private hRight(): number {
+    return this.isLandscapePhone ? Math.max(20, this.safeRight + 10) : 20
+  }
+
+  private evenIndexes(count: number): number[] {
+    const out: number[] = []
+    for (let i = 0; i < count; i += 2) out.push(i)
+    return out
+  }
+
+  @Builder
+  private accountAction() {
+    if (this.account) {
+      if (this.account.avatar) {
+        Image(this.account.avatar)
+          .width(34)
+          .height(34)
+          .borderRadius(17)
+          .objectFit(ImageFit.Cover)
+          .onClick(() => { this.onOpenSettings() })
+      } else {
+        Column() {
+          SymbolGlyph($r('sys.symbol.gearshape'))
+            .fontSize(18)
+            .fontColor([this.colors.textBody])
+        }
+        .width(34)
+        .height(34)
+        .borderRadius(17)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(this.colors.surfaceCard)
+        .onClick(() => { this.onOpenSettings() })
+      }
+    } else {
+      Text('登录')
+        .fontSize(13)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.colors.onAccent)
+        .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+        .borderRadius(16)
+        .backgroundColor(this.accent)
+        .onClick(() => { this.onOpenLogin() })
+    }
+  }
+
+  @Builder
+  private searchBar(compact: boolean) {
+    Row({ space: 10 }) {
+      SymbolGlyph($r('sys.symbol.magnifyingglass'))
+        .fontSize(compact ? 16 : 17)
+        .fontColor([this.colors.textMuted])
+      TextInput({ text: this.query, placeholder: '搜索歌曲、歌手或歌单' })
+        .placeholderColor(this.colors.textFaint)
+        .fontColor(this.colors.textPrimary)
+        .fontSize(compact ? 13 : 14)
+        .caretColor(this.accent)
+        .backgroundColor(Color.Transparent)
+        .layoutWeight(1)
+        .height(compact ? 36 : 40)
+        .padding(0)
+        .enterKeyType(EnterKeyType.Search)
+        .onChange((val: string) => { this.onQueryChange(val) })
+        .onSubmit(() => { this.onRunSearch() })
+      Column() {
+        SymbolGlyph($r('sys.symbol.waveform'))
+          .fontSize(compact ? 16 : 17)
+          .fontColor([this.recognizeOpen ? this.colors.onAccent : this.accent])
+      }
+      .width(28)
+      .height(28)
+      .borderRadius(14)
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor(this.recognizeOpen ? this.accent : Color.Transparent)
+      .onClick(() => { this.onToggleRecognize() })
+      if (this.query.length > 0) {
+        SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
+          .fontSize(16)
+          .fontColor([this.colors.textFaint])
+          .onClick(() => { this.onClearSearch() })
+      }
+    }
+    .width('100%')
+    .height(compact ? 38 : 42)
+    .padding({ left: 14, right: 10 })
+    .borderRadius(compact ? 19 : 21)
+    .backgroundColor(this.colors.surfaceSubtle)
+  }
+
   @Builder
   private searchKindChip(label: string, kind: SearchKind) {
     Text(label)
@@ -75,92 +170,46 @@ export struct HomeTabView {
 
   build() {
     Scroll() {
-      Column({ space: 20 }) {
-        Row({ space: 12 }) {
-          Text(this.greeting)
-            .fontSize(28)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors.textPrimary)
-            .layoutWeight(1)
-
-          if (this.account) {
-            if (this.account.avatar) {
-              Image(this.account.avatar)
-                .width(34)
-                .height(34)
-                .borderRadius(17)
-                .objectFit(ImageFit.Cover)
-                .onClick(() => { this.onOpenSettings() })
-            } else {
-              Column() {
-                SymbolGlyph($r('sys.symbol.gearshape'))
-                  .fontSize(18)
-                  .fontColor([this.colors.textBody])
-              }
-              .width(34)
-              .height(34)
-              .borderRadius(17)
-              .justifyContent(FlexAlign.Center)
-              .backgroundColor(this.colors.surfaceCard)
-              .onClick(() => { this.onOpenSettings() })
-            }
-          } else {
-            Text('登录')
-              .fontSize(13)
+      Column({ space: this.isLandscapePhone ? 14 : 20 }) {
+        if (this.isLandscapePhone) {
+          Row({ space: 14 }) {
+            Text(this.greeting)
+              .fontSize(22)
               .fontWeight(FontWeight.Bold)
-              .fontColor(this.colors.onAccent)
-              .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-              .borderRadius(16)
-              .backgroundColor(this.accent)
-              .onClick(() => { this.onOpenLogin() })
-          }
-        }
-        .width('100%')
-        .padding({ left: 20, right: 20, top: this.safeTop + 14 })
-
-        Column() {
-          Row({ space: 10 }) {
-            SymbolGlyph($r('sys.symbol.magnifyingglass'))
-              .fontSize(17)
-              .fontColor([this.colors.textMuted])
-            TextInput({ text: this.query, placeholder: '搜索歌曲、歌手或歌单' })
-              .placeholderColor(this.colors.textFaint)
               .fontColor(this.colors.textPrimary)
-              .fontSize(14)
-              .caretColor(this.accent)
-              .backgroundColor(Color.Transparent)
-              .layoutWeight(1)
-              .height(40)
-              .padding(0)
-              .enterKeyType(EnterKeyType.Search)
-              .onChange((val: string) => { this.onQueryChange(val) })
-              .onSubmit(() => { this.onRunSearch() })
+
             Column() {
-              SymbolGlyph($r('sys.symbol.waveform'))
-                .fontSize(17)
-                .fontColor([this.recognizeOpen ? this.colors.onAccent : this.accent])
+              this.searchBar(true)
             }
-            .width(30)
-            .height(30)
-            .borderRadius(15)
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.recognizeOpen ? this.accent : Color.Transparent)
-            .onClick(() => { this.onToggleRecognize() })
-            if (this.query.length > 0) {
-              SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
-                .fontSize(17)
-                .fontColor([this.colors.textFaint])
-                .onClick(() => { this.onClearSearch() })
-            }
+            .layoutWeight(1)
+            .constraintSize({ maxWidth: 420 })
+
+            Blank()
+
+            this.accountAction()
           }
           .width('100%')
-          .height(42)
-          .padding({ left: 14, right: 10 })
-          .borderRadius(21)
-          .backgroundColor(this.colors.surfaceSubtle)
+          .alignItems(VerticalAlign.Center)
+          .padding({ left: this.hLeft(), right: this.hRight(), top: Math.max(10, this.safeTop > 0 ? 8 : 10) })
+        } else {
+          Row({ space: 12 }) {
+            Text(this.greeting)
+              .fontSize(28)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.textPrimary)
+              .layoutWeight(1)
+
+            this.accountAction()
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: this.safeTop + 14 })
+
+          Column() {
+            this.searchBar(false)
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20 })
         }
-        .width('100%')
-        .padding({ left: 20, right: 20 })
 
         if (this.query.trim().length > 0) {
           Column({ space: 12 }) {
@@ -170,7 +219,7 @@ export struct HomeTabView {
               this.searchKindChip('歌单', 'playlists')
             }
             .width('100%')
-            .padding({ left: 20, right: 20 })
+            .padding({ left: this.hLeft(), right: this.hRight() })
 
             if (this.searching) {
               Column({ space: 10 }) {
@@ -187,24 +236,69 @@ export struct HomeTabView {
                 .textAlign(TextAlign.Center)
                 .padding({ top: 32, bottom: 32 })
             } else if (this.searchKind === 'tracks' && this.songResults.length > 0) {
-              Column({ space: 2 }) {
-                ForEach(this.songResults, (song: Song, idx: number) => {
-                  TrackRowView({
-                    song: song,
-                    index: idx,
-                    showIndex: false,
-                    active: this.currentSongId === song.id,
-                    liked: this.likedIds.indexOf(song.id) >= 0,
-                    downloaded: this.downloadIds.indexOf(song.id) >= 0,
-                    accent: this.accent,
-                    colors: this.colors,
-                    onPlay: () => { this.onPlayList(this.songResults, idx, false) },
-                    onEnqueue: () => { this.onEnqueue(song) },
-                    onToggleLike: () => { this.onToggleLike(song) }
-                  })
-                }, (song: Song) => 'hs-' + song.id)
+              if (this.isLandscapePhone) {
+                Column({ space: 4 }) {
+                  ForEach(this.evenIndexes(this.songResults.length), (pairIdx: number) => {
+                    Row({ space: 10 }) {
+                      Column() {
+                        TrackRowView({
+                          song: this.songResults[pairIdx],
+                          index: pairIdx,
+                          showIndex: false,
+                          active: this.currentSongId === this.songResults[pairIdx].id,
+                          liked: this.likedIds.indexOf(this.songResults[pairIdx].id) >= 0,
+                          downloaded: this.downloadIds.indexOf(this.songResults[pairIdx].id) >= 0,
+                          accent: this.accent,
+                          colors: this.colors,
+                          onPlay: () => { this.onPlayList(this.songResults, pairIdx, false) },
+                          onEnqueue: () => { this.onEnqueue(this.songResults[pairIdx]) },
+                          onToggleLike: () => { this.onToggleLike(this.songResults[pairIdx]) }
+                        })
+                      }.layoutWeight(1)
+                      if (pairIdx + 1 < this.songResults.length) {
+                        Column() {
+                          TrackRowView({
+                            song: this.songResults[pairIdx + 1],
+                            index: pairIdx + 1,
+                            showIndex: false,
+                            active: this.currentSongId === this.songResults[pairIdx + 1].id,
+                            liked: this.likedIds.indexOf(this.songResults[pairIdx + 1].id) >= 0,
+                            downloaded: this.downloadIds.indexOf(this.songResults[pairIdx + 1].id) >= 0,
+                            accent: this.accent,
+                            colors: this.colors,
+                            onPlay: () => { this.onPlayList(this.songResults, pairIdx + 1, false) },
+                            onEnqueue: () => { this.onEnqueue(this.songResults[pairIdx + 1]) },
+                            onToggleLike: () => { this.onToggleLike(this.songResults[pairIdx + 1]) }
+                          })
+                        }.layoutWeight(1)
+                      } else {
+                        Column().layoutWeight(1)
+                      }
+                    }
+                    .width('100%')
+                  }, (pairIdx: number) => 'hsp-' + pairIdx + '-' + this.songResults[pairIdx].id)
+                }
+                .padding({ left: Math.max(10, this.hLeft() - 10), right: Math.max(10, this.hRight() - 10) })
+              } else {
+                Column({ space: 2 }) {
+                  ForEach(this.songResults, (song: Song, idx: number) => {
+                    TrackRowView({
+                      song: song,
+                      index: idx,
+                      showIndex: false,
+                      active: this.currentSongId === song.id,
+                      liked: this.likedIds.indexOf(song.id) >= 0,
+                      downloaded: this.downloadIds.indexOf(song.id) >= 0,
+                      accent: this.accent,
+                      colors: this.colors,
+                      onPlay: () => { this.onPlayList(this.songResults, idx, false) },
+                      onEnqueue: () => { this.onEnqueue(song) },
+                      onToggleLike: () => { this.onToggleLike(song) }
+                    })
+                  }, (song: Song) => 'hs-' + song.id)
+                }
+                .padding({ left: 10, right: 10 })
               }
-              .padding({ left: 10, right: 10 })
             } else if (this.searchKind === 'artists' && this.artistResults.length > 0) {
               Column({ space: 6 }) {
                 ForEach(this.artistResults, (artist: Artist) => {
@@ -306,11 +400,12 @@ export struct HomeTabView {
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
             }
-            .layoutWeight(1)
-            .height(62)
+            .layoutWeight(this.isLandscapePhone ? 3 : 1)
+            .height(this.isLandscapePhone ? 54 : 62)
             .padding({ left: 10, right: 12 })
             .borderRadius(16)
             .backgroundColor(this.colors.surfaceSubtle)
+            .border({ width: 0.7, color: this.colors.borderSubtle })
             .onClick(() => {
               if (this.account) {
                 this.onOpenDaily()
@@ -323,19 +418,22 @@ export struct HomeTabView {
               SymbolGlyph($r('sys.symbol.waveform_path_ecg_heart'))
                 .fontSize(20)
                 .fontColor([this.heartbeatActive ? this.colors.onAccent : this.accent])
-              Text('心动')
+              Text(this.isLandscapePhone ? '心动模式' : '心动')
                 .fontSize(14)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.heartbeatActive ? this.colors.onAccent : this.colors.textPrimary)
             }
-            .height(62)
+            .layoutWeight(this.isLandscapePhone ? 2 : 0)
+            .justifyContent(FlexAlign.Center)
+            .height(this.isLandscapePhone ? 54 : 62)
             .padding({ left: 16, right: 18 })
             .borderRadius(16)
             .backgroundColor(this.heartbeatActive ? this.accent : this.colors.surfaceSubtle)
+            .border({ width: 0.7, color: this.heartbeatActive ? Color.Transparent : this.colors.borderSubtle })
             .onClick(() => { this.onStartHeartbeat() })
           }
           .width('100%')
-          .padding({ left: 20, right: 20 })
+          .padding({ left: this.hLeft(), right: this.hRight() })
 
           if (this.homeLoading) {
             Column({ space: 12 }) {
@@ -362,6 +460,9 @@ export struct HomeTabView {
               PlaylistShelfView({
                 title: '推荐歌单',
                 items: this.recommendedPlaylists,
+                compact: this.isLandscapePhone,
+                padLeft: this.hLeft(),
+                padRight: this.hRight(),
                 colors: this.colors,
                 onOpenPlaylist: (pl: PlaylistSummary) => { this.onOpenPlaylist(pl) }
               })
@@ -371,6 +472,9 @@ export struct HomeTabView {
               PlaylistShelfView({
                 title: '热门榜单',
                 items: this.topCharts,
+                compact: this.isLandscapePhone,
+                padLeft: this.hLeft(),
+                padRight: this.hRight(),
                 colors: this.colors,
                 onOpenPlaylist: (pl: PlaylistSummary) => { this.onOpenPlaylist(pl) }
               })
@@ -380,7 +484,7 @@ export struct HomeTabView {
               Column({ space: 10 }) {
                 Row() {
                   Text('新歌推荐')
-                    .fontSize(19)
+                    .fontSize(this.isLandscapePhone ? 17 : 19)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.colors.textPrimary)
                     .layoutWeight(1)
@@ -391,26 +495,71 @@ export struct HomeTabView {
                     .onClick(() => { this.onPlayList(this.newSongs, 0, false) })
                 }
                 .width('100%')
-                .padding({ left: 20, right: 20 })
+                .padding({ left: this.hLeft(), right: this.hRight() })
 
-                Column({ space: 2 }) {
-                  ForEach(this.newSongs.slice(0, 8), (song: Song, idx: number) => {
-                    TrackRowView({
-                      song: song,
-                      index: idx,
-                      showIndex: false,
-                      active: this.currentSongId === song.id,
-                      liked: this.likedIds.indexOf(song.id) >= 0,
-                      downloaded: this.downloadIds.indexOf(song.id) >= 0,
-                      accent: this.accent,
-                      colors: this.colors,
-                      onPlay: () => { this.onPlayList(this.newSongs, idx, false) },
-                      onEnqueue: () => { this.onEnqueue(song) },
-                      onToggleLike: () => { this.onToggleLike(song) }
-                    })
-                  }, (song: Song) => 'new-' + song.id)
+                if (this.isLandscapePhone) {
+                  Column({ space: 4 }) {
+                    ForEach(this.evenIndexes(Math.min(8, this.newSongs.length)), (pairIdx: number) => {
+                      Row({ space: 10 }) {
+                        Column() {
+                          TrackRowView({
+                            song: this.newSongs[pairIdx],
+                            index: pairIdx,
+                            showIndex: false,
+                            active: this.currentSongId === this.newSongs[pairIdx].id,
+                            liked: this.likedIds.indexOf(this.newSongs[pairIdx].id) >= 0,
+                            downloaded: this.downloadIds.indexOf(this.newSongs[pairIdx].id) >= 0,
+                            accent: this.accent,
+                            colors: this.colors,
+                            onPlay: () => { this.onPlayList(this.newSongs, pairIdx, false) },
+                            onEnqueue: () => { this.onEnqueue(this.newSongs[pairIdx]) },
+                            onToggleLike: () => { this.onToggleLike(this.newSongs[pairIdx]) }
+                          })
+                        }.layoutWeight(1)
+                        if (pairIdx + 1 < Math.min(8, this.newSongs.length)) {
+                          Column() {
+                            TrackRowView({
+                              song: this.newSongs[pairIdx + 1],
+                              index: pairIdx + 1,
+                              showIndex: false,
+                              active: this.currentSongId === this.newSongs[pairIdx + 1].id,
+                              liked: this.likedIds.indexOf(this.newSongs[pairIdx + 1].id) >= 0,
+                              downloaded: this.downloadIds.indexOf(this.newSongs[pairIdx + 1].id) >= 0,
+                              accent: this.accent,
+                              colors: this.colors,
+                              onPlay: () => { this.onPlayList(this.newSongs, pairIdx + 1, false) },
+                              onEnqueue: () => { this.onEnqueue(this.newSongs[pairIdx + 1]) },
+                              onToggleLike: () => { this.onToggleLike(this.newSongs[pairIdx + 1]) }
+                            })
+                          }.layoutWeight(1)
+                        } else {
+                          Column().layoutWeight(1)
+                        }
+                      }
+                      .width('100%')
+                    }, (pairIdx: number) => 'newp-' + pairIdx + '-' + this.newSongs[pairIdx].id)
+                  }
+                  .padding({ left: Math.max(10, this.hLeft() - 10), right: Math.max(10, this.hRight() - 10) })
+                } else {
+                  Column({ space: 2 }) {
+                    ForEach(this.newSongs.slice(0, 8), (song: Song, idx: number) => {
+                      TrackRowView({
+                        song: song,
+                        index: idx,
+                        showIndex: false,
+                        active: this.currentSongId === song.id,
+                        liked: this.likedIds.indexOf(song.id) >= 0,
+                        downloaded: this.downloadIds.indexOf(song.id) >= 0,
+                        accent: this.accent,
+                        colors: this.colors,
+                        onPlay: () => { this.onPlayList(this.newSongs, idx, false) },
+                        onEnqueue: () => { this.onEnqueue(song) },
+                        onToggleLike: () => { this.onToggleLike(song) }
+                      })
+                    }, (song: Song) => 'new-' + song.id)
+                  }
+                  .padding({ left: 10, right: 10 })
                 }
-                .padding({ left: 10, right: 10 })
               }
               .width('100%')
             }
@@ -438,6 +587,9 @@ export struct LibraryTabView {
   @Prop createdPlaylists: PlaylistSummary[] = []
   @Prop savedPlaylists: PlaylistSummary[] = []
   @Prop safeTop: number = 38
+  @Prop safeLeft: number = 0
+  @Prop safeRight: number = 0
+  @Prop isLandscapePhone: boolean = false
   @Prop bottomPad: number = 140
   @Prop accent: string = '#FF9EAE'
   @Prop colors: ThemeColors = DARK_THEME_COLORS
@@ -666,6 +818,9 @@ export struct PlaylistDetailView {
   @Prop likedIds: number[] = []
   @Prop downloadIds: number[] = []
   @Prop safeTop: number = 38
+  @Prop safeLeft: number = 0
+  @Prop safeRight: number = 0
+  @Prop isLandscapePhone: boolean = false
   @Prop bottomPad: number = 140
   @Prop accent: string = '#FF9EAE'
   @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK

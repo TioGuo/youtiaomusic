@@ -87,13 +87,87 @@ import kotlin.math.sin
 import kotlinx.coroutines.*
 
 @Composable
-internal fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomPad: androidx.compose.ui.unit.Dp) {
-  val filters = listOf("全部", "推荐歌单", "热门榜单", "新歌速递")
+internal fun HomeTab(
+  model: MusicModel,
+  accent: Color,
+  glassTint: Color,
+  bottomPad: androidx.compose.ui.unit.Dp,
+  isLandscapePhone: Boolean = false
+) {
   LazyColumn(
-    Modifier.fillMaxSize().statusBarsPadding(),
-    contentPadding = PaddingValues(top = 12.dp, bottom = bottomPad),
-    verticalArrangement = Arrangement.spacedBy(18.dp)
+    Modifier.fillMaxSize().statusBarsPadding().let { if (isLandscapePhone) it.displayCutoutPadding() else it },
+    contentPadding = PaddingValues(top = if (isLandscapePhone) 8.dp else 12.dp, bottom = bottomPad),
+    verticalArrangement = Arrangement.spacedBy(if (isLandscapePhone) 14.dp else 18.dp)
   ) {
+    if (isLandscapePhone) {
+      item {
+        Row(
+          Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+          Text(greeting(), color = appColors().textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+          Row(
+            Modifier
+              .weight(1f)
+              .widthIn(max = 420.dp)
+              .height(38.dp)
+              .clip(RoundedCornerShape(19.dp))
+              .background(appColors().surfaceSubtle)
+              .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(Icons.Rounded.Search, null, tint = appColors().textMuted, modifier = Modifier.size(17.dp))
+            Box(Modifier.weight(1f)) {
+              if (model.query.isEmpty()) Text("搜索歌曲、歌手或歌单", color = appColors().textFaint, fontSize = 13.sp)
+              BasicTextField(
+                value = model.query,
+                onValueChange = {
+                  model.query = it
+                  if (it.isBlank()) {
+                    model.songResults = emptyList()
+                    model.artistResults = emptyList()
+                    model.playlistResults = emptyList()
+                    model.searchMessage = ""
+                  }
+                },
+                singleLine = true,
+                textStyle = TextStyle(color = appColors().textPrimary, fontSize = 13.sp),
+                cursorBrush = SolidColor(accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { model.runSearch() }),
+                modifier = Modifier.fillMaxWidth()
+              )
+            }
+            RecognitionButton(model, accent)
+            if (model.query.isNotEmpty()) {
+              Icon(Icons.Rounded.Cancel, null, tint = appColors().textFaint, modifier = Modifier.size(17.dp).clickable { model.clearSearch() })
+            }
+          }
+          val currentAccount = model.account
+          if (currentAccount != null) {
+            IconButton(
+              onClick = { model.settingsOpen = true },
+              modifier = Modifier.size(34.dp).clip(CircleShape).background(appColors().surfaceCard)
+            ) {
+              val avatar = currentAccount.avatar
+              if (avatar != null) {
+                AsyncImage(avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+              } else {
+                Icon(Icons.Rounded.Settings, null, tint = appColors().textPrimary, modifier = Modifier.size(18.dp))
+              }
+            }
+          } else {
+            Box(
+              Modifier.clip(RoundedCornerShape(16.dp)).background(accent).clickable { model.openQrLogin() }.padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+              Text("登录", color = appColors().onAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+    } else {
     item {
       Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -163,6 +237,7 @@ internal fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomP
           Icon(Icons.Rounded.Cancel, null, tint = appColors().textFaint, modifier = Modifier.size(18.dp).clickable { model.clearSearch() })
         }
       }
+    }
     }
 
     if (model.query.isNotBlank()) {
@@ -300,21 +375,38 @@ internal fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomP
       }
     } else {
       if (model.recommendedPlaylists.isNotEmpty()) {
-        item { PlaylistShelf("推荐歌单", model.recommendedPlaylists, model::openPlaylist) }
+        item { PlaylistShelf("推荐歌单", model.recommendedPlaylists, model::openPlaylist, compact = isLandscapePhone) }
       }
       if (model.topCharts.isNotEmpty()) {
-        item { PlaylistShelf("热门榜单", model.topCharts, model::openPlaylist) }
+        item { PlaylistShelf("热门榜单", model.topCharts, model::openPlaylist, compact = isLandscapePhone) }
       }
       if (model.newSongs.isNotEmpty()) {
         item {
           Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("新歌推荐", color = appColors().textPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("新歌推荐", color = appColors().textPrimary, fontSize = if (isLandscapePhone) 17.sp else 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text("播放全部", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { model.playFromList(model.newSongs, 0) })
           }
         }
-        itemsIndexed(model.newSongs.take(8), key = { _, s -> "new-${s.id}" }) { idx, song ->
-          Box(Modifier.padding(horizontal = 10.dp)) {
-            TrackRow(song, idx, model.newSongs, showIndex = false, model = model, accent = accent)
+        val topNew = model.newSongs.take(8)
+        if (isLandscapePhone) {
+          val pairs = topNew.chunked(2)
+          itemsIndexed(pairs, key = { idx, p -> "newp-$idx-${p.first().id}" }) { rowIdx, pair ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              Box(Modifier.weight(1f)) {
+                TrackRow(pair[0], rowIdx * 2, model.newSongs, showIndex = false, model = model, accent = accent)
+              }
+              Box(Modifier.weight(1f)) {
+                if (pair.size > 1) {
+                  TrackRow(pair[1], rowIdx * 2 + 1, model.newSongs, showIndex = false, model = model, accent = accent)
+                }
+              }
+            }
+          }
+        } else {
+          itemsIndexed(topNew, key = { _, s -> "new-${s.id}" }) { idx, song ->
+            Box(Modifier.padding(horizontal = 10.dp)) {
+              TrackRow(song, idx, model.newSongs, showIndex = false, model = model, accent = accent)
+            }
           }
         }
       }
@@ -324,19 +416,20 @@ internal fun HomeTab(model: MusicModel, accent: Color, glassTint: Color, bottomP
 }
 
 @Composable
-internal fun PlaylistShelf(title: String, items: List<PlaylistSummary>, onClick: (PlaylistSummary) -> Unit) {
-  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Text(title, color = appColors().textPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
-    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+internal fun PlaylistShelf(title: String, items: List<PlaylistSummary>, onClick: (PlaylistSummary) -> Unit, compact: Boolean = false) {
+  val cardSize = if (compact) 116.dp else 142.dp
+  Column(verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)) {
+    Text(title, color = appColors().textPrimary, fontSize = if (compact) 17.sp else 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
+    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 14.dp)) {
       items(items, key = { it.id }) { pl ->
-        Column(Modifier.width(142.dp).clickable { onClick(pl) }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.width(cardSize).clickable { onClick(pl) }, verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
           AsyncImage(
             pl.cover,
             null,
-            Modifier.size(142.dp).clip(RoundedCornerShape(14.dp)).background(appColors().surfaceSolid),
+            Modifier.size(cardSize).clip(RoundedCornerShape(if (compact) 12.dp else 14.dp)).background(appColors().surfaceSolid),
             contentScale = ContentScale.Crop
           )
-          Text(pl.name, color = appColors().textBody, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(pl.name, color = appColors().textBody, fontSize = if (compact) 12.sp else 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
       }
     }

@@ -124,43 +124,46 @@ export struct TrackRowView {
 export struct PlaylistShelfView {
   @Prop title: string = ''
   @Prop items: PlaylistSummary[] = []
+  @Prop compact: boolean = false
+  @Prop padLeft: number = 20
+  @Prop padRight: number = 20
   @Prop colors: ThemeColors = DARK_THEME_COLORS
   onOpenPlaylist: (pl: PlaylistSummary) => void = () => {}
 
   build() {
-    Column({ space: 12 }) {
+    Column({ space: this.compact ? 10 : 12 }) {
       Text(this.title)
-        .fontSize(19)
+        .fontSize(this.compact ? 17 : 19)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.colors.textPrimary)
         .width('100%')
-        .padding({ left: 20, right: 20 })
+        .padding({ left: this.padLeft, right: this.padRight })
 
       Scroll() {
-        Row({ space: 14 }) {
+        Row({ space: this.compact ? 12 : 14 }) {
           ForEach(this.items, (item: PlaylistSummary) => {
-            Column({ space: 8 }) {
+            Column({ space: this.compact ? 6 : 8 }) {
               Image(item.cover)
-                .width(142)
-                .height(142)
-                .borderRadius(14)
+                .width(this.compact ? 116 : 142)
+                .height(this.compact ? 116 : 142)
+                .borderRadius(this.compact ? 12 : 14)
                 .objectFit(ImageFit.Cover)
                 .backgroundColor(this.colors.surfaceSolid)
 
               Text(item.name)
-                .fontSize(13)
+                .fontSize(this.compact ? 12 : 13)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.colors.textBody)
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .lineHeight(18)
-                .width(142)
+                .lineHeight(this.compact ? 16 : 18)
+                .width(this.compact ? 116 : 142)
             }
             .alignItems(HorizontalAlign.Start)
             .onClick(() => { this.onOpenPlaylist(item) })
           }, (item: PlaylistSummary) => String(item.id))
         }
-        .padding({ left: 20, right: 20 })
+        .padding({ left: this.padLeft, right: this.padRight })
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)

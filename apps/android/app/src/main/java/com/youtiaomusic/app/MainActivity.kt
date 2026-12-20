@@ -188,7 +188,7 @@ fun YoutiaoApp(model: MusicModel = viewModel()) {
           }
         }
       } else {
-        MainBrowser(model, accent, glowTop, glowMid, glassTint, dockTint, wide = false)
+        MainBrowser(model, accent, glowTop, glowMid, glassTint, dockTint, wide = false, isLandscapePhone = isLandscapePhone)
         if (model.expanded) {
           NowPlayingStage(model, accent, glowTop, glowMid, glassTint, dockTint, isSplitPane = false, isLandscapePhone = isLandscapePhone)
         }
@@ -229,7 +229,8 @@ private fun MainBrowser(
   glowMid: Color,
   glassTint: Color,
   dockTint: Color,
-  wide: Boolean
+  wide: Boolean,
+  isLandscapePhone: Boolean = false
 ) {
   Box(Modifier.fillMaxSize()) {
     Box(
@@ -239,13 +240,17 @@ private fun MainBrowser(
         .background(Brush.verticalGradient(listOf(glowTop, glowMid, Color.Transparent)))
     )
 
-    val bottomPad = if (!wide && model.currentSong != null) 168.dp else 96.dp
+    val bottomPad = when {
+      isLandscapePhone && !wide -> 80.dp
+      !wide && model.currentSong != null -> 168.dp
+      else -> 96.dp
+    }
     val activeArtist = model.activeArtist
     val activePlaylist = model.activePlaylist
     when {
       activeArtist != null -> ArtistDetailScreen(model, activeArtist, accent, bottomPad)
       activePlaylist != null -> PlaylistDetailScreen(model, activePlaylist, accent, bottomPad)
-      model.activeTab == 0 -> HomeTab(model, accent, glassTint, bottomPad)
+      model.activeTab == 0 -> HomeTab(model, accent, glassTint, bottomPad, isLandscapePhone = isLandscapePhone)
       else -> LibraryTab(model, accent, bottomPad)
     }
 
@@ -253,45 +258,69 @@ private fun MainBrowser(
       Modifier
         .align(Alignment.BottomCenter)
         .fillMaxWidth()
-        .height(if (!wide && model.currentSong != null) 204.dp else 132.dp)
+        .height(if (isLandscapePhone && !wide) 86.dp else if (!wide && model.currentSong != null) 204.dp else 132.dp)
         .background(Brush.verticalGradient(listOf(Color.Transparent, appColors().bgScrimMid, appColors().bgScrimBottom)))
     )
 
-    Column(
-      Modifier
-        .align(Alignment.BottomCenter)
-        .fillMaxWidth()
-        .navigationBarsPadding()
-        .padding(horizontal = 14.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-      if (!wide && model.currentSong != null) {
-        FloatingMiniPlayer(model, accent, glassTint)
+    if (isLandscapePhone && !wide) {
+      Row(
+        Modifier
+          .align(Alignment.BottomCenter)
+          .fillMaxWidth()
+          .displayCutoutPadding()
+          .navigationBarsPadding()
+          .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = if (model.currentSong != null) Arrangement.spacedBy(10.dp) else Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Box(Modifier.width(if (model.currentSong != null) 196.dp else 220.dp)) {
+          FloatingGlassDock(model, accent, dockTint, compact = true)
+        }
+        if (model.currentSong != null) {
+          Box(Modifier.weight(1f)) {
+            FloatingMiniPlayer(model, accent, glassTint, compact = true)
+          }
+        }
       }
-      FloatingGlassDock(model, accent, dockTint)
+    } else {
+      Column(
+        Modifier
+          .align(Alignment.BottomCenter)
+          .fillMaxWidth()
+          .navigationBarsPadding()
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        if (!wide && model.currentSong != null) {
+          FloatingMiniPlayer(model, accent, glassTint)
+        }
+        FloatingGlassDock(model, accent, dockTint)
+      }
     }
   }
 }
 
 @Composable
-private fun FloatingMiniPlayer(model: MusicModel, accent: Color, glassTint: Color) {
+private fun FloatingMiniPlayer(model: MusicModel, accent: Color, glassTint: Color, compact: Boolean = false) {
   val song = model.currentSong ?: return
   val ratio = (model.elapsedMs.toFloat() / model.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+  val barH = if (compact) 54.dp else 62.dp
+  val radius = if (compact) 27.dp else 20.dp
   Box(
     Modifier
       .fillMaxWidth()
-      .height(62.dp)
-      .clip(RoundedCornerShape(20.dp))
+      .height(barH)
+      .clip(RoundedCornerShape(radius))
       .background(glassTint)
-      .border(0.9.dp, appColors().borderStrong, RoundedCornerShape(20.dp))
+      .border(0.9.dp, appColors().borderStrong, RoundedCornerShape(radius))
       .clickable { model.expanded = true }
   ) {
     Row(
-      Modifier.fillMaxSize().padding(horizontal = 10.dp),
+      Modifier.fillMaxSize().padding(horizontal = if (compact) 9.dp else 10.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp)
+      horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
     ) {
-      AsyncImage(song.cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+      AsyncImage(song.cover, null, Modifier.size(if (compact) 38.dp else 44.dp).clip(RoundedCornerShape(if (compact) 9.dp else 10.dp)), contentScale = ContentScale.Crop)
       Column(Modifier.weight(1f)) {
         Text(song.title, color = appColors().textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(song.artists, color = appColors().textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -299,7 +328,7 @@ private fun FloatingMiniPlayer(model: MusicModel, accent: Color, glassTint: Colo
       IconButton(onClick = { model.toggleLike(song) }, modifier = Modifier.size(34.dp)) {
         Icon(if (model.isLiked(song.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (model.isLiked(song.id)) accent else appColors().textPrimary, modifier = Modifier.size(20.dp))
       }
-      IconButton(onClick = { model.togglePlay() }, modifier = Modifier.size(38.dp).clip(CircleShape).background(appColors().surfaceElevated)) {
+      IconButton(onClick = { model.togglePlay() }, modifier = Modifier.size(if (compact) 34.dp else 38.dp).clip(CircleShape).background(appColors().surfaceElevated)) {
         Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = appColors().textPrimary)
       }
       IconButton(onClick = { model.stepTrack(1) }, modifier = Modifier.size(34.dp)) {
@@ -313,18 +342,20 @@ private fun FloatingMiniPlayer(model: MusicModel, accent: Color, glassTint: Colo
 }
 
 @Composable
-private fun FloatingGlassDock(model: MusicModel, accent: Color, dockTint: Color) {
+private fun FloatingGlassDock(model: MusicModel, accent: Color, dockTint: Color, compact: Boolean = false) {
   val tabs = listOf(
     Triple(0, "首页", Icons.Rounded.Home),
     Triple(1, "音乐库", Icons.Rounded.LibraryMusic)
   )
+  val barH = if (compact) 54.dp else 62.dp
+  val radius = if (compact) 27.dp else 31.dp
   Row(
     Modifier
       .fillMaxWidth()
-      .height(62.dp)
-      .clip(RoundedCornerShape(31.dp))
+      .height(barH)
+      .clip(RoundedCornerShape(radius))
       .background(dockTint)
-      .border(0.9.dp, appColors().borderStrong, RoundedCornerShape(31.dp))
+      .border(0.9.dp, appColors().borderStrong, RoundedCornerShape(radius))
       .padding(6.dp),
     verticalAlignment = Alignment.CenterVertically
   ) {
@@ -334,7 +365,7 @@ private fun FloatingGlassDock(model: MusicModel, accent: Color, dockTint: Color)
         Modifier
           .weight(1f)
           .fillMaxHeight()
-          .clip(RoundedCornerShape(25.dp))
+          .clip(RoundedCornerShape(if (compact) 21.dp else 25.dp))
           .background(if (active) appColors().surfaceElevated else Color.Transparent)
           .clickable {
             model.activeTab = idx
@@ -344,7 +375,7 @@ private fun FloatingGlassDock(model: MusicModel, accent: Color, dockTint: Color)
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
       ) {
-        Icon(icon, null, tint = if (active) accent else appColors().textSecondary, modifier = Modifier.size(21.dp))
+        Icon(icon, null, tint = if (active) accent else appColors().textSecondary, modifier = Modifier.size(if (compact) 18.dp else 21.dp))
         Text(label, color = if (active) appColors().textPrimary else appColors().textSecondary, fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
       }
     }

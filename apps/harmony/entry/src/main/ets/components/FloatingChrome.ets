@@ -4,6 +4,7 @@ import { TabItem } from '../UiModels'
 
 @Component
 export struct FloatingMiniPlayerView {
+  @Prop compact: boolean = false
   @Prop song: Song | null = null
   @Prop liked: boolean = false
   @Prop playing: boolean = false
@@ -22,11 +23,11 @@ export struct FloatingMiniPlayerView {
   build() {
     if (this.song) {
       Stack({ alignContent: Alignment.BottomStart }) {
-        Row({ space: 11 }) {
+        Row({ space: this.compact ? 9 : 11 }) {
           Image(mediaUrl(this.song.al.picUrl, 160))
-            .width(44)
-            .height(44)
-            .borderRadius(10)
+            .width(this.compact ? 38 : 44)
+            .height(this.compact ? 38 : 44)
+            .borderRadius(this.compact ? 9 : 10)
             .objectFit(ImageFit.Cover)
             .backgroundColor(this.colors.surfaceSolid)
             .shadow({ radius: 10, color: this.colors.scrimLight, offsetY: 3 })
@@ -63,13 +64,13 @@ export struct FloatingMiniPlayerView {
 
           Column() {
             SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-              .fontSize(22)
+              .fontSize(this.compact ? 20 : 22)
               .fontColor([this.colors.textPrimary])
               .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), this.playTrigger)
           }
-          .width(38)
-          .height(38)
-          .borderRadius(19)
+          .width(this.compact ? 34 : 38)
+          .height(this.compact ? 34 : 38)
+          .borderRadius(this.compact ? 17 : 19)
           .backgroundColor(this.colors.surfaceElevated)
           .justifyContent(FlexAlign.Center)
           .onClick(() => { this.onTogglePlay() })
@@ -83,8 +84,8 @@ export struct FloatingMiniPlayerView {
           .onClick(() => { this.onNext() })
         }
         .width('100%')
-        .height(62)
-        .padding({ left: 10, right: 10 })
+        .height(this.compact ? 54 : 62)
+        .padding({ left: this.compact ? 9 : 10, right: this.compact ? 9 : 10 })
         .onClick(() => { this.onExpand() })
 
         Row() {
@@ -100,8 +101,8 @@ export struct FloatingMiniPlayerView {
         .padding({ left: 14, right: 14 })
       }
       .width('100%')
-      .height(62)
-      .borderRadius(20)
+      .height(this.compact ? 54 : 62)
+      .borderRadius(this.compact ? 27 : 20)
       .clip(true)
       .backgroundColor(this.glassTint)
       .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode, adaptiveColor: AdaptiveColor.AVERAGE })
@@ -114,6 +115,7 @@ export struct FloatingMiniPlayerView {
 
 @Component
 export struct FloatingGlassDockView {
+  @Prop compact: boolean = false
   @Prop tabs: TabItem[] = []
   @Prop activeTab: number = 0
   @Prop tabPulse: number = -1
@@ -131,8 +133,8 @@ export struct FloatingGlassDockView {
     Stack({ alignContent: Alignment.Start }) {
       Row()
         .width(this.pillWidth)
-        .height(50)
-        .borderRadius(25)
+        .height(this.compact ? 42 : 50)
+        .borderRadius(this.compact ? 21 : 25)
         .backgroundColor(this.colors.surfaceElevated)
         .border({ width: 0.8, color: this.colors.borderStrong })
         .shadow({ radius: 12, color: this.lightColor, offsetY: 2 })
@@ -140,9 +142,9 @@ export struct FloatingGlassDockView {
 
       Row() {
         ForEach(this.tabs, (tab: TabItem) => {
-          Column({ space: 3 }) {
+          Column({ space: this.compact ? 2 : 3 }) {
             SymbolGlyph(this.activeTab === tab.index ? tab.activeIcon : tab.icon)
-              .fontSize(21)
+              .fontSize(this.compact ? 18 : 21)
               .fontColor([this.activeTab === tab.index ? this.accent : this.colors.textSecondary])
               .symbolEffect(
                 new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP),
@@ -154,18 +156,18 @@ export struct FloatingGlassDockView {
               .fontColor(this.activeTab === tab.index ? this.colors.textPrimary : this.colors.textSecondary)
           }
           .layoutWeight(1)
-          .height(50)
+          .height(this.compact ? 42 : 50)
           .justifyContent(FlexAlign.Center)
           .onClick(() => { this.onSwitchTab(tab.index) })
         }, (tab: TabItem) => String(tab.index))
       }
       .width('100%')
-      .height(50)
+      .height(this.compact ? 42 : 50)
     }
     .width('100%')
-    .height(62)
+    .height(this.compact ? 54 : 62)
     .padding({ left: 6, right: 6 })
-    .borderRadius(31)
+    .borderRadius(this.compact ? 27 : 31)
     .clip(true)
     .backgroundColor(this.dockTint)
     .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode, adaptiveColor: AdaptiveColor.AVERAGE })

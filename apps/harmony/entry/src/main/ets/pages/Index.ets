@@ -2696,6 +2696,9 @@ struct Index {
   }
 
   private bottomListPadding(): number {
+    if (this.isLandscapePhone && !this.wide) {
+      return Math.max(10, this.safeBottom) + 74
+    }
     const miniHeight = !this.wide && this.song !== null ? 74 : 0
     return this.safeBottom + 86 + miniHeight
   }
@@ -2736,6 +2739,9 @@ struct Index {
       likedIds: this.likedIds,
       downloadIds: this.downloadIdList(),
       safeTop: this.safeTop,
+      safeLeft: this.safeLeft,
+      safeRight: this.safeRight,
+      isLandscapePhone: this.isLandscapePhone,
       bottomPad: this.bottomListPadding(),
       accent: this.accent(),
       colors: this.colors(),
@@ -2899,6 +2905,7 @@ struct Index {
   @Builder
   floatingMiniPlayer() {
     FloatingMiniPlayerView({
+      compact: this.isLandscapePhone && !this.wide,
       song: this.song,
       liked: this.song !== null && this.isLiked(this.song.id),
       playing: this.playing,
@@ -2919,6 +2926,7 @@ struct Index {
   @Builder
   floatingGlassDock() {
     FloatingGlassDockView({
+      compact: this.isLandscapePhone && !this.wide,
       tabs: TABS,
       activeTab: this.activeTab,
       tabPulse: this.tabPulse,
@@ -3234,21 +3242,50 @@ struct Index {
       // Soft dark bottom scrim so cards scrolling behind the floating glass dock never clash
       Column()
         .width('100%')
-        .height((!this.wide && this.song !== null ? 196 : 126) + this.safeBottom)
+        .height((this.isLandscapePhone && !this.wide ? 82 : (!this.wide && this.song !== null ? 196 : 126)) + this.safeBottom)
         .linearGradient({
           angle: 180,
           colors: [[this.colors().bgScrimTop, 0], [this.colors().bgScrimMid, 0.58], [this.colors().bgScrimBottom, 1]]
         })
         .hitTestBehavior(HitTestMode.None)
 
-      Column({ space: 10 }) {
-        if (!this.wide && this.song !== null) {
-          this.floatingMiniPlayer()
+      if (this.isLandscapePhone && !this.wide) {
+        Row({ space: 10 }) {
+          if (this.song !== null) {
+            Column() {
+              this.floatingGlassDock()
+            }
+            .width(196)
+
+            Column() {
+              this.floatingMiniPlayer()
+            }
+            .layoutWeight(1)
+          } else {
+            Blank()
+            Column() {
+              this.floatingGlassDock()
+            }
+            .width(220)
+            Blank()
+          }
         }
-        this.floatingGlassDock()
+        .width('100%')
+        .padding({
+          left: Math.max(18, this.safeLeft + 10),
+          right: Math.max(18, this.safeRight + 10),
+          bottom: Math.max(8, this.safeBottom)
+        })
+      } else {
+        Column({ space: 10 }) {
+          if (!this.wide && this.song !== null) {
+            this.floatingMiniPlayer()
+          }
+          this.floatingGlassDock()
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, bottom: this.safeBottom + 10 })
       }
-      .width('100%')
-      .padding({ left: 14, right: 14, bottom: this.safeBottom + 10 })
     }
     .width('100%')
     .height('100%')

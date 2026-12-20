@@ -78,7 +78,10 @@ struct RootShell: View {
 struct MainBrowser: View {
   @ObservedObject var model: Player
   let wide: Bool
+  @Environment(\.verticalSizeClass) private var vSize
   @Namespace private var dockNamespace
+
+  private var isLandscapePhone: Bool { !wide && vSize == .compact }
 
   var body: some View {
     ZStack(alignment: .bottom) {
@@ -95,7 +98,7 @@ struct MainBrowser: View {
         } else if let playlist = model.activePlaylist {
           PlaylistDetailView(model: model, detail: playlist, bottomPad: bottomPadding)
         } else if model.activeTab == 0 {
-          HomeTab(model: model, bottomPad: bottomPadding)
+          HomeTab(model: model, bottomPad: bottomPadding, isLandscapePhone: isLandscapePhone)
         } else {
           LibraryTab(model: model, bottomPad: bottomPadding)
         }
@@ -106,37 +109,58 @@ struct MainBrowser: View {
         startPoint: .top,
         endPoint: .bottom
       )
-      .frame(height: (!wide && model.selected != nil) ? 196 : 124)
+      .frame(height: isLandscapePhone ? 84 : ((!wide && model.selected != nil) ? 196 : 124))
       .allowsHitTesting(false)
       .ignoresSafeArea(edges: .bottom)
 
-      VStack(spacing: 10) {
-        if !wide && model.selected != nil {
-          FloatingMiniPlayer(model: model)
+      if isLandscapePhone {
+        HStack(spacing: 10) {
+          if model.selected != nil {
+            FloatingGlassDock(model: model, namespace: dockNamespace, compact: true)
+              .frame(width: 196)
+            FloatingMiniPlayer(model: model, compact: true)
+          } else {
+            Spacer(minLength: 0)
+            FloatingGlassDock(model: model, namespace: dockNamespace, compact: true)
+              .frame(width: 220)
+            Spacer(minLength: 0)
+          }
         }
-        FloatingGlassDock(model: model, namespace: dockNamespace)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+      } else {
+        VStack(spacing: 10) {
+          if !wide && model.selected != nil {
+            FloatingMiniPlayer(model: model)
+          }
+          FloatingGlassDock(model: model, namespace: dockNamespace)
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
       }
-      .padding(.horizontal, 14)
-      .padding(.bottom, 8)
     }
   }
 
   private var bottomPadding: CGFloat {
-    (!wide && model.selected != nil) ? 164 : 96
+    if isLandscapePhone { return 76 }
+    return (!wide && model.selected != nil) ? 164 : 96
   }
 }
 
 struct FloatingMiniPlayer: View {
   @ObservedObject var model: Player
+  var compact: Bool = false
 
   var body: some View {
     if let song = model.selected {
       let progress = min(1, max(0, model.elapsed / max(1, model.duration)))
+      let barH: CGFloat = compact ? 54 : 62
+      let radius: CGFloat = compact ? 27 : 20
       VStack(spacing: 0) {
-        HStack(spacing: 10) {
+        HStack(spacing: compact ? 8 : 10) {
           Button { model.expanded = true } label: {
-            HStack(spacing: 10) {
-              CoverImage(url: song.cover, size: 44, radius: 10)
+            HStack(spacing: compact ? 8 : 10) {
+              CoverImage(url: song.cover, size: compact ? 38 : 44, radius: compact ? 9 : 10)
               VStack(alignment: .leading, spacing: 2) {
                 Text(song.name).font(.subheadline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
                 Text(song.artists).font(.caption).foregroundStyle(AppTheme.textSecondary).lineLimit(1)
@@ -152,15 +176,15 @@ struct FloatingMiniPlayer: View {
           Button { model.togglePlay() } label: {
             Image(systemName: model.playing ? "pause.fill" : "play.fill")
               .foregroundStyle(Color.adaptiveInk)
-              .frame(width: 36, height: 36)
+              .frame(width: compact ? 32 : 36, height: compact ? 32 : 36)
               .background(Color.adaptiveInk.opacity(0.16), in: Circle())
           }
           Button { model.stepTrack(1) } label: {
             Image(systemName: "forward.end.fill").foregroundStyle(Color.adaptiveInk).frame(width: 32, height: 32)
           }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 59)
+        .padding(.horizontal, compact ? 9 : 10)
+        .frame(height: barH - 3)
 
         GeometryReader { geo in
           ZStack(alignment: .leading) {
@@ -171,10 +195,10 @@ struct FloatingMiniPlayer: View {
         .frame(height: 2.5)
         .padding(.horizontal, 14)
       }
-      .frame(height: 62)
-      .background(AppTheme.bgSurface.opacity(0.76), in: RoundedRectangle(cornerRadius: 20))
-      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-      .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.adaptiveInk.opacity(0.24), lineWidth: 0.9))
+      .frame(height: barH)
+      .background(AppTheme.bgSurface.opacity(0.76), in: RoundedRectangle(cornerRadius: radius))
+      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius))
+      .overlay(RoundedRectangle(cornerRadius: radius).stroke(Color.adaptiveInk.opacity(0.24), lineWidth: 0.9))
     }
   }
 }
@@ -182,6 +206,7 @@ struct FloatingMiniPlayer: View {
 struct FloatingGlassDock: View {
   @ObservedObject var model: Player
   let namespace: Namespace.ID
+  var compact: Bool = false
 
   private let items: [(Int, String, String)] = [
     (0, "首页", "house.fill"),
@@ -205,9 +230,9 @@ struct FloatingGlassDock: View {
                 .fill(Color.adaptiveInk.opacity(0.18))
                 .matchedGeometryEffect(id: "dockPill", in: namespace)
             }
-            VStack(spacing: 3) {
+            VStack(spacing: compact ? 2 : 3) {
               Image(systemName: icon)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: compact ? 16 : 18, weight: .semibold))
                 .foregroundStyle(active ? model.palette.accent : AppTheme.textSecondary)
               Text(title)
                 .font(.system(size: 10, weight: active ? .bold : .medium))
@@ -219,7 +244,7 @@ struct FloatingGlassDock: View {
       }
     }
     .padding(6)
-    .frame(height: 62)
+    .frame(height: compact ? 54 : 62)
     .background(AppTheme.bgSheet.opacity(0.82), in: Capsule())
     .background(.ultraThinMaterial, in: Capsule())
     .overlay(Capsule().stroke(Color.adaptiveInk.opacity(0.26), lineWidth: 0.9))
