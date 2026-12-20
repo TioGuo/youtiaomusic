@@ -21,6 +21,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.youtiaomusic.app
+        # Icons.xcassets contains in-app symbols only.
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: 油条音乐
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
