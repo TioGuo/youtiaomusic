@@ -296,6 +296,21 @@ export class HarmonySyncHost {
     if (this.sendBeaconFn) this.sendBeaconFn()
   }
 
+  redirectOtherPeers(nextUrl: string, nextToken: string, nextName: string): void {
+    if (!this.running || !nextUrl) return
+    const redir = JSON.stringify({
+      type: 'redirect',
+      hostUrl: nextUrl,
+      quickToken: nextToken,
+      hostName: nextName
+    })
+    this.clients.forEach((c: WsClientConn) => {
+      if ((c.peer.hostUrl ?? '') !== nextUrl) {
+        this.sendWsText(c, redir)
+      }
+    })
+  }
+
   async start(
     hostName: string,
     roomCodeInput: string,
@@ -608,10 +623,19 @@ export class HarmonySyncHost {
     const type = strField(msg, 'type')
     if (type === 'hello') {
       const platform = strField(msg, 'platform') || 'desktop'
-      const cid = strField(msg, 'clientId') || client.id
+      const cid = (strField(msg, 'clientId') || client.id).slice(0, 24)
       const name = strField(msg, 'name') || '远端设备'
+      const staleIds: string[] = []
+      this.clients.forEach((other: WsClientConn, otherKey: string) => {
+        if (otherKey !== client.id && other.peer.id === cid) staleIds.push(otherKey)
+      })
+      for (let i = 0; i < staleIds.length; i++) {
+        const old = this.clients.get(staleIds[i])
+        if (old) this.closeClient(old, 1000)
+        this.clients.delete(staleIds[i])
+      }
       client.peer = {
-        id: cid.slice(0, 24),
+        id: cid,
         name: name.slice(0, 32),
         platform: platform,
         listenTogether: msg['listenTogether'] === true,

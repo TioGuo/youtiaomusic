@@ -1995,7 +1995,10 @@ struct Index {
 
   private handleSyncHostCommand(cmd: SyncIncomingCommand, peer: SyncPeerDto): void {
     if (!this.syncHost.isRunning()) return
-    if (this.syncRole === 'client' && (cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')) {
+    if (
+      this.syncRole === 'client' &&
+      (cmd.action === 'becomeHost' || cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')
+    ) {
       this.disconnectSyncClientOnly(true)
     }
     if (cmd.action === 'play') {
@@ -2064,6 +2067,9 @@ struct Index {
       if (cmd.volume !== undefined && Number.isFinite(cmd.volume) && this.player) {
         try { this.player.setVolume(Math.max(0, Math.min(1, cmd.volume))) } catch {}
       }
+    } else if (cmd.action === 'becomeHost') {
+      this.publishSyncHostState()
+      this.showBanner('已切换为本机主设备')
     } else if (cmd.action === 'followHost') {
       const nextUrl = cmd.hostUrl ?? ''
       if (nextUrl.length > 0 && nextUrl !== this.syncHostUrl) {
@@ -2209,7 +2215,8 @@ struct Index {
     }
     this.syncCodeInput = host.quickToken
     this.syncOpen = false
-    this.connectSync(initCmd)
+    this.syncHost.redirectOtherPeers(host.wsUrl, host.quickToken, host.hostName)
+    this.connectSync(initCmd ?? { action: 'becomeHost' })
   }
 
   private async scanSyncQr(): Promise<void> {

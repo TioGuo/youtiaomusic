@@ -198,6 +198,11 @@ export function useSync(player: Player, notify: (message: string) => void) {
             p.setVolume(Math.max(0, Math.min(1, cmd.volume)))
           }
           break
+        case 'becomeHost':
+          window.setTimeout(() => {
+            void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
+          }, 30)
+          break
         case 'followHost':
           if (cmd.hostUrl) {
             if (p.status === 'playing') p.toggle()
@@ -391,7 +396,7 @@ export function useSync(player: Player, notify: (message: string) => void) {
       target: host.wsUrl,
       roomCode: token,
       listenTogether: false,
-      initialCommand: transferCmd,
+      initialCommand: transferCmd ?? { action: 'becomeHost' },
     })
     setStatus(next)
     notifyRef.current(transferCmd ? `正在切换到 ${host.hostName} 播放…` : `正在连接到 ${host.hostName}…`)

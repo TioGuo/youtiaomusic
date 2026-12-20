@@ -131,11 +131,17 @@ export function SyncDialog({ sync, notify, close }: {
   const localPlayingTitle = sync.effectivePlayer.selected?.title
   const currentHostLabel = isClient ? (status.hostName || '其他设备') : '此电脑'
 
-  // Merge LAN-discovered hosts + connected peers that advertise their own hostUrl + active remote host
+  // Merge LAN-discovered hosts + connected peers (excluding self!) + active remote host
+  const selfUrl = status.localHostUrl
+  const selfId = status.localHostId
   const deviceMap = new Map<string, SyncDiscoveredHost>()
-  for (const h of status.discovered) deviceMap.set(h.wsUrl, h)
+  for (const h of status.discovered) {
+    if (h.hostId === selfId || (selfUrl && h.wsUrl === selfUrl)) continue
+    deviceMap.set(h.wsUrl, h)
+  }
   for (const p of status.peers) {
-    if (p.hostUrl && !deviceMap.has(p.hostUrl)) {
+    if (!p.hostUrl || p.id === selfId || (selfUrl && p.hostUrl === selfUrl)) continue
+    if (!deviceMap.has(p.hostUrl)) {
       deviceMap.set(p.hostUrl, {
         hostId: p.id,
         hostName: p.name,
@@ -150,7 +156,7 @@ export function SyncDialog({ sync, notify, close }: {
       })
     }
   }
-  if (isClient && activeRemoteUrl && !deviceMap.has(activeRemoteUrl)) {
+  if (isClient && activeRemoteUrl && activeRemoteUrl !== selfUrl && !deviceMap.has(activeRemoteUrl)) {
     deviceMap.set(activeRemoteUrl, {
       hostId: 'active-remote',
       hostName: status.hostName || activeRemoteUrl,

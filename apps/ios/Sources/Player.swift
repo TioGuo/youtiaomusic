@@ -1238,7 +1238,7 @@ final class Player: ObservableObject {
 
   private func handleSyncHostCommand(_ cmd: SyncCommandDto, peer: SyncPeerDto) {
     guard syncHost.isRunning else { return }
-    if syncRole == "client" && (cmd.action == "playTracks" || cmd.action == "play" || cmd.action == "playIndex") {
+    if syncRole == "client" && (cmd.action == "becomeHost" || cmd.action == "playTracks" || cmd.action == "play" || cmd.action == "playIndex") {
       disconnectSyncClientOnly(silent: true)
     }
     switch cmd.action {
@@ -1285,6 +1285,9 @@ final class Player: ObservableObject {
       }
     case "setVolume":
       if let v = cmd.volume { audio.volume = Float(min(1, max(0, v))) }
+    case "becomeHost":
+      publishSyncHostState()
+      showBanner("已切换为本机主设备")
     case "followHost":
       if let nextUrl = cmd.hostUrl, !nextUrl.isEmpty, nextUrl != syncHostUrl {
         audio.pause()
@@ -1439,7 +1442,7 @@ final class Player: ObservableObject {
     }
     syncCodeInput = host.quickToken
     syncOpen = false
-    connectSync(initialCmd: initCmd)
+    connectSync(initialCmd: initCmd ?? SyncCommandDto(action: "becomeHost"))
   }
 
   func connectSync(initialCmd: SyncCommandDto? = nil) {

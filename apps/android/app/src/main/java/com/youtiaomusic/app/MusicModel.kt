@@ -1264,7 +1264,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   private fun handleSyncHostCommand(cmd: SyncCommandDto, peer: SyncPeerDto) {
     if (!syncHost.isRunning()) return
-    if (syncRole == "client" && (cmd.action == "playTracks" || cmd.action == "play" || cmd.action == "playIndex")) {
+    if (syncRole == "client" && (cmd.action == "becomeHost" || cmd.action == "playTracks" || cmd.action == "play" || cmd.action == "playIndex")) {
       disconnectSyncClientOnly(silent = true)
     }
     when (cmd.action) {
@@ -1306,6 +1306,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         }
       }
       "setVolume" -> cmd.volume?.let { v -> controller?.volume = v.coerceIn(0f, 1f) }
+      "becomeHost" -> {
+        publishSyncHostState()
+        showBanner("已切换为本机主设备")
+      }
       "followHost" -> {
         val nextUrl = cmd.hostUrl.orEmpty()
         if (nextUrl.isNotEmpty() && nextUrl != syncHostUrl) {
@@ -1417,7 +1421,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
     syncCodeInput = host.quickToken
     syncOpen = false
-    connectSync(initCmd)
+    connectSync(initCmd ?: SyncCommandDto("becomeHost"))
   }
 
   fun connectSync(initialCmd: SyncCommandDto? = null) {

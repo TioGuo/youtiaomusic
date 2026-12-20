@@ -1315,7 +1315,7 @@ export struct SyncSheet {
     const seen = new Set<string>()
     for (let i = 0; i < this.discovered.length; i++) {
       const h = this.discovered[i]
-      if (!seen.has(h.wsUrl)) {
+      if (h.wsUrl !== this.hostUrl && !seen.has(h.wsUrl)) {
         seen.add(h.wsUrl)
         out.push(h)
       }
@@ -1339,7 +1339,7 @@ export struct SyncSheet {
         })
       }
     }
-    if (this.isRemoteActive() && this.activeRemoteUrl.length > 0 && !seen.has(this.activeRemoteUrl)) {
+    if (this.isRemoteActive() && this.activeRemoteUrl.length > 0 && this.activeRemoteUrl !== this.hostUrl && !seen.has(this.activeRemoteUrl)) {
       out.push({
         hostId: 'active-remote',
         hostName: this.hostName || this.activeRemoteUrl,

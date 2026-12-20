@@ -69,6 +69,7 @@ export interface SyncCommand {
     | 'setHeartbeat'
     | 'setQuality'
     | 'setVolume'
+    | 'becomeHost'
     | 'followHost'
   positionMs?: number
   index?: number
@@ -90,6 +91,8 @@ export interface SyncStatus {
   error: string
   hostName: string
   hostUrl: string
+  localHostUrl: string
+  localHostId: string
   relayUrl: string
   roomCode: string
   shareLink: string
@@ -262,6 +265,8 @@ export function emptySyncStatus(): SyncStatus {
     error: '',
     hostName: '',
     hostUrl: '',
+    localHostUrl: '',
+    localHostId: '',
     relayUrl: '',
     roomCode: '',
     shareLink: '',

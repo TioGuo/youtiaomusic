@@ -372,7 +372,7 @@ struct SyncDeviceSheet: View {
   private var allRemoteDevices: [SyncDiscoveredHostDto] {
     var out: [SyncDiscoveredHostDto] = []
     var seen = Set<String>()
-    for h in model.syncDiscovered where seen.insert(h.wsUrl).inserted {
+    for h in model.syncDiscovered where h.wsUrl != model.syncHostUrl && seen.insert(h.wsUrl).inserted {
       out.append(h)
     }
     for p in model.syncPeers where !p.hostUrl.isEmpty && p.hostUrl != model.syncHostUrl && seen.insert(p.hostUrl).inserted {
@@ -389,7 +389,7 @@ struct SyncDeviceSheet: View {
         lastSeenMs: SyncProtocol.nowMs()
       ))
     }
-    if isRemote && !model.syncActiveRemoteUrl.isEmpty && seen.insert(model.syncActiveRemoteUrl).inserted {
+    if isRemote && !model.syncActiveRemoteUrl.isEmpty && model.syncActiveRemoteUrl != model.syncHostUrl && seen.insert(model.syncActiveRemoteUrl).inserted {
       out.append(SyncDiscoveredHostDto(
         hostId: "active-remote",
         hostName: model.syncHostName.isEmpty ? model.syncActiveRemoteUrl : model.syncHostName,

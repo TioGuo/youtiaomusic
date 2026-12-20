@@ -639,16 +639,16 @@ internal fun SyncDeviceDialog(model: MusicModel, accent: Color, dockTint: Color)
           }
         }
 
-        // Rows 2..N: Discovered LAN devices + connected peers + active remote host
+        // Rows 2..N: Discovered LAN devices + connected peers (excluding self) + active remote host
         val allRemoteDevices = buildList {
           val seen = LinkedHashSet<String>()
-          model.syncDiscovered.forEach { if (seen.add(it.wsUrl)) add(it) }
+          model.syncDiscovered.forEach { if (it.wsUrl != model.syncHostUrl && seen.add(it.wsUrl)) add(it) }
           model.syncPeers.forEach { p ->
             if (p.hostUrl.isNotEmpty() && p.hostUrl != model.syncHostUrl && seen.add(p.hostUrl)) {
               add(SyncDiscoveredHostDto("peer-${p.id}", p.name, p.platform, p.hostUrl, SYNC_DEFAULT_PORT, p.hostUrl, p.quickToken, if (p.listenTogether) "一起听中" else "已连接", false, System.currentTimeMillis()))
             }
           }
-          if (isRemote && model.syncActiveRemoteUrl.isNotEmpty() && seen.add(model.syncActiveRemoteUrl)) {
+          if (isRemote && model.syncActiveRemoteUrl.isNotEmpty() && model.syncActiveRemoteUrl != model.syncHostUrl && seen.add(model.syncActiveRemoteUrl)) {
             add(SyncDiscoveredHostDto("active-remote", model.syncHostName.ifBlank { model.syncActiveRemoteUrl }, "desktop", model.syncActiveRemoteUrl, SYNC_DEFAULT_PORT, model.syncActiveRemoteUrl, model.syncCodeInput, model.syncRemoteState?.track?.title.orEmpty(), model.syncRemoteState?.playing == true, System.currentTimeMillis()))
           }
         }

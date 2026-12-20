@@ -162,7 +162,7 @@ export function pickLanIpv4(): { ip: string; broadcasts: string[] } {
     for (const entry of entries) {
       if (entry.family !== 'IPv4' || entry.internal) continue
       const ip = entry.address
-      if (ip.startsWith('169.254.')) continue
+      if (ip.startsWith('169.254.') || ip.startsWith('198.18.')) continue
       let score = virtualPenalty
       if (ip.startsWith('192.168.')) score += 30
       else if (ip.startsWith('10.')) score += 20
@@ -388,6 +388,8 @@ export class SyncManager {
         localHostReady: true,
         hostName,
         hostUrl,
+        localHostUrl: hostUrl,
+        localHostId: this.hostId,
         relayUrl,
         roomCode,
         shareLink,
@@ -399,6 +401,8 @@ export class SyncManager {
       this.status = {
         ...this.status,
         localHostReady: true,
+        localHostUrl: hostUrl,
+        localHostId: this.hostId,
         shareLink,
         shareQr,
         allowLanQuickJoin,
@@ -498,8 +502,15 @@ export class SyncManager {
       const platform = msg.platform === 'desktop' || msg.platform === 'harmony' || msg.platform === 'android' || msg.platform === 'ios'
         ? (msg.platform as SyncPlatform)
         : 'harmony'
+      const peerId = typeof msg.clientId === 'string' && msg.clientId ? msg.clientId.slice(0, 24) : client.id
+      for (const [otherId, other] of this.clients.entries()) {
+        if (otherId !== client.id && other.peer.id === peerId) {
+          closeWsClient(other, 1000)
+          this.clients.delete(otherId)
+        }
+      }
       client.peer = {
-        id: typeof msg.clientId === 'string' && msg.clientId ? msg.clientId.slice(0, 24) : client.id,
+        id: peerId,
         name: typeof msg.name === 'string' && msg.name ? msg.name.slice(0, 32) : '移动设备',
         platform,
         listenTogether: msg.listenTogether === true,
@@ -532,8 +543,12 @@ export class SyncManager {
         this.onCommand(cmd, client.peer)
         return
       }
-      if (this.status.role === 'client' && (cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')) {
+      if (
+        this.status.role === 'client' &&
+        (cmd.action === 'becomeHost' || cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')
+      ) {
         this.stopClientOnly()
+        this.emitStatus()
       }
       this.onCommand(cmd, client.peer)
     }
@@ -623,8 +638,12 @@ export class SyncManager {
           } else if (msg.type === 'cmd' && typeof msg.action === 'string') {
             const peer: SyncPeer = { id: 'relay', name: '远程设备', platform: 'harmony', listenTogether: false, rttMs: 0 }
             const cmd = msg as unknown as SyncCommand
-            if (this.status.role === 'client' && (cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')) {
+            if (
+              this.status.role === 'client' &&
+              (cmd.action === 'becomeHost' || cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')
+            ) {
               this.stopClientOnly()
+              this.emitStatus()
             }
             this.onCommand(cmd, peer)
           }
@@ -684,6 +703,19 @@ export class SyncManager {
     this.clientReconnectAttempt = 0
     this.hasClockSample = false
     const hostMeta = this.localHostInfo
+    if (this.clients.size > 0) {
+      const redir = JSON.stringify({
+        type: 'redirect',
+        hostUrl: parsed.wsUrl,
+        quickToken: parsed.token,
+        hostName: '',
+      })
+      for (const other of this.clients.values()) {
+        if (other.peer.hostUrl !== parsed.wsUrl) {
+          sendWsText(other, redir)
+        }
+      }
+    }
     this.status = {
       ...emptySyncStatus(),
       role: 'client',
@@ -691,6 +723,8 @@ export class SyncManager {
       connected: false,
       localHostReady: hostMeta !== null && this.server !== null,
       hostUrl: parsed.wsUrl,
+      localHostUrl: hostMeta?.hostUrl ?? '',
+      localHostId: this.hostId,
       roomCode: parsed.token,
       shareLink: hostMeta?.shareLink ?? '',
       shareQr: hostMeta?.shareQr ?? '',
@@ -866,6 +900,8 @@ export class SyncManager {
         localHostReady: true,
         hostName: hostMeta.hostName,
         hostUrl: hostMeta.hostUrl,
+        localHostUrl: hostMeta.hostUrl,
+        localHostId: this.hostId,
         relayUrl: hostMeta.relayUrl,
         roomCode: hostMeta.roomCode,
         shareLink: hostMeta.shareLink,
@@ -874,7 +910,7 @@ export class SyncManager {
         discovered: this.status.discovered,
       }
     } else {
-      this.status = { ...emptySyncStatus(), discovered: this.status.discovered }
+      this.status = { ...emptySyncStatus(), localHostId: this.hostId, discovered: this.status.discovered }
     }
   }
 
