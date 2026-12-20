@@ -297,6 +297,9 @@ export struct SettingsSheet {
   @Prop lyricCacheSizeBytes: number = 0
   @Prop downloadsBytes: number = 0
   @Prop safeBottom: number = 20
+  @Prop safeLeft: number = 0
+  @Prop safeRight: number = 0
+  @Prop isLandscapePhone: boolean = false
   @Prop accent: string = '#FF9EAE'
   @Prop sheetTint: string = '#EB16131D'
   @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
@@ -336,7 +339,12 @@ export struct SettingsSheet {
             .onClick(() => { this.onClose() })
         }
         .width('100%')
-        .padding({ left: 20, right: 20, top: 20, bottom: 12 })
+        .padding({
+          left: this.isLandscapePhone ? Math.max(20, this.safeLeft + 12) : 20,
+          right: this.isLandscapePhone ? Math.max(20, this.safeRight + 12) : 20,
+          top: this.isLandscapePhone ? 14 : 20,
+          bottom: 12
+        })
 
         Scroll() {
           Column({ space: 18 }) {
@@ -633,13 +641,18 @@ export struct SettingsSheet {
             .borderRadius(16)
             .backgroundColor(this.colors.surfaceSubtle)
           }
-          .padding({ left: 20, right: 20, top: 4, bottom: this.safeBottom + 24 })
+          .padding({
+            left: this.isLandscapePhone ? Math.max(20, this.safeLeft + 12) : 20,
+            right: this.isLandscapePhone ? Math.max(20, this.safeRight + 12) : 20,
+            top: 4,
+            bottom: this.safeBottom + 24
+          })
         }
         .align(Alignment.Top)
         .scrollBar(BarState.Off)
       }
       .width('100%')
-      .constraintSize({ maxHeight: '78%' })
+      .constraintSize({ maxHeight: this.isLandscapePhone ? '88%' : '78%' })
       .borderRadius({ topLeft: 28, topRight: 28 })
       .clip(true)
       .backgroundColor(this.sheetTint)

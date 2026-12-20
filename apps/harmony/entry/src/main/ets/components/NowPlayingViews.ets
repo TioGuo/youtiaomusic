@@ -1218,7 +1218,11 @@ export struct NowPlayingStageView {
               .onClick(() => { this.onCloseQueue() })
           }
           .width('100%')
-          .padding({ left: 18, right: 18, top: 16 })
+          .padding({
+            left: this.isLandscapePhone ? Math.max(18, this.safeLeft + 10) : 18,
+            right: this.isLandscapePhone ? Math.max(18, this.safeRight + 10) : 18,
+            top: 16
+          })
 
           List({ space: 2 }) {
             LazyForEach(this.queueDataSource, (song: Song, idx: number) => {
@@ -1253,7 +1257,11 @@ export struct NowPlayingStageView {
           }
           .layoutWeight(1)
           .cachedCount(6)
-          .padding({ left: 8, right: 8, bottom: this.safeBottom + 12 })
+          .padding({
+            left: this.isLandscapePhone ? Math.max(8, this.safeLeft + 6) : 8,
+            right: this.isLandscapePhone ? Math.max(8, this.safeRight + 6) : 8,
+            bottom: this.safeBottom + 12
+          })
           .scrollBar(BarState.Off)
         }
         .width('100%')

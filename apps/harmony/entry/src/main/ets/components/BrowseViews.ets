@@ -602,12 +602,20 @@ export struct LibraryTabView {
   onOpenDownloads: () => void = () => {}
   onOpenPlaylist: (pl: PlaylistSummary) => void = () => {}
 
+  private hLeft(): number {
+    return this.isLandscapePhone ? Math.max(20, this.safeLeft + 10) : 20
+  }
+
+  private hRight(): number {
+    return this.isLandscapePhone ? Math.max(20, this.safeRight + 10) : 20
+  }
+
   build() {
     Scroll() {
-      Column({ space: 20 }) {
+      Column({ space: this.isLandscapePhone ? 14 : 20 }) {
         Row({ space: 12 }) {
           Text('音乐库')
-            .fontSize(28)
+            .fontSize(this.isLandscapePhone ? 22 : 28)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors.textPrimary)
             .layoutWeight(1)
@@ -647,7 +655,11 @@ export struct LibraryTabView {
           }
         }
         .width('100%')
-        .padding({ left: 20, right: 20, top: this.safeTop + 14 })
+        .padding({
+          left: this.hLeft(),
+          right: this.hRight(),
+          top: this.isLandscapePhone ? Math.max(10, this.safeTop > 0 ? 8 : 10) : this.safeTop + 14
+        })
 
         Column({ space: 12 }) {
           Row({ space: 12 }) {
@@ -734,7 +746,7 @@ export struct LibraryTabView {
           .width('100%')
         }
         .width('100%')
-        .padding({ left: 20, right: 20 })
+        .padding({ left: this.hLeft(), right: this.hRight() })
 
         if (this.createdPlaylists.length > 0) {
           Column({ space: 6 }) {
@@ -753,7 +765,7 @@ export struct LibraryTabView {
             }, (pl: PlaylistSummary) => 'cpl-' + pl.id)
           }
           .width('100%')
-          .padding({ left: 16, right: 16 })
+          .padding({ left: Math.max(16, this.hLeft() - 4), right: Math.max(16, this.hRight() - 4) })
         }
 
         if (this.savedPlaylists.length > 0) {
@@ -773,7 +785,7 @@ export struct LibraryTabView {
             }, (pl: PlaylistSummary) => 'spl-' + pl.id)
           }
           .width('100%')
-          .padding({ left: 16, right: 16 })
+          .padding({ left: Math.max(16, this.hLeft() - 4), right: Math.max(16, this.hRight() - 4) })
         }
 
         if (!this.account) {
@@ -843,6 +855,14 @@ export struct PlaylistDetailView {
   onExportDownload: (song: Song) => void = () => {}
   onRemoveSong: (song: Song) => void = () => {}
 
+  private hLeft(): number {
+    return this.isLandscapePhone ? Math.max(16, this.safeLeft + 10) : 16
+  }
+
+  private hRight(): number {
+    return this.isLandscapePhone ? Math.max(16, this.safeRight + 10) : 16
+  }
+
   build() {
     List({ space: 2 }) {
       ListItem() {
@@ -898,7 +918,11 @@ export struct PlaylistDetailView {
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: this.safeTop + 10 })
+          .padding({
+            left: this.hLeft(),
+            right: this.hRight(),
+            top: this.isLandscapePhone ? Math.max(10, this.safeTop > 0 ? 8 : 10) : this.safeTop + 10
+          })
 
           Column({ space: 12 }) {
             Image(this.playlist?.cover ?? '')
@@ -993,7 +1017,7 @@ export struct PlaylistDetailView {
                 .backgroundColor(this.colors.surfaceSubtle)
               }
               .width('100%')
-              .padding({ left: 16, right: 16 })
+              .padding({ left: this.hLeft(), right: this.hRight() })
             }
 
             if (this.selectMode) {
@@ -1048,7 +1072,7 @@ export struct PlaylistDetailView {
                 }
               }
               .width('100%')
-              .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+              .padding({ left: this.hLeft(), right: this.hRight(), top: 6, bottom: 6 })
             }
           }
         }
@@ -1135,7 +1159,10 @@ export struct PlaylistDetailView {
               .width('100%')
             }
           }
-          .padding({ left: 8, right: 8 })
+          .padding({
+            left: this.isLandscapePhone ? Math.max(8, this.safeLeft + 6) : 8,
+            right: this.isLandscapePhone ? Math.max(8, this.safeRight + 6) : 8
+          })
         }, (song: Song, idx: number) => 'pl-' + (this.playlist?.id ?? 0) + '-' + idx + '-' + song.id + '-' + (this.selectMode ? 's' : 'n'))
       }
     }

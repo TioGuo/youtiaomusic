@@ -220,6 +220,9 @@ export struct ArtistDetailView {
   @Prop likedIds: number[] = []
   @Prop downloadIds: number[] = []
   @Prop safeTop: number = 38
+  @Prop safeLeft: number = 0
+  @Prop safeRight: number = 0
+  @Prop isLandscapePhone: boolean = false
   @Prop bottomPad: number = 140
   @Prop accent: string = '#FF9EAE'
   @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
@@ -253,7 +256,11 @@ export struct ArtistDetailView {
             .layoutWeight(1)
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: this.safeTop + 10 })
+        .padding({
+          left: this.isLandscapePhone ? Math.max(16, this.safeLeft + 10) : 16,
+          right: this.isLandscapePhone ? Math.max(16, this.safeRight + 10) : 16,
+          top: this.isLandscapePhone ? Math.max(10, this.safeTop > 0 ? 8 : 10) : this.safeTop + 10
+        })
 
         Column({ space: 12 }) {
           Image(this.artist?.cover ?? '')
@@ -333,7 +340,10 @@ export struct ArtistDetailView {
               })
             }, (song: Song) => 'art-' + (this.artist?.id ?? 0) + '-' + song.id)
           }
-          .padding({ left: 8, right: 8 })
+          .padding({
+            left: this.isLandscapePhone ? Math.max(8, this.safeLeft + 6) : 8,
+            right: this.isLandscapePhone ? Math.max(8, this.safeRight + 6) : 8
+          })
         }
       }
       .width('100%')

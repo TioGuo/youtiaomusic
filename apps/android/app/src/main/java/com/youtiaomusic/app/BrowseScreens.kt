@@ -439,7 +439,7 @@ internal fun PlaylistShelf(title: String, items: List<PlaylistSummary>, onClick:
 @Composable
 internal fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, accent: Color, bottomPad: androidx.compose.ui.unit.Dp) {
   LazyColumn(
-    Modifier.fillMaxSize().statusBarsPadding(),
+    Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding(),
     contentPadding = PaddingValues(top = 10.dp, bottom = bottomPad),
     verticalArrangement = Arrangement.spacedBy(12.dp)
   ) {
@@ -608,7 +608,7 @@ internal fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acc
 @Composable
 internal fun ArtistDetailScreen(model: MusicModel, detail: ArtistDetail, accent: Color, bottomPad: androidx.compose.ui.unit.Dp) {
   LazyColumn(
-    Modifier.fillMaxSize().statusBarsPadding(),
+    Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding(),
     contentPadding = PaddingValues(top = 10.dp, bottom = bottomPad),
     verticalArrangement = Arrangement.spacedBy(12.dp)
   ) {
@@ -842,7 +842,7 @@ internal fun LibraryTab(model: MusicModel, accent: Color, bottomPad: androidx.co
   val saved = model.userPlaylists.filter { it.group == "saved" }
 
   LazyColumn(
-    Modifier.fillMaxSize().statusBarsPadding(),
+    Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding(),
     contentPadding = PaddingValues(top = 12.dp, bottom = bottomPad, start = 16.dp, end = 16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp)
   ) {
