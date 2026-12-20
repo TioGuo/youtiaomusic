@@ -6,6 +6,7 @@ struct NowPlayingStage: View {
   let isSplitPane: Bool
   @State private var dragging = false
   @State private var dragValue = 0.0
+  @State private var artistPickerOpen = false
   @Namespace private var playerPillNamespace
 
   var body: some View {
@@ -72,6 +73,54 @@ struct NowPlayingStage: View {
       SyncDeviceSheet(model: model)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+    .sheet(isPresented: $artistPickerOpen) {
+      if let song = model.selected {
+        NavigationStack {
+          List(Array(song.resolvedArtists.enumerated()), id: \.offset) { _, credit in
+            Button {
+              artistPickerOpen = false
+              if !isSplitPane { model.expanded = false }
+              model.openArtist(id: credit.id, fallbackName: credit.name)
+            } label: {
+              HStack(spacing: 12) {
+                Image(systemName: "person.fill")
+                  .font(.subheadline)
+                  .foregroundStyle(model.palette.accent)
+                  .frame(width: 34, height: 34)
+                  .background(model.palette.accent.opacity(0.14), in: Circle())
+                Text(credit.name)
+                  .font(.body.weight(.medium))
+                  .foregroundStyle(Color.adaptiveInk)
+                Spacer()
+                Image(systemName: "chevron.right")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+            }
+          }
+          .listStyle(.plain)
+          .navigationTitle("选择歌手")
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button("关闭") { artistPickerOpen = false }
+            }
+          }
+        }
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+      }
+    }
+  }
+
+  private func handleArtistTap(song: Song, alwaysCollapse: Bool) {
+    let list = song.resolvedArtists
+    if list.count == 1 {
+      if alwaysCollapse || !isSplitPane { model.expanded = false }
+      model.openArtist(id: list[0].id, fallbackName: list[0].name)
+    } else if list.count > 1 {
+      artistPickerOpen = true
     }
   }
 
@@ -214,10 +263,7 @@ struct NowPlayingStage: View {
             VStack(alignment: .leading, spacing: 5) {
               Text(song.name).font(.headline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(2)
               Button {
-                if song.primaryArtistId > 0 {
-                  model.expanded = false
-                  model.openArtist(id: song.primaryArtistId, fallbackName: song.artists)
-                }
+                handleArtistTap(song: song, alwaysCollapse: true)
               } label: {
                 Text(song.artists).font(.caption).foregroundStyle(AppTheme.textSecondary).lineLimit(1)
               }
@@ -392,10 +438,7 @@ struct NowPlayingStage: View {
               VStack(alignment: .leading, spacing: 3) {
                 Text(song.name).font(.title3.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
                 Button {
-                  if song.primaryArtistId > 0 {
-                    if !isSplitPane { model.expanded = false }
-                    model.openArtist(id: song.primaryArtistId, fallbackName: song.artists)
-                  }
+                  handleArtistTap(song: song, alwaysCollapse: false)
                 } label: {
                   Text(song.artists).font(.subheadline).foregroundStyle(AppTheme.textSecondary).lineLimit(1)
                 }
@@ -582,6 +625,7 @@ struct NowPlayingStage: View {
   }
 
   private var playModeIcon: String {
+    if model.heartbeatActive { return "heart.fill" }
     switch model.playMode {
     case .sequential: return "text.line.first.and.arrowtriangle.forward"
     case .loop: return "repeat"

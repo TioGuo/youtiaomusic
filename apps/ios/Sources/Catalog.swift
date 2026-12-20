@@ -55,6 +55,11 @@ enum PlayMode: String, CaseIterable {
   case shuffle = "随机播放"
 }
 
+struct ArtistCredit: Codable, Equatable, Identifiable {
+  let id: Int64
+  let name: String
+}
+
 struct ArtistRef: Identifiable, Hashable {
   let id: Int64
   let name: String
@@ -70,6 +75,62 @@ struct Song: Codable, Identifiable, Equatable {
   let album: String
   let coverString: String?
   let durationMs: Int64
+  let artistCredits: [ArtistCredit]
+
+  init(
+    id: Int64,
+    name: String,
+    artists: String,
+    primaryArtistId: Int64,
+    album: String,
+    coverString: String?,
+    durationMs: Int64,
+    artistCredits: [ArtistCredit] = []
+  ) {
+    self.id = id
+    self.name = name
+    self.artists = artists
+    self.primaryArtistId = primaryArtistId
+    self.album = album
+    self.coverString = coverString
+    self.durationMs = durationMs
+    self.artistCredits = artistCredits
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, artists, primaryArtistId, album, coverString, durationMs, artistCredits
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(Int64.self, forKey: .id)
+    name = try c.decode(String.self, forKey: .name)
+    artists = try c.decode(String.self, forKey: .artists)
+    primaryArtistId = try c.decode(Int64.self, forKey: .primaryArtistId)
+    album = try c.decode(String.self, forKey: .album)
+    coverString = try c.decodeIfPresent(String.self, forKey: .coverString)
+    durationMs = try c.decode(Int64.self, forKey: .durationMs)
+    artistCredits = try c.decodeIfPresent([ArtistCredit].self, forKey: .artistCredits) ?? []
+  }
+
+  var resolvedArtists: [ArtistCredit] {
+    if !artistCredits.isEmpty {
+      var seen = Set<String>()
+      return artistCredits.filter { credit in
+        let clean = credit.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return false }
+        let key = credit.id > 0 ? String(credit.id) : clean
+        return seen.insert(key).inserted
+      }
+    }
+    let parts = artists
+      .components(separatedBy: "/")
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && $0 != "未知艺人" }
+    return parts.enumerated().map { idx, n in
+      ArtistCredit(id: idx == 0 ? primaryArtistId : 0, name: n)
+    }
+  }
 
   var cover: URL? { Catalog.media(coverString, size: 400) }
   var largeCover: URL? { Catalog.media(coverString, size: 640) }
@@ -348,8 +409,18 @@ enum Catalog {
     let id = int64(raw["id"])
     guard id > 0 else { return nil }
     let artistObjs = (raw["ar"] as? [[String: Any]]) ?? (raw["artists"] as? [[String: Any]]) ?? []
-    let names = artistObjs.compactMap { $0["name"] as? String }.filter { !$0.isEmpty }
-    let primaryArtistId = int64(artistObjs.first?["id"])
+    var names: [String] = []
+    var credits: [ArtistCredit] = []
+    var primaryArtistId: Int64 = 0
+    for item in artistObjs {
+      let n = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let aid = int64(item["id"])
+      if !n.isEmpty {
+        names.append(n)
+        credits.append(ArtistCredit(id: aid, name: n))
+      }
+      if primaryArtistId == 0 && aid > 0 { primaryArtistId = aid }
+    }
     let albumObj = (raw["al"] as? [String: Any]) ?? (raw["album"] as? [String: Any])
     let rawPic = (albumObj?["picUrl"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackCover
     return Song(
@@ -359,7 +430,8 @@ enum Catalog {
       primaryArtistId: primaryArtistId,
       album: (albumObj?["name"] as? String) ?? "",
       coverString: rawPic,
-      durationMs: max(0, int64(raw["dt"] ?? raw["duration"]))
+      durationMs: max(0, int64(raw["dt"] ?? raw["duration"])),
+      artistCredits: credits
     )
   }
 

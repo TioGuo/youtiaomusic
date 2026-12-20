@@ -281,17 +281,39 @@ class LocalStore(private val context: Context) {
     put("album", s.album)
     put("cover", s.cover ?: JSONObject.NULL)
     put("durationMs", s.durationMs)
+    if (s.artistCredits.isNotEmpty()) {
+      put("artistCredits", JSONArray().apply {
+        s.artistCredits.forEach { c ->
+          put(JSONObject().apply {
+            put("id", c.id)
+            put("name", c.name)
+          })
+        }
+      })
+    }
   }
 
-  private fun jsonToSong(o: JSONObject): Song = Song(
-    id = o.optString("id"),
-    title = o.optString("title"),
-    artists = o.optString("artists"),
-    primaryArtistId = o.optLong("primaryArtistId", 0L),
-    album = o.optString("album"),
-    cover = o.optString("cover").takeIf { it.isNotBlank() && it != "null" },
-    durationMs = o.optLong("durationMs", 0L)
-  )
+  private fun jsonToSong(o: JSONObject): Song {
+    val credits = mutableListOf<ArtistCredit>()
+    val arr = o.optJSONArray("artistCredits")
+    if (arr != null) {
+      for (i in 0 until arr.length()) {
+        val c = arr.optJSONObject(i) ?: continue
+        val name = c.optString("name").trim()
+        if (name.isNotEmpty()) credits.add(ArtistCredit(c.optLong("id", 0L), name))
+      }
+    }
+    return Song(
+      id = o.optString("id"),
+      title = o.optString("title"),
+      artists = o.optString("artists"),
+      primaryArtistId = o.optLong("primaryArtistId", 0L),
+      album = o.optString("album"),
+      cover = o.optString("cover").takeIf { it.isNotBlank() && it != "null" },
+      durationMs = o.optLong("durationMs", 0L),
+      artistCredits = credits
+    )
+  }
 
   private fun encodeSongs(songs: List<Song>): String = JSONArray().apply {
     songs.forEach { put(songToJson(it)) }

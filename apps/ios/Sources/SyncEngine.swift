@@ -728,6 +728,8 @@ final class IOSSyncHost {
         playMode: state.playMode,
         heartbeat: state.heartbeat,
         quality: state.quality,
+        liked: state.liked,
+        likeSync: state.likeSync,
         volume: state.volume
       )
       self.latestState = stamped

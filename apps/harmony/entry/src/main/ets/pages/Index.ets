@@ -1055,7 +1055,25 @@ struct Index {
   }
 
   private async openArtist(artistId: number, fallbackName: string = '艺人主页', fallbackCover: string = ''): Promise<void> {
-    if (artistId <= 0) return
+    let resolvedId = artistId
+    let resolvedCover = fallbackCover
+    if (resolvedId <= 0) {
+      const cleanName = fallbackName.trim()
+      if (!cleanName || cleanName === '艺人主页' || cleanName === '未知艺人') return
+      try {
+        const matches = await searchArtists(cleanName)
+        const firstId = matches.length > 0 ? (matches[0].id ?? 0) : 0
+        if (firstId > 0) {
+          resolvedId = firstId
+          const firstCover = matches[0].cover ?? ''
+          if (!resolvedCover && firstCover.length > 0) resolvedCover = firstCover
+        }
+      } catch {}
+    }
+    if (resolvedId <= 0) {
+      this.showBanner('暂未找到该歌手主页')
+      return
+    }
     const token = ++this.artistReqId
     this.artistLoading = true
     this.artistError = ''
@@ -1064,15 +1082,15 @@ struct Index {
       curve: curves.interpolatingSpring(0, 1, 240, 26)
     }, () => {
       this.activeArtist = {
-        id: artistId,
+        id: resolvedId,
         name: fallbackName,
-        cover: fallbackCover,
+        cover: resolvedCover,
         description: '',
         songs: []
       }
     })
     try {
-      const detail = await fetchArtistDetail(artistId)
+      const detail = await fetchArtistDetail(resolvedId)
       if (token !== this.artistReqId) return
       this.activeArtist = detail
       if (detail.songs.length === 0) {

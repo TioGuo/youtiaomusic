@@ -1084,7 +1084,19 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   fun openArtist(id: Long, fallbackName: String = "艺人主页", fallbackCover: String? = null) {
-    if (id <= 0L) return
+    if (id <= 0L) {
+      val cleanName = fallbackName.trim()
+      if (cleanName.isEmpty() || cleanName == "艺人主页" || cleanName == "未知艺人") return
+      viewModelScope.launch {
+        val match = runCatching { Catalog.searchArtists(cleanName).firstOrNull() }.getOrNull()
+        if (match != null && match.id > 0L) {
+          openArtist(match.id, match.name, match.cover ?: fallbackCover)
+        } else {
+          showBanner("暂未找到该歌手主页")
+        }
+      }
+      return
+    }
     activePlaylist = null
     artistLoading = true
     activeArtist = ArtistDetail(id, fallbackName, fallbackCover, "", emptyList())

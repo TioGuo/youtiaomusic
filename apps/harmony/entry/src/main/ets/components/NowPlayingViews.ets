@@ -1,5 +1,6 @@
 import { curves } from '@kit.ArkUI'
 import {
+  Artist,
   artistText,
   AudioQuality,
   formatTime,
@@ -327,6 +328,8 @@ export struct NowPlayingStageView {
   onToggleTranslation: () => void = () => {}
   onToggleRomanization: () => void = () => {}
   onLyricViewportChange: (height: number) => void = () => {}
+  @State private artistPickerOpen: boolean = false
+
   onLyricAppear: () => void = () => {}
   onManualScrollTouch: () => void = () => {}
   onSeekLyric: (timeMs: number) => void = () => {}
@@ -347,6 +350,47 @@ export struct NowPlayingStageView {
   onPlayFromQueue: (index: number) => void = () => {}
   onEnqueueSong: (song: Song) => void = () => {}
   onRemoveQueueAt: (index: number) => void = () => {}
+
+  private resolvedSongArtists(): Artist[] {
+    if (!this.song) return []
+    const out: Artist[] = []
+    const seen: Set<string> = new Set()
+    for (let i = 0; i < this.song.ar.length; i++) {
+      const item = this.song.ar[i]
+      const cleanName = item.name ? item.name.trim() : ''
+      if (!cleanName) continue
+      const aid = item.id ?? 0
+      const key = aid > 0 ? String(aid) : cleanName
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ id: aid, name: cleanName })
+    }
+    if (out.length === 0) {
+      const parts = artistText(this.song).split('/').map((s: string) => s.trim()).filter((s: string) => s.length > 0 && s !== '未知艺人')
+      for (let i = 0; i < parts.length; i++) {
+        out.push({ id: 0, name: parts[i] })
+      }
+    }
+    return out
+  }
+
+  private openArtistCredit(artist: Artist, collapseInLandscape: boolean): void {
+    this.artistPickerOpen = false
+    if (collapseInLandscape || !this.isSplitPane) {
+      this.onCollapse()
+    }
+    this.onOpenArtist(artist.id ?? 0, artist.name)
+  }
+
+  private handleArtistTap(collapseInLandscape: boolean): void {
+    const list = this.resolvedSongArtists()
+    if (list.length === 0) return
+    if (list.length === 1) {
+      this.openArtistCredit(list[0], collapseInLandscape)
+      return
+    }
+    this.artistPickerOpen = true
+  }
 
   @Builder
   private landscapeContent() {
@@ -414,11 +458,7 @@ export struct NowPlayingStageView {
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .flexShrink(1)
                     .onClick(() => {
-                      const firstArtist = this.song?.ar[0]
-                      if (firstArtist?.id) {
-                        this.onCollapse()
-                        this.onOpenArtist(firstArtist.id, firstArtist.name)
-                      }
+                      this.handleArtistTap(true)
                     })
                   if (this.heartbeatActive) {
                     Text('心动')
@@ -517,9 +557,10 @@ export struct NowPlayingStageView {
             Row() {
               Column() {
                 SymbolGlyph(
-                  this.playMode === 'sequential' ? $r('sys.symbol.order_play')
-                    : this.playMode === 'repeat' ? $r('sys.symbol.repeat_1')
-                      : this.playMode === 'shuffle' ? $r('sys.symbol.shuffle') : $r('sys.symbol.repeat')
+                  this.heartbeatActive ? $r('sys.symbol.heart_fill')
+                    : this.playMode === 'sequential' ? $r('sys.symbol.order_play')
+                      : this.playMode === 'repeat' ? $r('sys.symbol.repeat_1')
+                        : this.playMode === 'shuffle' ? $r('sys.symbol.shuffle') : $r('sys.symbol.repeat')
                 )
                   .fontSize(19)
                   .fontColor([this.playMode === 'loop' && !this.heartbeatActive ? this.colors.textMuted : this.accent])
@@ -837,11 +878,7 @@ export struct NowPlayingStageView {
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                         .flexShrink(1)
                         .onClick(() => {
-                          const firstArtist = this.song?.ar[0]
-                          if (firstArtist?.id) {
-                            if (!this.isSplitPane) this.onCollapse()
-                            this.onOpenArtist(firstArtist.id, firstArtist.name)
-                          }
+                          this.handleArtistTap(false)
                         })
                       if (this.heartbeatActive) {
                         Text('心动')
@@ -1000,14 +1037,16 @@ export struct NowPlayingStageView {
                       .width('100%')
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.MARQUEE })
+                      .onClick(() => { this.onSetLyricsMode(false) })
                     Text(artistText(this.song))
                       .fontSize(12)
                       .fontColor(this.colors.textSecondary)
                       .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .onClick(() => { this.handleArtistTap(false) })
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
-                  .onClick(() => { this.onSetLyricsMode(false) })
 
                   Row({ space: 6 }) {
                     Text('译')
@@ -1178,13 +1217,15 @@ export struct NowPlayingStageView {
             Row() {
               Column() {
                 SymbolGlyph(
-                  this.playMode === 'sequential'
-                    ? $r('sys.symbol.order_play')
-                    : this.playMode === 'repeat'
-                      ? $r('sys.symbol.repeat_1')
-                      : this.playMode === 'shuffle'
-                        ? $r('sys.symbol.shuffle')
-                        : $r('sys.symbol.repeat')
+                  this.heartbeatActive
+                    ? $r('sys.symbol.heart_fill')
+                    : this.playMode === 'sequential'
+                      ? $r('sys.symbol.order_play')
+                      : this.playMode === 'repeat'
+                        ? $r('sys.symbol.repeat_1')
+                        : this.playMode === 'shuffle'
+                          ? $r('sys.symbol.shuffle')
+                          : $r('sys.symbol.repeat')
                 )
                   .fontSize(22)
                   .fontColor([this.playMode === 'loop' && !this.heartbeatActive ? this.colors.textSecondary : this.accent])
@@ -1344,6 +1385,90 @@ export struct NowPlayingStageView {
         }
         .width('100%')
         .height('62%')
+        .borderRadius({ topLeft: 28, topRight: 28 })
+        .clip(true)
+        .backgroundColor(this.sheetTint)
+        .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
+        .border({ width: 0.9, color: this.colors.borderStrong })
+        .shadow({ radius: 34, color: this.colors.scrimMedium, offsetY: -8 })
+        .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+      }
+
+      if (this.artistPickerOpen && this.song) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor(this.colors.scrimMedium)
+          .onClick(() => { this.artistPickerOpen = false })
+          .transition(TransitionEffect.OPACITY)
+
+        Column({ space: 10 }) {
+          Row() {
+            Text('选择歌手')
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.textPrimary)
+              .layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(18)
+              .fontColor([this.colors.textSecondary])
+              .padding(6)
+              .onClick(() => { this.artistPickerOpen = false })
+          }
+          .width('100%')
+          .padding({
+            left: this.isLandscapePhone ? Math.max(20, this.safeLeft + 14) : 20,
+            right: this.isLandscapePhone ? Math.max(16, this.safeRight + 10) : 16,
+            top: 18
+          })
+
+          List({ space: 6 }) {
+            ForEach(this.resolvedSongArtists(), (artist: Artist, idx: number) => {
+              ListItem() {
+                Row({ space: 12 }) {
+                  Column() {
+                    SymbolGlyph($r('sys.symbol.person_fill'))
+                      .fontSize(17)
+                      .fontColor([this.accent])
+                  }
+                  .width(38)
+                  .height(38)
+                  .borderRadius(19)
+                  .backgroundColor(this.colors.surfaceElevated)
+                  .justifyContent(FlexAlign.Center)
+
+                  Text(artist.name)
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.textPrimary)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                    .fontSize(14)
+                    .fontColor([this.colors.textFaint])
+                }
+                .width('100%')
+                .padding({ left: 12, right: 14, top: 10, bottom: 10 })
+                .borderRadius(14)
+                .backgroundColor(this.colors.surfaceCard)
+                .onClick(() => {
+                  this.openArtistCredit(artist, this.isLandscapePhone)
+                })
+              }
+            }, (artist: Artist, idx: number) => 'artist-pick-' + idx + '-' + artist.id + '-' + artist.name)
+          }
+          .width('100%')
+          .constraintSize({ maxHeight: 320 })
+          .padding({
+            left: this.isLandscapePhone ? Math.max(16, this.safeLeft + 12) : 16,
+            right: this.isLandscapePhone ? Math.max(16, this.safeRight + 12) : 16,
+            bottom: this.safeBottom + 16
+          })
+          .scrollBar(BarState.Off)
+        }
+        .width('100%')
         .borderRadius({ topLeft: 28, topRight: 28 })
         .clip(true)
         .backgroundColor(this.sheetTint)

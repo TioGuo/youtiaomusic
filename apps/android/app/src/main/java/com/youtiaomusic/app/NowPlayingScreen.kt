@@ -246,6 +246,63 @@ internal fun SyncedLyricList(
         }
       }
     }
+
+    if (showArtistPicker && song != null) {
+      val artistList = song.resolvedArtists()
+      Box(
+        Modifier.fillMaxSize().background(appColors().scrimMedium).clickable { showArtistPicker = false },
+        contentAlignment = Alignment.BottomCenter
+      ) {
+        Column(
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(dockTint)
+            .border(0.8.dp, appColors().borderStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .clickable(enabled = false) {}
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("选择歌手", color = appColors().textPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            IconButton(onClick = { showArtistPicker = false }) {
+              Icon(Icons.Rounded.Close, null, tint = appColors().textPrimary)
+            }
+          }
+          LazyColumn(
+            Modifier.fillMaxWidth().heightIn(max = 320.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            itemsIndexed(artistList, key = { idx, c -> "ap-$idx-${c.id}-${c.name}" }) { _, credit ->
+              Row(
+                Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(14.dp))
+                  .background(appColors().surfaceCard)
+                  .clickable {
+                    showArtistPicker = false
+                    if (!isSplitPane || isLandscapePhone) model.expanded = false
+                    model.openArtist(credit.id, credit.name)
+                  }
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                Box(
+                  Modifier.size(38.dp).clip(CircleShape).background(appColors().surfaceElevated),
+                  contentAlignment = Alignment.Center
+                ) {
+                  Icon(Icons.Rounded.Person, null, tint = accent, modifier = Modifier.size(19.dp))
+                }
+                Text(credit.name, color = appColors().textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Icon(Icons.Rounded.ChevronRight, null, tint = appColors().textFaint, modifier = Modifier.size(18.dp))
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -313,7 +370,8 @@ internal fun LandscapeNowPlayingContent(
   song: Song,
   activeIdx: Int,
   accent: Color,
-  coverScale: Float
+  coverScale: Float,
+  onArtistTap: () -> Unit
 ) {
   var dragging by remember { mutableStateOf(false) }
   var dragPos by remember { mutableFloatStateOf(0f) }
@@ -384,12 +442,7 @@ internal fun LandscapeNowPlayingContent(
               fontSize = 13.sp,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.clickable {
-                if (song.primaryArtistId > 0L) {
-                  model.expanded = false
-                  model.openArtist(song.primaryArtistId, song.artists)
-                }
-              }
+              modifier = Modifier.clickable { onArtistTap() }
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
               Icon(
@@ -454,7 +507,8 @@ internal fun LandscapeNowPlayingContent(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           IconButton(onClick = { model.cyclePlayMode() }, modifier = Modifier.size(38.dp)) {
             Icon(
-              when (model.playMode) {
+              if (model.heartbeatActive) Icons.Rounded.Favorite
+              else when (model.playMode) {
                 PlayMode.REPEAT -> Icons.Rounded.RepeatOne
                 PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
                 PlayMode.SEQUENTIAL -> Icons.Rounded.PlaylistPlay
@@ -524,6 +578,16 @@ internal fun NowPlayingStage(
   isLandscapePhone: Boolean = false
 ) {
   val song = model.currentSong
+  var showArtistPicker by remember { mutableStateOf(false) }
+  val handleArtistTap: () -> Unit = {
+    val list = song?.resolvedArtists().orEmpty()
+    if (list.size == 1) {
+      if (!isSplitPane || isLandscapePhone) model.expanded = false
+      model.openArtist(list[0].id, list[0].name)
+    } else if (list.size > 1) {
+      showArtistPicker = true
+    }
+  }
   val activeIdx = Catalog.activeLyricIndex(model.lyricLines, model.elapsedMs)
   val coverScale by animateFloatAsState(
     targetValue = if (model.playing) 1f else 0.91f,
@@ -542,7 +606,7 @@ internal fun NowPlayingStage(
       .background(Brush.verticalGradient(listOf(glowTop, glowMid, appColors().bgSecondary)))
   ) {
     if (isLandscapePhone && !isSplitPane && song != null) {
-      LandscapeNowPlayingContent(model, song, activeIdx, accent, coverScale)
+      LandscapeNowPlayingContent(model, song, activeIdx, accent, coverScale, onArtistTap = handleArtistTap)
     } else {
     Column(
       Modifier
@@ -650,12 +714,7 @@ internal fun NowPlayingStage(
                     color = appColors().textSecondary,
                     fontSize = 14.sp,
                     maxLines = 1,
-                    modifier = Modifier.clickable {
-                      if (song.primaryArtistId > 0L) {
-                        if (!isSplitPane) model.expanded = false
-                        model.openArtist(song.primaryArtistId, song.artists)
-                      }
-                    }
+                    modifier = Modifier.clickable { handleArtistTap() }
                   )
                 }
                 IconButton(
@@ -810,7 +869,8 @@ internal fun NowPlayingStage(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           IconButton(onClick = { model.cyclePlayMode() }) {
             Icon(
-              when (model.playMode) {
+              if (model.heartbeatActive) Icons.Rounded.Favorite
+              else when (model.playMode) {
                 PlayMode.REPEAT -> Icons.Rounded.RepeatOne
                 PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
                 PlayMode.SEQUENTIAL -> Icons.Rounded.PlaylistPlay
@@ -881,6 +941,63 @@ internal fun NowPlayingStage(
                     Icon(Icons.Rounded.Close, null, tint = appColors().textFaint, modifier = Modifier.size(16.dp))
                   }
                 }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (showArtistPicker && song != null) {
+      val artistList = song.resolvedArtists()
+      Box(
+        Modifier.fillMaxSize().background(appColors().scrimMedium).clickable { showArtistPicker = false },
+        contentAlignment = Alignment.BottomCenter
+      ) {
+        Column(
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(dockTint)
+            .border(0.8.dp, appColors().borderStrong, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .clickable(enabled = false) {}
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("选择歌手", color = appColors().textPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            IconButton(onClick = { showArtistPicker = false }) {
+              Icon(Icons.Rounded.Close, null, tint = appColors().textPrimary)
+            }
+          }
+          LazyColumn(
+            Modifier.fillMaxWidth().heightIn(max = 320.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            itemsIndexed(artistList, key = { idx, c -> "ap-$idx-${c.id}-${c.name}" }) { _, credit ->
+              Row(
+                Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(14.dp))
+                  .background(appColors().surfaceCard)
+                  .clickable {
+                    showArtistPicker = false
+                    if (!isSplitPane || isLandscapePhone) model.expanded = false
+                    model.openArtist(credit.id, credit.name)
+                  }
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                Box(
+                  Modifier.size(38.dp).clip(CircleShape).background(appColors().surfaceElevated),
+                  contentAlignment = Alignment.Center
+                ) {
+                  Icon(Icons.Rounded.Person, null, tint = accent, modifier = Modifier.size(19.dp))
+                }
+                Text(credit.name, color = appColors().textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Icon(Icons.Rounded.ChevronRight, null, tint = appColors().textFaint, modifier = Modifier.size(18.dp))
               }
             }
           }

@@ -43,6 +43,8 @@ enum class PlayMode(val label: String) {
   SHUFFLE("随机播放")
 }
 
+data class ArtistCredit(val id: Long, val name: String)
+
 data class ArtistRef(val id: Long, val name: String, val cover: String? = null, val description: String = "")
 
 data class Song(
@@ -52,8 +54,23 @@ data class Song(
   val primaryArtistId: Long = 0L,
   val album: String = "",
   val cover: String? = null,
-  val durationMs: Long = 0L
-)
+  val durationMs: Long = 0L,
+  val artistCredits: List<ArtistCredit> = emptyList()
+) {
+  fun resolvedArtists(): List<ArtistCredit> {
+    if (artistCredits.isNotEmpty()) {
+      val seen = linkedSetOf<String>()
+      return artistCredits.filter { credit ->
+        val name = credit.name.trim()
+        name.isNotEmpty() && seen.add(if (credit.id > 0L) credit.id.toString() else name)
+      }
+    }
+    val parts = artists.split("/").map { it.trim() }.filter { it.isNotEmpty() && it != "未知艺人" }
+    return parts.mapIndexed { idx, name ->
+      ArtistCredit(id = if (idx == 0) primaryArtistId else 0L, name = name)
+    }
+  }
+}
 
 data class PlaylistSummary(
   val id: Long,
@@ -297,12 +314,17 @@ object Catalog {
     if (id <= 0L) return null
     val artistsArr = obj.optJSONArray("ar") ?: obj.optJSONArray("artists") ?: JSONArray()
     val artistNames = mutableListOf<String>()
+    val credits = mutableListOf<ArtistCredit>()
     var primaryArtistId = 0L
     for (i in 0 until artistsArr.length()) {
       val a = artistsArr.optJSONObject(i) ?: continue
-      val name = a.optString("name")
-      if (name.isNotEmpty()) artistNames.add(name)
-      if (primaryArtistId == 0L) primaryArtistId = a.optLong("id", 0L)
+      val name = a.optString("name").trim()
+      val aid = a.optLong("id", 0L)
+      if (name.isNotEmpty()) {
+        artistNames.add(name)
+        credits.add(ArtistCredit(id = aid, name = name))
+      }
+      if (primaryArtistId == 0L) primaryArtistId = aid
     }
     val album = obj.optJSONObject("al") ?: obj.optJSONObject("album")
     val coverRaw = album?.optString("picUrl").takeUnless { it.isNullOrBlank() } ?: fallbackCover
@@ -313,7 +335,8 @@ object Catalog {
       primaryArtistId = primaryArtistId,
       album = album?.optString("name").orEmpty(),
       cover = media(coverRaw, 400),
-      durationMs = obj.optLong("dt", obj.optLong("duration", 0L)).coerceAtLeast(0L)
+      durationMs = obj.optLong("dt", obj.optLong("duration", 0L)).coerceAtLeast(0L),
+      artistCredits = credits
     )
   }
 

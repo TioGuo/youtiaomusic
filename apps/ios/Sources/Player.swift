@@ -1000,7 +1000,18 @@ final class Player: ObservableObject {
   }
 
   func openArtist(id: Int64, fallbackName: String = "艺人主页", fallbackCover: URL? = nil) {
-    guard id > 0 else { return }
+    if id <= 0 {
+      let cleanName = fallbackName.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !cleanName.isEmpty, cleanName != "艺人主页", cleanName != "未知艺人" else { return }
+      Task {
+        if let match = (try? await Catalog.searchArtists(cleanName))?.first, match.id > 0 {
+          openArtist(id: match.id, fallbackName: match.name, fallbackCover: match.cover ?? fallbackCover)
+        } else {
+          showBanner("暂未找到该歌手主页")
+        }
+      }
+      return
+    }
     activePlaylist = nil
     artistLoading = true
     activeArtist = ArtistDetail(id: id, name: fallbackName, cover: fallbackCover, description: "", songs: [])
