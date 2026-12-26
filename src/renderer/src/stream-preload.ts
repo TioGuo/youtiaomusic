@@ -36,7 +36,10 @@ export function useStreamPreload(
     standby.load()
   }, [standby])
 
-  useEffect(() => clear, [clear, accountId])
+  useEffect(() => {
+    void accountId
+    return clear
+  }, [clear, accountId])
 
   useEffect(() => {
     if (!playing || !nextId || matches(preloaded.current, nextId, quality, accountId)) return

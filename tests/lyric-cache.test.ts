@@ -51,6 +51,7 @@ test('disk cache reads fresh entries, ignores expired or oversized ones and prun
   await utimes(join(directory, older), old, old)
   await cache.write('b', '7890ab')
   // 另开一个容量更小的实例，避免和写入时触发的后台清理竞争。
+  // biome-ignore lint/complexity/useLiteralKeys: unit test invokes private prune helper directly
   await new DiskCache(directory, 10)['prune']()
   const remaining = await readdir(directory)
   assert.equal(remaining.length, 1)

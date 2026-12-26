@@ -159,6 +159,8 @@ export function DownloadsPage({ downloads, notify }: {
   const [repairing, setRepairing] = useState<string | null>(null)
 
   useEffect(() => {
+    void attempt
+    void downloads.revision
     let current = true
     setError('')
     void window.music.downloads().then(

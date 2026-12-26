@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Track } from '../../shared/music'
 
 export function usePlaylistSelection(tracks: Track[], trackIds: string[] | undefined, busy: boolean) {
@@ -10,11 +10,11 @@ export function usePlaylistSelection(tracks: Track[], trackIds: string[] | undef
   const selected = useMemo(() => allIds.filter(id => selectedIds.has(id)), [allIds, selectedIds])
   const allSelected = allIds.length > 0 && selected.length === allIds.length
 
-  function exitSelection() {
+  const exitSelection = useCallback(() => {
     setSelecting(false)
     setSelectedIds(new Set())
     lastClickedIndex.current = null
-  }
+  }, [])
 
   useEffect(() => {
     if (!selecting || busy) return
@@ -26,7 +26,7 @@ export function usePlaylistSelection(tracks: Track[], trackIds: string[] | undef
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selecting, busy])
+  }, [selecting, busy, exitSelection])
 
   function toggleTrack(id: string, index: number, shiftKey: boolean) {
     if (busy) return

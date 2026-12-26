@@ -37,7 +37,7 @@ function matchKey(text: string) {
 
 // 合作艺人有时写在歌名里。保留 Live、Remix 等决定版本的字样。
 function titleOf(text: string) {
-  return text.normalize('NFKC').replace(/\s*(?:[(\[]\s*|\s+)(?:feat(?:uring)?|ft)\.?\s+[^)\]]+[)\]]?\s*$/i, '').trim()
+  return text.normalize('NFKC').replace(/\s*(?:[([]\s*|\s+)(?:feat(?:uring)?|ft)\.?\s+[^)\]]+[)\]]?\s*$/i, '').trim()
 }
 
 function sameArtists(expected: string[], candidate: string[]) {

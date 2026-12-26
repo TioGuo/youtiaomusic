@@ -38,6 +38,7 @@ export function useLikedSongs(
   const [refresh, setRefresh] = useState(0)
 
   useEffect(() => {
+    void refresh
     if (!accountId) {
       setSnapshot(undefined)
       setBusy(false)

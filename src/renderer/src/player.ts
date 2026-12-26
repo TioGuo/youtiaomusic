@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { diagnostics } from '../../shared/diagnostics'
-import { type AudioQuality, type Stream, type Track } from '../../shared/music'
+import type { AudioQuality, Stream, Track } from '../../shared/music'
 import { useMediaSession, type PlayerStatus } from './media-session'
 import { useStreamPreload } from './stream-preload'
 import { readAutoMix, useAutoMix } from './use-auto-mix'
@@ -53,15 +53,23 @@ export function usePlayer(accountId?: string) {
   const order = useMemo(() => queueOrder(queue, !heartbeat && mode === 'shuffle' ? shuffle.current : null), [queue, mode, heartbeat])
   const sections = useMemo(() => queueSections(order, queue.index), [order, queue.index])
 
+  const mixEngineRef = useRef<{ current: { position?: number; active?: boolean; cancel: () => void; setVolume: (level: number) => void } | null }>({ current: null })
+  const playbackHandlersRef = useRef({
+    finish: () => {},
+    recover: () => {},
+    move: (_direction: -1 | 1) => {},
+  })
+
   const fade = useAudioFade({
     audio,
     autoMix,
     shouldPlay,
-    onVolumeChange: level => engine.current?.setVolume(level),
+    onVolumeChange: level => mixEngineRef.current.current?.setVolume(level),
   })
 
   const readLyricTime = useCallback(() => {
-    const mixed = engine.current?.position
+    const mixer = mixEngineRef.current.current
+    const mixed = mixer?.position
     if (mixed !== undefined) return mixed * 1000
     const stream = currentStream.current
     if (!stream || !audio.readyState || audio.currentSrc !== stream.url) return null
@@ -72,14 +80,14 @@ export function usePlayer(accountId?: string) {
     return (Math.max(0, Math.min(audio.currentTime, end) - start) + stream.trial.startSeconds) * 1000
   }, [audio])
 
-  function setHeartbeatMode(active: boolean) {
+  const setHeartbeatMode = useCallback((active: boolean) => {
     if (active === isHeartbeat.current) return
     isHeartbeat.current = active
     if (!active && currentMode.current === 'shuffle') {
       shuffle.current = reconcileShuffle(currentQueue.current, [])
     }
     setHeartbeat(active)
-  }
+  }, [])
 
   function updateQueue(next: Queue) {
     if (!isHeartbeat.current && currentMode.current === 'shuffle') shuffle.current = reconcileShuffle(next, shuffle.current)
@@ -232,10 +240,11 @@ export function usePlayer(accountId?: string) {
 
     const onTime = () => {
       if (!currentMedia()) return
+      const mixer = mixEngineRef.current.current
       const range = streamBounds(audio, currentStream.current, (activeTrack()?.durationMs ?? 0) / 1000)
-      setPosition(engine.current?.position ?? Math.max(0, Math.min(range.end, audio.currentTime) - range.start))
+      setPosition(mixer?.position ?? Math.max(0, Math.min(range.end, audio.currentTime) - range.start))
       const span = Math.max(0, range.end - range.start)
-      if (!engine.current?.active && fadeEnabledRef.current && shouldPlay.current && span > 1) {
+      if (!mixer?.active && fadeEnabledRef.current && shouldPlay.current && span > 1) {
         const endFade = Math.min(fadeSecondsRef.current, span * 0.35)
         tailGain.current = endFadeFactor(range.end - audio.currentTime, endFade)
         applyAudioVolume()
@@ -243,14 +252,17 @@ export function usePlayer(accountId?: string) {
         tailGain.current = 1
         applyAudioVolume()
       }
-      if (shouldPlay.current && currentStream.current?.trial && range.end > range.start && audio.currentTime >= range.end) finish()
+      if (shouldPlay.current && currentStream.current?.trial && range.end > range.start && audio.currentTime >= range.end) {
+        playbackHandlersRef.current.finish()
+      }
     }
     const onMetadata = () => {
       if (!currentMedia()) return
+      const mixer = mixEngineRef.current.current
       const range = streamBounds(audio, currentStream.current, (activeTrack()?.durationMs ?? 0) / 1000)
       setDuration(Math.max(0, range.end - range.start))
       if (pendingSeek.current !== null) {
-        const seconds = Math.max(0, Math.min(range.end - range.start, engine.current?.position ?? pendingSeek.current))
+        const seconds = Math.max(0, Math.min(range.end - range.start, mixer?.position ?? pendingSeek.current))
         pendingSeek.current = null
         audio.currentTime = range.start + seconds
         setPosition(seconds)
@@ -277,8 +289,8 @@ export function usePlayer(accountId?: string) {
     const onWaiting = () => {
       if (currentMedia() && shouldPlay.current) setStatus('loading')
     }
-    const onEnd = () => { if (currentMedia()) finish() }
-    const onError = () => { if (currentMedia()) recover() }
+    const onEnd = () => { if (currentMedia()) playbackHandlersRef.current.finish() }
+    const onError = () => { if (currentMedia()) playbackHandlersRef.current.recover() }
     const listeners = {
       loadedmetadata: onMetadata, durationchange: onMetadata, timeupdate: onTime,
       playing: onPlaying, waiting: onWaiting, ended: onEnd, error: onError,
@@ -298,7 +310,7 @@ export function usePlayer(accountId?: string) {
     heartbeatRequests.invalidate()
     setHeartbeatLoading(false)
     if (!accountId && isHeartbeat.current) setHeartbeatMode(false)
-  }, [accountId, heartbeatRequests])
+  }, [accountId, heartbeatRequests, setHeartbeatMode])
 
   function seek(seconds: number) {
     if (!currentStream.current || audio.readyState === 0) return
@@ -371,9 +383,17 @@ export function usePlayer(accountId?: string) {
     }
   }
 
+  playbackHandlersRef.current = {
+    finish,
+    recover,
+    move: direction => {
+      const active = currentQueue.current
+      select(adjacentTrack(active, currentEffectiveMode(), ordered(active), direction))
+    },
+  }
+
   const move = useCallback((direction: -1 | 1) => {
-    const active = currentQueue.current
-    select(adjacentTrack(active, currentEffectiveMode(), ordered(active), direction))
+    playbackHandlersRef.current.move(direction)
   }, [])
 
   const selected = queue.entries[queue.index]?.track
@@ -403,6 +423,7 @@ export function usePlayer(accountId?: string) {
       return true
     },
   })
+  mixEngineRef.current = engine
   useMediaSession({
     selected, status, audio, position, duration, shouldPlay, canNext, canPrevious, toggle, seek, move,
   })

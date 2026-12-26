@@ -31,6 +31,7 @@ export function AccountDialog({ account, close, onAccount }: {
   }, [cooldown])
 
   useEffect(() => {
+    void version
     if (signedIn || tab !== 'qr') return
     let current = true
     let timer: ReturnType<typeof setTimeout> | undefined

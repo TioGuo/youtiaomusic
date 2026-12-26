@@ -415,7 +415,7 @@ function Lyrics({ player, lyrics, translation, romanization }: {
   const [active, harmony] = useLyricHighlight(lines, player, scrollRef)
   useEffect(() => {
     const scroll = scrollRef.current
-    if (!scroll) return
+    if (!scroll || !lines.length) return
     const wheel = (event: WheelEvent) => {
       if (!event.deltaY || event.ctrlKey || event.metaKey) return
       event.preventDefault()
@@ -434,6 +434,10 @@ function Lyrics({ player, lyrics, translation, romanization }: {
   }, [lines.length, markManualScroll, slideTo, stopScroll])
 
   useEffect(() => {
+    void active
+    void lines
+    void translation
+    void romanization
     const scroll = scrollRef.current
     if (!following || !scroll) return
     const line = activeRef.current
@@ -570,7 +574,10 @@ function QueuePopover({ player, open, onOpenChange }: {
   const currentKey = entries[index]?.key
   useLayoutEffect(() => {
     // 打开队列、切歌或切换播放模式时定位，播放进度更新不打断手动上翻。
-    if (!open || !queueBody.current) return
+    void currentKey
+    void player.mode
+    void player.heartbeat
+    if (!open || !renderBody || !queueBody.current) return
     queueBody.current.scrollTop = earlier.current?.offsetHeight ?? 0
   }, [open, renderBody, currentKey, player.mode, player.heartbeat])
   useEffect(() => {

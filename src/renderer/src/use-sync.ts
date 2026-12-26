@@ -270,6 +270,18 @@ export function useSync(player: Player, notify: (message: string) => void, likes
 
   // Broadcast state whenever key playback fields change while hosting.
   useEffect(() => {
+    void player.selected?.id
+    void player.status
+    void player.duration
+    void player.queue.index
+    void player.queue.entries.length
+    void player.mode
+    void player.heartbeat
+    void player.quality
+    void player.actualQuality
+    void player.volume
+    void likes?.revision
+    void likes?.hasAuthoritativeLikes
     if (status.role !== 'host') return
     void window.music.syncPublishState(buildHostSnapshot()).catch(() => {})
   }, [
@@ -371,7 +383,7 @@ export function useSync(player: Player, notify: (message: string) => void, likes
     const p = playerRef.current
     const expectedMs = estimateRoomPositionMs(remote, Date.now(), status.clockOffsetMs)
 
-    if (p.selected?.id !== remote.track.id) {
+    if (player.selected?.id !== remote.track.id) {
       lastRemoteTrackId.current = remote.track.id
       pendingSeekMs.current = expectedMs
       const list = remote.queue.length > 0 ? remote.queue.map(syncToTrack) : [syncToTrack(remote.track)]
@@ -380,20 +392,20 @@ export function useSync(player: Player, notify: (message: string) => void, likes
       return
     }
 
-    if (pendingSeekMs.current !== null && p.duration > 0) {
+    if (pendingSeekMs.current !== null && player.duration > 0) {
       const target = pendingSeekMs.current
       pendingSeekMs.current = null
       p.seek(target / 1000)
-    } else if (remote.playing && p.status === 'playing') {
+    } else if (remote.playing && player.status === 'playing') {
       const localMs = readPlayerPosMs(p)
       if (Math.abs(expectedMs - localMs) > 650) {
         p.seek(expectedMs / 1000)
       }
     }
 
-    if (remote.playing && p.status === 'paused') {
+    if (remote.playing && player.status === 'paused') {
       p.toggle()
-    } else if (!remote.playing && p.status === 'playing') {
+    } else if (!remote.playing && player.status === 'playing') {
       p.toggle()
     }
   }, [status.role, status.connected, status.listenTogether, status.remoteState, status.clockOffsetMs, player.selected?.id, player.duration, player.status])

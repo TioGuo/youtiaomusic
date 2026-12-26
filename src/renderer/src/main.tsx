@@ -50,6 +50,8 @@ function App() {
   const theme = useCoverTheme(cover, nextCover, lyricsOpen)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const requestedLyrics = useRef(false)
+  const searchInputRef = useRef(searchInput)
+  searchInputRef.current = searchInput
   const [saving, setSaving] = useState(false)
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false)
@@ -103,6 +105,7 @@ function App() {
   const updateAccount = useCallback((next: Account | null) => { setAccount(next); setSessionError('') }, [])
 
   useEffect(() => {
+    void sessionAttempt
     let current = true
     setSessionError('')
     void window.music.session().then(
@@ -117,8 +120,11 @@ function App() {
       if (accountOpen || document.querySelector('dialog[open]')) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        if (requestedLyrics.current) changeLyrics(false, () => searchInput.current?.focus())
-        else searchInput.current?.focus()
+        const focusSearch = () => {
+          searchInputRef.current.current?.focus()
+        }
+        if (requestedLyrics.current) changeLyrics(false, focusSearch)
+        else focusSearch()
       } else if (event.code === 'Space' && event.target instanceof HTMLElement
         && !event.target.closest('input, textarea, button, a, select, [contenteditable]')) {
         event.preventDefault()

@@ -911,7 +911,7 @@ export class SyncManager {
         return
       }
       this.clientReconnectAttempt++
-      const delay = Math.min(8000, 1000 * Math.pow(2, Math.min(3, this.clientReconnectAttempt - 1)))
+      const delay = Math.min(8000, 1000 * 2 ** Math.min(3, this.clientReconnectAttempt - 1))
       this.status = {
         ...this.status,
         connecting: true,

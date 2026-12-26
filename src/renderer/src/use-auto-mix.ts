@@ -38,8 +38,12 @@ export function useAutoMix({ enabled, audio, current, next, duration, nextDurati
     } catch { setMessage('当前设备无法启用混音') }
   }, [audio, enabled])
   useEffect(() => () => engine.current?.close(), [])
-  useEffect(() => () => engine.current?.cancel(), [accountId])
   useEffect(() => {
+    void accountId
+    return () => engine.current?.cancel()
+  }, [accountId])
+  useEffect(() => {
+    void accountId
     setMessage('')
     const mixer = engine.current
     if (enabled && !mixer) {

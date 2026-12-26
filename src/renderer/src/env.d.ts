@@ -7,5 +7,3 @@ declare global {
     desktopWindow: WindowControls
   }
 }
-
-export {}

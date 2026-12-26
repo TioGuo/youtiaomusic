@@ -27,6 +27,7 @@ export function useRecommendations(accountId: string | undefined, page: Route['k
   const [discoverAttempt, setDiscoverAttempt] = useState(0)
 
   useEffect(() => {
+    void page
     // 网易云日推按北京时间更新，回到窗口或切页时重新检查日期。
     const refreshDate = () => setDailyDate(recommendationDate.format())
     refreshDate()
@@ -35,6 +36,8 @@ export function useRecommendations(accountId: string | undefined, page: Route['k
   }, [page])
 
   useEffect(() => {
+    void dailyAttempt
+    void dailyDate
     if (!accountId) {
       setDailyResult(null)
       return
@@ -51,6 +54,8 @@ export function useRecommendations(accountId: string | undefined, page: Route['k
   }, [accountId, dailyAttempt, dailyDate])
 
   useEffect(() => {
+    void discoverAttempt
+    void accountId
     let current = true
     setDiscovery({ playlists: [], error: '', loading: true })
     void window.music.discover().then(

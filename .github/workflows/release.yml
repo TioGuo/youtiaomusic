@@ -27,8 +27,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck and run tests
+      - name: Lint, typecheck and run tests
         run: |
+          npm run lint
           npm run typecheck
           npm test
 

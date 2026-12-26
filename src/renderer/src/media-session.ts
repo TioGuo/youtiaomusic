@@ -64,8 +64,8 @@ export function useMediaSession({
     } catch { /* 忽略边界时刻的时长抖动。 */ }
   }, [audio, duration, position, selected, status])
 
-  const controls = useRef({ toggle, seek, move })
-  controls.current = { toggle, seek, move }
+  const controls = useRef({ toggle, seek, move, shouldPlay })
+  controls.current = { toggle, seek, move, shouldPlay }
 
   useEffect(() => {
     const session = navigator.mediaSession
@@ -73,9 +73,9 @@ export function useMediaSession({
     const bind = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
       try { session.setActionHandler(action, handler) } catch { /* 部分平台不支持全部动作。 */ }
     }
-    bind('play', () => { if (!shouldPlay.current) controls.current.toggle() })
-    bind('pause', () => { if (shouldPlay.current) controls.current.toggle() })
-    bind('stop', () => { if (shouldPlay.current) controls.current.toggle() })
+    bind('play', () => { if (!controls.current.shouldPlay.current) controls.current.toggle() })
+    bind('pause', () => { if (controls.current.shouldPlay.current) controls.current.toggle() })
+    bind('stop', () => { if (controls.current.shouldPlay.current) controls.current.toggle() })
     bind('previoustrack', canPrevious ? () => controls.current.move(-1) : null)
     bind('nexttrack', canNext ? () => controls.current.move(1) : null)
     bind('seekto', details => {
