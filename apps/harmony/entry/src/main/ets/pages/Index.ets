@@ -1,9 +1,28 @@
-import { beatGrid, computeBridgeRate, computeMixGains, MixDeck, planMobileMix } from '../AutoMix'
+import { MixDeck } from '../AutoMix'
+import { diagnostics } from '../Diagnostics'
+import { MixController } from '../MixController'
+import {
+  allSongsSelected,
+  capQueueForStorage,
+  collectSelectedSongs,
+  filterSongsByQuery,
+  insertSongsAfterIndex,
+  mergeNumberIds,
+  removeSongIdsFromTracks,
+  toggleNumberInList
+} from '../PlaylistLogic'
+import {
+  buildHandoffFromLocalPlayback,
+  buildHandoffFromRemoteState,
+  buildHostSnapshotDto,
+  computeListenTogetherDrift,
+  copyTextToPasteboard,
+  mapSyncTracksToSongs
+} from '../SyncHelpers'
 import { audioScript, recognitionInput } from '../Recognition'
 import { matchAudio } from '../Catalog'
 import { common } from '@kit.AbilityKit'
 import { audio } from '@kit.AudioKit'
-import { pasteboard } from '@kit.BasicServicesKit'
 import { media } from '@kit.MediaKit'
 import { scanBarcode, scanCore } from '@kit.ScanKit'
 import { curves, window } from '@kit.ArkUI'
@@ -253,11 +272,34 @@ struct Index {
   @State private mixStatusText: string = ''
   @State private mixing: boolean = false
   private mixWeb: webview.WebviewController = new webview.WebviewController()
-  private mixId: number = 0
-  private mixTimer: number = -1
-  private mixAttempt: boolean = false
   private mixSource: string = ''
-  private deck?: MixDeck
+  private mixCtrl: MixController = new MixController({
+    getPlayer: () => this.player,
+    getQueue: () => this.queue,
+    getCurrentIndex: () => this.currentIndex,
+    getDuration: () => this.duration,
+    getPlayQuality: () => this.playQuality,
+    getPlaybackSpeed: () => this.playbackSpeed,
+    speedToEnum: (speed: number) => this.speedToEnum(speed),
+    getAutoMix: () => this.autoMix,
+    getFadeSeconds: () => this.fadeSeconds,
+    getSleepMode: () => this.sleepMode,
+    getPlayMode: () => this.playMode,
+    getMixWeb: () => this.mixWeb,
+    getMixSource: () => this.mixSource,
+    getStore: () => this.store,
+    findDownload: (songId: number) => this.findDownload(songId),
+    nextIndex: (step: number, automatic: boolean) => this.nextIndex(step, automatic),
+    onStateUpdate: (state: string, progress: number, statusText: string, mixing: boolean) => {
+      if (this.mixState !== state) this.mixState = state
+      if (this.mixProgress !== progress) this.mixProgress = progress
+      if (this.mixStatusText !== statusText) this.mixStatusText = statusText
+      if (this.mixing !== mixing) this.mixing = mixing
+    },
+    onPromote: (index: number, seekMs: number, deck: MixDeck) => {
+      this.playAt(index, seekMs, deck)
+    }
+  })
   private player?: media.AVPlayer
   private lyricScroller: ListScroller = new ListScroller()
   private playerPageSwiper: SwiperController = new SwiperController()
@@ -609,12 +651,7 @@ struct Index {
     this.dailySongs = daily
     this.userPlaylists = playlists
     if (cloudLikes.length > 0) {
-      const merged: number[] = []
-      for (let i = 0; i < cloudLikes.length; i++) merged.push(cloudLikes[i])
-      for (let i = 0; i < this.likedIds.length; i++) {
-        if (merged.indexOf(this.likedIds[i]) < 0) merged.push(this.likedIds[i])
-      }
-      this.syncLikedIds(merged)
+      this.syncLikedIds(mergeNumberIds(cloudLikes, this.likedIds))
     }
   }
 
@@ -1519,21 +1556,7 @@ struct Index {
   }
 
   private filteredActivePlaylistTracks(): Song[] {
-    const all = this.activePlaylist?.tracks ?? []
-    const q = this.playlistFilter.trim().toLowerCase()
-    if (!q) return all
-    const out: Song[] = []
-    for (let i = 0; i < all.length; i++) {
-      const s = all[i]
-      if (
-        s.name.toLowerCase().includes(q) ||
-        artistText(s).toLowerCase().includes(q) ||
-        s.al.name.toLowerCase().includes(q)
-      ) {
-        out.push(s)
-      }
-    }
-    return out
+    return filterSongsByQuery(this.activePlaylist?.tracks ?? [], this.playlistFilter)
   }
 
   private exitPlaylistSelectMode(): void {
@@ -1546,29 +1569,13 @@ struct Index {
   }
 
   private toggleTrackSelection(id: number): void {
-    const idx = this.selectedTrackIds.indexOf(id)
-    if (idx >= 0) {
-      const next: number[] = []
-      for (let i = 0; i < this.selectedTrackIds.length; i++) {
-        if (i !== idx) next.push(this.selectedTrackIds[i])
-      }
-      this.syncSelectedTrackIds(next)
-    } else {
-      this.syncSelectedTrackIds(this.selectedTrackIds.concat([id]))
-    }
+    this.syncSelectedTrackIds(toggleNumberInList(this.selectedTrackIds, id))
   }
 
   private toggleSelectAllFiltered(): void {
     const visible = this.playlistDataSource.getDataList()
     if (visible.length === 0) return
-    let allSelected = true
-    for (let i = 0; i < visible.length; i++) {
-      if (!this.selectedTrackIdSet.has(visible[i].id)) {
-        allSelected = false
-        break
-      }
-    }
-    if (allSelected) {
+    if (allSongsSelected(visible, this.selectedTrackIdSet)) {
       this.syncSelectedTrackIds([])
     } else {
       const ids: number[] = []
@@ -1578,12 +1585,7 @@ struct Index {
   }
 
   private selectedSongsInActivePlaylist(): Song[] {
-    const all = this.activePlaylist?.tracks ?? []
-    const out: Song[] = []
-    for (let i = 0; i < all.length; i++) {
-      if (this.selectedTrackIdSet.has(all[i].id)) out.push(all[i])
-    }
-    return out
+    return collectSelectedSongs(this.activePlaylist?.tracks ?? [], this.selectedTrackIdSet)
   }
 
   private batchEnqueueSelected(): void {
@@ -1595,18 +1597,7 @@ struct Index {
     if (this.queue.length === 0) {
       this.playFromList(picked, 0, false)
     } else {
-      const insertAt = Math.min(this.currentIndex + 1, this.queue.length)
-      const nextQueue: Song[] = []
-      for (let i = 0; i < this.queue.length; i++) {
-        if (i === insertAt) {
-          for (let j = 0; j < picked.length; j++) nextQueue.push(picked[j])
-        }
-        nextQueue.push(this.queue[i])
-      }
-      if (insertAt >= this.queue.length) {
-        for (let j = 0; j < picked.length; j++) nextQueue.push(picked[j])
-      }
-      this.syncQueue(nextQueue)
+      this.syncQueue(insertSongsAfterIndex(this.queue, this.currentIndex, picked))
       this.persistQueueState()
     }
     this.exitPlaylistSelectMode()
@@ -1681,10 +1672,7 @@ struct Index {
       }
       const removeSet = new Set<number>()
       for (let i = 0; i < picked.length; i++) removeSet.add(picked[i].id)
-      const remaining: Song[] = []
-      for (let i = 0; i < active.tracks.length; i++) {
-        if (!removeSet.has(active.tracks[i].id)) remaining.push(active.tracks[i])
-      }
+      const remaining = removeSongIdsFromTracks(active.tracks, removeSet)
       this.activePlaylist = {
         id: active.id,
         name: active.name,
@@ -1709,10 +1697,7 @@ struct Index {
       }
       const removeSet = new Set<number>()
       for (let i = 0; i < ids.length; i++) removeSet.add(ids[i])
-      const remaining: Song[] = []
-      for (let i = 0; i < active.tracks.length; i++) {
-        if (!removeSet.has(active.tracks[i].id)) remaining.push(active.tracks[i])
-      }
+      const remaining = removeSongIdsFromTracks(active.tracks, removeSet)
       this.activePlaylist = {
         id: active.id,
         name: active.name,
@@ -1735,17 +1720,9 @@ struct Index {
   }
 
   private persistQueueState(): void {
-    const capped: Song[] = []
-    let savedIndex = this.currentIndex
-    if (this.queue.length <= 100) {
-      for (let i = 0; i < this.queue.length; i++) capped.push(this.queue[i])
-    } else {
-      const start = Math.max(0, Math.min(this.currentIndex - 20, this.queue.length - 100))
-      for (let i = start; i < start + 100 && i < this.queue.length; i++) capped.push(this.queue[i])
-      savedIndex = Math.max(0, Math.min(this.currentIndex - start, capped.length - 1))
-    }
-    this.store.saveString('lastQueue', JSON.stringify(capped)).catch(() => {})
-    this.store.saveString('lastQueueIndex', String(savedIndex)).catch(() => {})
+    const capped = capQueueForStorage(this.queue, this.currentIndex, 100)
+    this.store.saveString('lastQueue', JSON.stringify(capped.tracks)).catch(() => {})
+    this.store.saveString('lastQueueIndex', String(capped.index)).catch(() => {})
   }
 
   private clearUpcomingQueue(): void {
@@ -2046,38 +2023,13 @@ struct Index {
 
   private copySyncShareLink(): void {
     if (!this.syncHostShareLink) return
-    try {
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.syncHostShareLink)
-      pasteboard.getSystemPasteboard().setData(data).then(() => {
-        this.showBanner('已复制配对口令，粘贴到电脑端即可连接')
-      }).catch(() => {
-        this.showBanner('复制失败，请手动输入配对码')
-      })
-    } catch {
-      this.showBanner('复制失败，请手动输入配对码')
-    }
+    copyTextToPasteboard(this.syncHostShareLink).then((ok: boolean) => {
+      this.showBanner(ok ? '已复制配对口令，粘贴到电脑端即可连接' : '复制失败，请手动输入配对码')
+    })
   }
 
   private publishSyncHostState(overridePosMs?: number): void {
     if (this.syncRole !== 'host' || !this.syncHost.isRunning()) return
-    const curIdx = this.currentIndex
-    const windowStart = Math.max(0, curIdx - 15)
-    const slice: SyncTrackDto[] = []
-    for (let i = windowStart; i < this.queue.length && slice.length < 80; i++) {
-      const item = songToSyncTrack(this.queue[i])
-      if (i === curIdx && item.durationMs <= 0 && this.duration > 1) {
-        item.durationMs = Math.round(this.duration)
-      }
-      slice.push(item)
-    }
-    const mappedIdx = curIdx >= 0 ? Math.max(0, curIdx - windowStart) : -1
-    let currentTrack: SyncTrackDto | null = null
-    if (this.song) {
-      currentTrack = songToSyncTrack(this.song)
-      if (currentTrack.durationMs <= 0 && this.duration > 1) {
-        currentTrack.durationMs = Math.round(this.duration)
-      }
-    }
     let posMs = this.elapsedMs
     if (overridePosMs !== undefined && Number.isFinite(overridePosMs)) {
       posMs = overridePosMs
@@ -2085,23 +2037,22 @@ struct Index {
       const pTime = this.player.currentTime
       if (Number.isFinite(pTime) && pTime >= 0) posMs = pTime
     }
-    const snapshot: SyncRoomStateDto = {
+    const snapshot = buildHostSnapshotDto({
       revision: ++this.syncHostRevision,
       hostId: this.syncHost.getHostId(),
-      hostName: this.syncHostName || 'Mate 80 Pro Max',
+      hostName: this.syncHostName,
       playing: this.playing,
-      track: currentTrack,
-      queue: slice,
-      currentIndex: mappedIdx,
-      positionMs: Math.max(0, Math.round(posMs)),
-      positionAtMs: Date.now(),
+      song: this.song,
+      queue: this.queue,
+      currentIndex: this.currentIndex,
+      durationMs: this.duration,
+      positionMs: posMs,
       playMode: this.playMode,
       heartbeat: this.heartbeatActive,
       quality: this.actualQuality,
       liked: this.song !== null && this.account !== null ? this.isLiked(this.song.id) : undefined,
-      likeSync: this.syncHostLastLikeEvent,
-      volume: 1
-    }
+      likeSync: this.syncHostLastLikeEvent
+    })
     this.syncHost.publishState(snapshot)
   }
 
@@ -2304,47 +2255,19 @@ struct Index {
       return
     }
     let initCmd: SyncInitialCmd | undefined = undefined
-    if (this.syncRole === 'client' && this.syncConnected && this.syncRemoteState && this.syncRemoteState.track) {
-      const remote = this.syncRemoteState
-      const remoteTrack = remote.track
-      if (remote.playing && remoteTrack) {
-        const liveMs = estimateSyncPositionMs(remote, Date.now(), this.syncClockOffsetMs)
-        const list = remote.queue.length > 0 ? remote.queue.slice(0, 60) : [remoteTrack]
-        const idx = Math.max(0, Math.min(list.length - 1, remote.currentIndex))
-        initCmd = {
-          action: 'playTracks',
-          extra: {
-            tracks: list,
-            index: idx,
-            positionMs: liveMs,
-            mode: remote.playMode
-          }
-        }
-        this.syncClient.sendCommand('pause')
-      }
+    if (this.syncRole === 'client' && this.syncConnected && this.syncRemoteState) {
+      initCmd = buildHandoffFromRemoteState(this.syncRemoteState, this.syncClockOffsetMs)
+      if (initCmd) this.syncClient.sendCommand('pause')
     } else if (!this.isSyncClientActive() && this.song && this.playing) {
-      const curIdx = this.currentIndex
-      const windowStart = Math.max(0, curIdx - 15)
-      const list: SyncTrackDto[] = []
-      for (let i = windowStart; i < this.queue.length && list.length < 60; i++) {
-        const item = songToSyncTrack(this.queue[i])
-        if (i === curIdx && item.durationMs <= 0 && this.duration > 1) {
-          item.durationMs = Math.round(this.duration)
-        }
-        list.push(item)
-      }
-      if (list.length === 0) list.push(songToSyncTrack(this.song))
-      const mappedIdx = curIdx >= 0 ? Math.max(0, Math.min(list.length - 1, curIdx - windowStart)) : 0
       const curPosMs = this.player && this.player.state === 'playing' ? this.player.currentTime : this.elapsedMs
-      initCmd = {
-        action: 'playTracks',
-        extra: {
-          tracks: list,
-          index: mappedIdx,
-          positionMs: Math.max(0, Math.round(curPosMs)),
-          mode: this.playMode
-        }
-      }
+      initCmd = buildHandoffFromLocalPlayback(
+        this.queue,
+        this.currentIndex,
+        this.song,
+        this.duration,
+        curPosMs,
+        this.playMode
+      )
       this.pausePlayback()
     }
     this.syncCodeInput = host.quickToken
@@ -2401,14 +2324,15 @@ struct Index {
       }
       this.syncDriftTickCount++
       if (this.syncDriftTickCount % 6 === 0 && state.playing && this.player && this.player.state === 'playing') {
-        const localMs = this.player.currentTime
-        const diff = liveMs - localMs
-        const absDiff = Math.abs(diff)
-        if (absDiff > 650) {
-          try { this.player.seek(liveMs) } catch {}
-        } else if (absDiff > 200) {
-          const nudge = diff > 0 ? 1.04 : 0.96
-          try { this.player.setPlaybackRate(this.playbackSpeed * nudge) } catch {}
+        const corr = computeListenTogetherDrift(liveMs, this.player.currentTime)
+        if (corr.action === 'seek') {
+          try { this.player.seek(corr.targetMs) } catch (err) {
+            diagnostics.record('sync', 'listenTogether drift seek failed', err)
+          }
+        } else if (corr.action === 'rate') {
+          try { this.player.setPlaybackRate(this.playbackSpeed * corr.rateMultiplier) } catch (err) {
+            diagnostics.record('sync', 'listenTogether drift rate failed', err)
+          }
         } else {
           try { this.player.setPlaybackRate(this.playbackSpeed) } catch {}
         }
@@ -2521,12 +2445,8 @@ struct Index {
     }
     if (!state.track) return
 
-    const mappedQueue: Song[] = []
-    for (let i = 0; i < state.queue.length; i++) {
-      mappedQueue.push(syncTrackToSong(state.queue[i]))
-    }
+    const mappedQueue = mapSyncTracksToSongs(state.queue, state.track)
     const targetSong = syncTrackToSong(state.track)
-    if (mappedQueue.length === 0) mappedQueue.push(targetSong)
     const targetIdx = state.currentIndex >= 0 && state.currentIndex < mappedQueue.length ? state.currentIndex : 0
     const liveMs = estimateSyncPositionMs(state, Date.now(), offsetMs)
     const prevSongId = this.song ? this.song.id : -1
@@ -2613,9 +2533,7 @@ struct Index {
 
     if (state && state.track) {
       const targetMs = estimateSyncPositionMs(state, Date.now(), offset)
-      const mappedQueue: Song[] = []
-      for (let i = 0; i < state.queue.length; i++) mappedQueue.push(syncTrackToSong(state.queue[i]))
-      if (mappedQueue.length === 0) mappedQueue.push(syncTrackToSong(state.track))
+      const mappedQueue = mapSyncTracksToSongs(state.queue, state.track)
       const idx = state.currentIndex >= 0 && state.currentIndex < mappedQueue.length ? state.currentIndex : 0
       this.syncQueue(mappedQueue)
       if (wasListening && this.player && (this.player.state === 'playing' || this.player.state === 'paused') && this.song?.id === mappedQueue[idx].id) {
@@ -2969,241 +2887,11 @@ struct Index {
   }
 
   private fadeWindow(): number {
-    return this.autoMix && !this.fadeSeconds ? 4 : this.fadeSeconds
-  }
-
-  private setMixAudioSession(active: boolean): void {
-    try {
-      const manager = audio.getAudioManager().getSessionManager()
-      if (active) {
-        const strategy: audio.AudioSessionStrategy = {
-          concurrencyMode: audio.AudioConcurrencyMode.CONCURRENCY_MIX_WITH_OTHERS
-        }
-        manager.activateAudioSession(strategy).catch(() => {})
-      } else {
-        manager.deactivateAudioSession().catch(() => {})
-      }
-    } catch {
-      // AudioSessionManager may be unavailable on older devices.
-    }
+    return this.mixCtrl.fadeWindow()
   }
 
   private cancelMix(): void {
-    this.mixId++
-    this.mixAttempt = false
-    this.mixing = false
-    this.mixState = 'idle'
-    this.mixProgress = 0
-    this.mixStatusText = ''
-    if (this.mixTimer >= 0) clearInterval(this.mixTimer)
-    this.mixTimer = -1
-    const next = this.deck
-    this.deck = undefined
-    if (next) {
-      next.player.release().catch(() => {}).finally(() => { this.store.closeFd(next.fd) })
-    }
-    this.setMixAudioSession(false)
-    try { this.player?.setVolume(1) } catch {}
-  }
-
-  private async prepareMix(): Promise<void> {
-    this.mixAttempt = true
-    const token = ++this.mixId
-    const active = (): boolean => token === this.mixId
-    const index = this.nextIndex(1, true)
-    if (index < 0 || index === this.currentIndex) return
-    const song = this.queue[index]
-    if (song.dt > 0 && song.dt < 30000) {
-      this.mixState = 'fallback'
-      this.mixProgress = 0
-      this.mixStatusText = '下首曲目短于 30 秒（将使用常规淡入淡出）'
-      return
-    }
-    this.mixState = 'preparing'
-    this.mixProgress = 6
-    this.mixStatusText = `正在预取《${song.name}》音源…`
-    const local = this.findDownload(song.id)
-    const stream = local ? null : await resolveStream(song.id, this.playQuality)
-    if (!active()) return
-    if (!local && (!stream || stream.isTrial)) {
-      this.mixState = 'fallback'
-      this.mixProgress = 0
-      this.mixStatusText = '下首为试听或无授权音源（将使用常规淡入淡出）'
-      return
-    }
-    this.mixProgress = 12
-    this.mixStatusText = '正在初始化副轨播放器…'
-    const player = await media.createAVPlayer()
-    if (!active()) {
-      await player.release()
-      return
-    }
-    const next = new MixDeck(index, song.id, player, local?.quality ?? stream?.quality ?? this.playQuality)
-    this.deck = next
-    if (local) {
-      const opened = this.store.openLocalFdUrl(local.filePath)
-      if (!opened) {
-        this.cancelMix()
-        this.mixAttempt = true
-        return
-      }
-      next.url = opened.url
-      next.fd = opened.fd
-    } else if (stream) {
-      next.url = stream.url
-    }
-    const abort = (): void => {
-      if (active()) {
-        this.cancelMix()
-        this.mixAttempt = true
-      }
-    }
-    player.on('error', abort)
-    player.on('stateChange', (state: media.AVPlayerState) => {
-      if (!active()) return
-      if (state === 'initialized') {
-        player.audioRendererInfo = { usage: audio.StreamUsage.STREAM_USAGE_MUSIC, rendererFlags: 0 }
-        player.prepare().catch(abort)
-      } else if (state === 'prepared') {
-        player.setVolume(0)
-        if (this.mixTimer >= 0) clearInterval(this.mixTimer)
-        this.mixTimer = setInterval(() => { this.tickMix(next) }, 32)
-      } else if (state === 'paused' || state === 'completed') {
-        abort()
-      }
-    })
-    player.url = next.url
-    const outDurSec = Math.max(30, this.duration / 1000)
-    const inDurSec = song.dt > 0 ? Math.max(30, song.dt / 1000) : 180
-    const plan = await planMobileMix(
-      this.mixWeb,
-      this.mixSource,
-      outDurSec,
-      local?.filePath ?? next.url,
-      inDurSec,
-      this.fadeWindow(),
-      active,
-      (percent: number, stage: string) => {
-        if (!active()) return
-        this.mixState = 'preparing'
-        this.mixProgress = percent
-        this.mixStatusText = stage
-      }
-    )
-    if (!active() || next.window > 0) return
-    if (plan) {
-      next.plan = plan
-      next.rate = computeBridgeRate(plan.outPlaybackRate, 0)
-      this.mixState = 'ready'
-      this.mixProgress = 100
-      const bpmLabel = plan.bpmOut > 0 && plan.bpmIn > 0
-        ? `（${Math.round(plan.bpmOut)} → ${Math.round(plan.bpmIn)} BPM）`
-        : ''
-      this.mixStatusText = plan.kind === 'beatmatch'
-        ? `已就位 · 保音调对拍${bpmLabel}`
-        : plan.kind === 'bridge'
-          ? `已就位 · 桥接变速${bpmLabel}`
-          : '已就位 · 等功率交叉淡化'
-      if (player.state === 'prepared' && plan.inStartMs > 250 && !next.inSeekApplied) {
-        next.inSeekApplied = true
-        try { player.seek(plan.inStartMs) } catch {}
-      }
-      return
-    }
-    this.mixProgress = 86
-    this.mixStatusText = '正在尝试基础节拍对齐…'
-    const a = await beatGrid(this.mixWeb, this.mixSource, active)
-    if (!active()) return
-    if (a.length !== 2) {
-      this.mixState = 'ready'
-      this.mixProgress = 100
-      this.mixStatusText = '已就位 · 双轨等功率交叉淡化'
-      return
-    }
-    const b = await beatGrid(this.mixWeb, local?.filePath ?? next.url, active)
-    if (!active() || next.window > 0) return
-    if (b.length === 2) {
-      const ratio = b[0] / a[0]
-      if (ratio >= 0.94 && ratio <= 1.06) {
-        next.rate = ratio
-        next.shift = (this.duration - this.fadeWindow() * 1000 - a[1] + b[1] / ratio) % a[0]
-        this.mixState = 'ready'
-        this.mixProgress = 100
-        this.mixStatusText = '已就位 · 本地节拍对拍'
-        return
-      }
-    }
-    this.mixState = 'ready'
-    this.mixProgress = 100
-    this.mixStatusText = '已就位 · 双轨等功率交叉淡化'
-  }
-
-  private tickMix(next: MixDeck): void {
-    const current = this.player
-    if (this.deck !== next) return
-    if (!current || current.state !== 'playing' || this.queue[next.index]?.id !== next.id ||
-      this.sleepMode === 'track' || this.playMode === 'repeat') {
-      this.cancelMix()
-      return
-    }
-    const nowMs = current.currentTime
-    const left = this.duration - nowMs
-    const plan = next.plan
-    const p = next.player
-    if (plan && plan.inStartMs > 250 && !next.inSeekApplied && p.state === 'prepared') {
-      next.inSeekApplied = true
-      try { p.seek(plan.inStartMs) } catch {}
-    }
-    const shouldStart = plan
-      ? (nowMs >= plan.outStartMs || left <= this.fadeWindow() * 1000)
-      : (left <= this.fadeWindow() * 1000 + next.shift)
-    if (next.window === 0) {
-      if (!shouldStart || left < 700) return
-      next.window = plan ? Math.min(plan.durationMs, left) : left
-      next.startAtOutMs = nowMs
-      this.setMixAudioSession(true)
-      const initRate = plan ? computeBridgeRate(plan.outPlaybackRate, 0) : next.rate
-      next.lastAppliedRate = initRate
-      try { p.setPlaybackRate(this.playbackSpeed * initRate) } catch {
-        try { p.setSpeed(this.speedToEnum(this.playbackSpeed)) } catch {}
-      }
-      p.play().catch(() => { if (this.deck === next) this.cancelMix() })
-      return
-    }
-    if (p.state !== 'playing') return
-    const progress = plan
-      ? Math.max(0, Math.min(1, (nowMs - next.startAtOutMs) / Math.max(next.window, 1)))
-      : Math.max(0, Math.min(1, 1 - left / Math.max(next.window, 1)))
-    const phase = progress * Math.PI / 2
-    this.mixing = progress > 0
-    if (this.mixing && this.mixState !== 'mixing') {
-      this.mixState = 'mixing'
-      this.mixProgress = 100
-      this.mixStatusText = '正在 AutoMix 混音衔接…'
-    }
-    if (plan && Math.abs(plan.outPlaybackRate - 1) > 0.004) {
-      const targetRate = computeBridgeRate(plan.outPlaybackRate, progress)
-      if (Math.abs(targetRate - next.lastAppliedRate) >= 0.008) {
-        next.lastAppliedRate = targetRate
-        try { p.setPlaybackRate(this.playbackSpeed * targetRate) } catch {}
-      }
-    }
-    const gains = computeMixGains(plan ? plan.loudnessRatio : 1, progress)
-    try {
-      current.setVolume(Math.max(0, Math.min(1, gains.outGain * Math.cos(phase))))
-      p.setVolume(Math.max(0, Math.min(1, gains.inGain * Math.sin(phase))))
-    } catch { this.cancelMix(); return }
-    if (progress >= 0.985 || left <= 150) {
-      try { p.setPlaybackRate(this.playbackSpeed) } catch {}
-      this.promoteMix(next)
-    }
-  }
-
-  private promoteMix(next: MixDeck): void {
-    this.deck = undefined
-    next.player.off('error')
-    next.player.off('stateChange')
-    this.playAt(next.index, next.player.currentTime, next)
+    this.mixCtrl.cancel()
   }
 
   private handlePlayFailure(token: number, song: Song, notice: string = '本曲暂不可播放，试试下一首', allowSkip: boolean = true): void {
@@ -3287,10 +2975,10 @@ struct Index {
     if (!this.seeking) {
       this.seekValue = time
     }
-    if (this.autoMix && !this.mixAttempt && this.playing && this.queue.length > 1 && this.duration >= 30000 &&
+    if (this.autoMix && !this.mixCtrl.hasAttempted() && this.playing && this.queue.length > 1 && this.duration >= 30000 &&
       this.duration - time < 26000 && this.duration - time > this.fadeWindow() * 1000 + 500 &&
       this.sleepMode !== 'track' && this.playMode !== 'repeat' && !this.isTrialStream) {
-      this.prepareMix().catch(() => {})
+      this.mixCtrl.prepare().catch((err: Object) => diagnostics.record('automix', 'prepareMix failed', err))
     }
     if (!this.mixing && this.fadeWindow() > 0 && this.playing && this.fadeTimer < 0 && this.duration > this.fadeWindow() * 2000) {
       const remaining = this.duration - time
@@ -3356,8 +3044,7 @@ struct Index {
   }
 
   private handleTrackCompleted(token: number, player: media.AVPlayer, song: Song): void {
-    if (this.mixing && this.deck && this.deck.player.state === 'playing' && this.sleepMode !== 'track') {
-      this.promoteMix(this.deck)
+    if (this.mixing && this.sleepMode !== 'track' && this.mixCtrl.promoteActiveIfPlaying()) {
       return
     }
     this.cancelMix()
