@@ -103,7 +103,13 @@ export function normalizeSyncCode(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)
 }
 
-function extractWsOriginAndHost(rawUrl: string): { scheme: string; host: string; origin: string } | null {
+interface WsOriginInfo {
+  scheme: string
+  host: string
+  origin: string
+}
+
+function extractWsOriginAndHost(rawUrl: string): WsOriginInfo | null {
   const trimmed = rawUrl.trim()
   const lower = trimmed.toLowerCase()
   let scheme = ''
