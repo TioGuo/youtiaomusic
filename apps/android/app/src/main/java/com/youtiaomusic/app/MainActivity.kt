@@ -78,7 +78,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import java.io.File
 import java.util.Calendar
 import kotlin.math.PI

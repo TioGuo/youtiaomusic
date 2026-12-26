@@ -1,6 +1,6 @@
 plugins {
   id("com.android.application") version "9.5.3"
-  id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
+  id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 android {
@@ -31,10 +31,11 @@ dependencies {
   implementation("androidx.activity:activity-compose:1.13.1")
   implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
   implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")
-  implementation("androidx.media3:media3-exoplayer:1.11.1")
-  implementation("androidx.media3:media3-session:1.11.1")
-  implementation("io.coil-kt:coil-compose:2.7.0")
-  implementation("com.google.zxing:core:3.5.4")
+  implementation("androidx.media3:media3-exoplayer:1.11.2")
+  implementation("androidx.media3:media3-session:1.11.2")
+  implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+  implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
+  implementation("com.google.zxing:core:3.6.0")
   testImplementation("junit:junit:4.13.2")
-  testImplementation("org.json:json:20240303")
+  testImplementation("org.json:json:20261213")
 }
