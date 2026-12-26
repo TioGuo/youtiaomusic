@@ -1,8 +1,10 @@
+import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { connection, socket, webSocket } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
 import { AudioQuality } from './Catalog'
 import { PlayMode } from './UiModels'
 import {
+  isAllowedSyncRedirectUrl,
   normalizeSyncCode,
   parseSyncTargetUrl,
   SYNC_DEFAULT_PORT,
@@ -61,10 +63,21 @@ interface WsClientConn {
   upgraded: boolean
   closed: boolean
   buf: Uint8Array
+  fragmentChunks: Uint8Array[]
+  fragmentBytes: number
+  fragmentOpcode: number
   peer: SyncPeerDto
 }
 
 export function generateSyncRoomCode(): string {
+  try {
+    const rand = cryptoFramework.createRandom()
+    const blob = rand.generateRandomSync(4)
+    if (blob.data && blob.data.length >= 4) {
+      const val = (((blob.data[0] << 24) | (blob.data[1] << 16) | (blob.data[2] << 8) | blob.data[3]) >>> 0)
+      return String(100000 + (val % 900000))
+    }
+  } catch {}
   return String(100000 + Math.floor(Math.random() * 900000))
 }
 
@@ -272,6 +285,7 @@ function parseTrackItem(raw: Object | undefined): SyncTrackDto | null {
 
 export class HarmonySyncHost {
   private readonly hostId: string = 'hmhost-' + String(Date.now()).slice(-6)
+  private readonly relayHostSecret: string = generateSyncRoomCode() + generateSyncRoomCode() + generateSyncRoomCode()
   private readonly encoder: util.TextEncoder = new util.TextEncoder()
   private readonly decoder: util.TextDecoder = util.TextDecoder.create('utf-8')
   private readonly b64: util.Base64Helper = new util.Base64Helper()
@@ -288,7 +302,7 @@ export class HarmonySyncHost {
   private hostName: string = '鸿蒙手机'
   private roomCode: string = ''
   private relayUrl: string = ''
-  private allowLanQuickJoin: boolean = true
+  private allowLanQuickJoin: boolean = false
   private latestState: SyncRoomStateDto | null = null
 
   getHostId(): string {
@@ -377,6 +391,9 @@ export class HarmonySyncHost {
       upgraded: false,
       closed: false,
       buf: new Uint8Array(0),
+      fragmentChunks: [],
+      fragmentBytes: 0,
+      fragmentOpcode: 0,
       peer: {
         id: id,
         name: '新设备',
@@ -499,6 +516,7 @@ export class HarmonySyncHost {
     while (client.buf.length >= 2) {
       const b0 = client.buf[0]
       const b1 = client.buf[1]
+      const fin = (b0 & 0x80) !== 0
       const opcode = b0 & 0x0f
       const masked = (b1 & 0x80) !== 0
       let payloadLen = b1 & 0x7f
@@ -552,9 +570,57 @@ export class HarmonySyncHost {
         this.sendBytes(client, encodeWsFrame(0xA, payload))
         continue
       }
-      if (opcode === 0x1) {
-        const text = this.decoder.decodeToString(payload)
-        this.handleClientMessage(client, text)
+      if (opcode === 0xA) continue
+      if (opcode === 0x1 || opcode === 0x2) {
+        if (client.fragmentOpcode !== 0) {
+          this.closeClient(client, 1002)
+          cleanup()
+          return
+        }
+        if (fin) {
+          if (opcode === 0x1) {
+            const text = this.decoder.decodeToString(payload)
+            this.handleClientMessage(client, text)
+          }
+        } else {
+          client.fragmentOpcode = opcode
+          client.fragmentChunks = [payload]
+          client.fragmentBytes = payload.length
+        }
+        continue
+      }
+      if (opcode === 0x0) {
+        if (client.fragmentOpcode === 0) {
+          this.closeClient(client, 1002)
+          cleanup()
+          return
+        }
+        client.fragmentBytes += payload.length
+        if (client.fragmentBytes > MAX_FRAME_BYTES) {
+          client.fragmentChunks = []
+          client.fragmentBytes = 0
+          client.fragmentOpcode = 0
+          this.closeClient(client, 1009)
+          cleanup()
+          return
+        }
+        client.fragmentChunks.push(payload)
+        if (fin) {
+          const full = new Uint8Array(client.fragmentBytes)
+          let pos = 0
+          for (let i = 0; i < client.fragmentChunks.length; i++) {
+            full.set(client.fragmentChunks[i], pos)
+            pos += client.fragmentChunks[i].length
+          }
+          const origOp = client.fragmentOpcode
+          client.fragmentChunks = []
+          client.fragmentBytes = 0
+          client.fragmentOpcode = 0
+          if (origOp === 0x1) {
+            const text = this.decoder.decodeToString(full)
+            this.handleClientMessage(client, text)
+          }
+        }
       }
     }
   }
@@ -672,17 +738,18 @@ export class HarmonySyncHost {
       const action = strField(msg, 'action')
       if (action === 'followHost') {
         const nextUrl = strField(msg, 'hostUrl')
-        if (nextUrl.length > 0) {
-          const redir = JSON.stringify({
-            type: 'redirect',
-            hostUrl: nextUrl,
-            quickToken: normalizeSyncCode(strField(msg, 'quickToken')),
-            hostName: strField(msg, 'hostName')
-          })
-          this.clients.forEach((other: WsClientConn) => {
-            if (other.id !== client.id) this.sendWsText(other, redir)
-          })
+        if (!isAllowedSyncRedirectUrl(nextUrl, client.peer.hostUrl || '', this.relayUrl)) {
+          return
         }
+        const redir = JSON.stringify({
+          type: 'redirect',
+          hostUrl: nextUrl,
+          quickToken: normalizeSyncCode(strField(msg, 'quickToken')),
+          hostName: strField(msg, 'hostName').slice(0, 32)
+        })
+        this.clients.forEach((other: WsClientConn) => {
+          if (other.id !== client.id) this.sendWsText(other, redir)
+        })
       }
       this.dispatchCommand(msg, client.peer)
     }
@@ -776,7 +843,7 @@ export class HarmonySyncHost {
   private connectRelay(baseWsUrl: string): void {
     if (!this.running) return
     const sep = baseWsUrl.indexOf('?') >= 0 ? '&' : '?'
-    const fullUrl = `${baseWsUrl}${sep}token=${encodeURIComponent(this.roomCode)}&room=${encodeURIComponent(this.roomCode)}&role=host`
+    const fullUrl = `${baseWsUrl}${sep}token=${encodeURIComponent(this.roomCode)}&room=${encodeURIComponent(this.roomCode)}&role=host&hostSecret=${encodeURIComponent(this.relayHostSecret)}`
     const ws = webSocket.createWebSocket()
     this.relayWs = ws
     ws.on('open', (_err, _val) => {
@@ -863,6 +930,10 @@ export class HarmonySyncHost {
         serverNowMs: Date.now()
       }))
     } else if (type === 'cmd') {
+      if (strField(msg, 'action') === 'followHost') {
+        const nextUrl = strField(msg, 'hostUrl')
+        if (!isAllowedSyncRedirectUrl(nextUrl, '', this.relayUrl)) return
+      }
       const peer = this.relayPeers.get(peerId) || {
         id: peerId,
         name: '远程设备',

@@ -116,7 +116,7 @@ final class Player: ObservableObject {
   @Published var syncHostRoomCode = SyncProtocol.generateCode()
   @Published var syncHostShareLink = ""
   @Published var syncHostRelayInput = ""
-  @Published var syncHostAllowLanQuick = true
+  @Published var syncHostAllowLanQuick = false
   @Published var syncPeers: [SyncPeerDto] = []
   @Published var syncDiscovered: [SyncDiscoveredHostDto] = []
   @Published var syncTargetInput = ""

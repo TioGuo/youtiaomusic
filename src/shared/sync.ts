@@ -145,7 +145,68 @@ export function normalizeSyncRoomCode(raw: string): string {
 }
 
 export function generateSyncRoomCode(): string {
-  return String(100000 + Math.floor(Math.random() * 900000))
+  const cryptoObj = globalThis.crypto
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const buf = new Uint32Array(1)
+    const limit = Math.floor(0x1_0000_0000 / 900_000) * 900_000
+    let value = 0
+    do {
+      cryptoObj.getRandomValues(buf)
+      value = buf[0]
+    } while (value >= limit)
+    return String(100_000 + (value % 900_000))
+  }
+  return String(100_000 + Math.floor(Math.random() * 900_000))
+}
+
+export function isPrivateLanHost(hostname: string): boolean {
+  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (!clean) return false
+  if (clean === 'localhost' || clean === '::1') return true
+  const parts = clean.split('.')
+  if (parts.length !== 4) return false
+  const nums = parts.map(part => (/^\d{1,3}$/.test(part) ? Number(part) : -1))
+  if (nums.some(n => n < 0 || n > 255)) return false
+  const [a, b] = nums
+  if (a === 10 || a === 127) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  return false
+}
+
+export function isAllowedSyncRedirectUrl(
+  rawUrl: string,
+  options?: { expectedPeerHostUrl?: string; trustedUrls?: string[] },
+): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl.trim())
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return false
+  if (parsed.username || parsed.password) return false
+  if (!parsed.hostname) return false
+
+  const expectedPeer = options?.expectedPeerHostUrl?.trim()
+  if (expectedPeer) {
+    try {
+      const peerParsed = new URL(expectedPeer)
+      if (peerParsed.origin !== parsed.origin) return false
+    } catch {
+      return false
+    }
+  }
+
+  if (isPrivateLanHost(parsed.hostname)) return true
+  for (const trusted of options?.trustedUrls ?? []) {
+    if (!trusted) continue
+    try {
+      const trustedParsed = new URL(trusted)
+      if (trustedParsed.origin === parsed.origin) return true
+    } catch { /* ignore invalid trusted url */ }
+  }
+  return false
 }
 
 export function estimateRoomPositionMs(
@@ -258,6 +319,7 @@ export function buildSyncConnectUrl(
   baseWsUrl: string,
   token: string,
   role: 'host' | 'client' = 'client',
+  hostSecret?: string,
 ): string {
   const parsed = new URL(baseWsUrl)
   const cleanToken = normalizeSyncRoomCode(token)
@@ -266,6 +328,9 @@ export function buildSyncConnectUrl(
     parsed.searchParams.set('room', cleanToken)
   }
   parsed.searchParams.set('role', role)
+  if (role === 'host' && hostSecret) {
+    parsed.searchParams.set('hostSecret', hostSecret)
+  }
   return parsed.toString()
 }
 
@@ -284,7 +349,7 @@ export function emptySyncStatus(): SyncStatus {
     shareLink: '',
     shareQr: '',
     localHostReady: false,
-    allowLanQuickJoin: true,
+    allowLanQuickJoin: false,
     listenTogether: false,
     clockOffsetMs: 0,
     rttMs: 0,

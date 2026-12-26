@@ -280,7 +280,7 @@ struct Index {
   @State private syncHostRoomCode: string = generateSyncRoomCode()
   @State private syncHostShareLink: string = ''
   @State private syncHostRelayInput: string = ''
-  @State private syncHostAllowLanQuick: boolean = true
+  @State private syncHostAllowLanQuick: boolean = false
   @State private syncPeers: SyncPeerDto[] = []
   @State private syncTargetInput: string = ''
   @State private syncCodeInput: string = ''

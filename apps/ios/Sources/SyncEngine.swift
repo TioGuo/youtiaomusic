@@ -104,6 +104,40 @@ enum SyncProtocol {
     String(Int.random(in: 100_000...999_999))
   }
 
+  static func isPrivateLanHost(_ hostname: String) -> Bool {
+    let clean = hostname.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    if clean.isEmpty { return false }
+    if clean == "localhost" || clean == "::1" { return true }
+    let parts = clean.split(separator: ".")
+    guard parts.count == 4 else { return false }
+    let nums = parts.compactMap { Int($0) }
+    guard nums.count == 4, nums.allSatisfy({ $0 >= 0 && $0 <= 255 }) else { return false }
+    return nums[0] == 10 || nums[0] == 127 || (nums[0] == 192 && nums[1] == 168) || (nums[0] == 172 && nums[1] >= 16 && nums[1] <= 31)
+  }
+
+  private static func wsOrigin(_ rawUrl: String) -> (host: String, origin: String)? {
+    guard let comps = URLComponents(string: rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)),
+          let scheme = comps.scheme?.lowercased(),
+          (scheme == "ws" || scheme == "wss"),
+          comps.user == nil, comps.password == nil,
+          let host = comps.host?.lowercased(), !host.isEmpty else { return nil }
+    let port = comps.port ?? (scheme == "wss" ? 443 : 80)
+    return (host, "\(scheme)://\(host):\(port)")
+  }
+
+  static func isAllowedRedirectUrl(_ rawUrl: String, expectedPeerHostUrl: String = "", extraTrustedUrl: String = "") -> Bool {
+    guard let parsed = wsOrigin(rawUrl) else { return false }
+    if !expectedPeerHostUrl.isEmpty {
+      guard let expected = wsOrigin(expectedPeerHostUrl), expected.origin == parsed.origin else { return false }
+    }
+    if isPrivateLanHost(parsed.host) { return true }
+    if !extraTrustedUrl.isEmpty, let trusted = wsOrigin(extraTrustedUrl), trusted.origin == parsed.origin {
+      return true
+    }
+    return false
+  }
+
   static func playModeWire(_ mode: PlayMode) -> String {
     switch mode {
     case .sequential: return "sequential"
@@ -458,7 +492,7 @@ final class IOSSyncHost {
   private var hostName = "iPhone"
   private var roomCode = SyncProtocol.generateCode()
   private var relayUrl = ""
-  private var allowLanQuick = true
+  private var allowLanQuick = false
   private var lanIp = "127.0.0.1"
   private var lanBroadcasts = ["255.255.255.255"]
   private var boundPort: Int = Int(syncDefaultPort)
@@ -657,12 +691,16 @@ final class IOSSyncHost {
       }
     case "cmd":
       guard let cmd = SyncProtocol.parseCommand(msg) else { return }
-      if cmd.action == "followHost", let nextUrl = cmd.hostUrl, !nextUrl.isEmpty {
+      if cmd.action == "followHost" {
+        let nextUrl = cmd.hostUrl ?? ""
+        guard SyncProtocol.isAllowedRedirectUrl(nextUrl, expectedPeerHostUrl: entry.peer.hostUrl, extraTrustedUrl: relayUrl) else {
+          return
+        }
         let redirDict: [String: Any] = [
           "type": "redirect",
           "hostUrl": nextUrl,
-          "quickToken": cmd.quickToken ?? "",
-          "hostName": cmd.hostName ?? ""
+          "quickToken": SyncProtocol.normalizeCode(cmd.quickToken ?? ""),
+          "hostName": String((cmd.hostName ?? "").prefix(32))
         ]
         if let redirText = SyncProtocol.jsonString(redirDict) {
           for (otherId, other) in clients where otherId != cid {
@@ -1069,7 +1107,7 @@ final class IOSSyncClient {
       let nextUrl = msg["hostUrl"] as? String ?? ""
       let nextToken = SyncProtocol.normalizeCode(msg["quickToken"] as? String ?? "")
       let nextName = msg["hostName"] as? String ?? ""
-      if !nextUrl.isEmpty {
+      if !nextUrl.isEmpty && SyncProtocol.isAllowedRedirectUrl(nextUrl, extraTrustedUrl: activeUrl) {
         DispatchQueue.main.async { self.onRedirect?(nextUrl, nextToken, nextName) }
       }
     case "pong":

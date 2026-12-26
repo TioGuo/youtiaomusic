@@ -658,7 +658,7 @@ if (!app.requestSingleInstanceLock()) {
     openWindow()
     if (backgroundPlayback) void ensureTray()
     syncManager.startDiscovery()
-    void syncManager.startHost({ allowLanQuickJoin: true }).catch(() => {})
+    void syncManager.startHost({ allowLanQuickJoin: false }).catch(() => {})
     // 错开首屏会话校验与推荐请求，避免冷启动大索引下载挤占代理连接。
     setTimeout(() => void community.refresh(lyricFiles), 5_000).unref()
     app.on('activate', () => {

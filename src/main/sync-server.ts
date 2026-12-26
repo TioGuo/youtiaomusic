@@ -9,6 +9,7 @@ import {
   emptySyncStatus,
   formatSyncShareLink,
   generateSyncRoomCode,
+  isAllowedSyncRedirectUrl,
   normalizeSyncRoomCode,
   parseSyncTarget,
   SYNC_DEFAULT_PORT,
@@ -41,6 +42,9 @@ interface WsClient {
   id: string
   socket: Duplex
   buffer: Buffer
+  fragmentChunks: Buffer[]
+  fragmentBytes: number
+  fragmentOpcode: number
   peer: SyncPeer
   closed: boolean
 }
@@ -95,6 +99,7 @@ function parseWsFrames(
   while (client.buffer.length >= 2) {
     const b0 = client.buffer[0]
     const b1 = client.buffer[1]
+    const fin = (b0 & 0x80) !== 0
     const opcode = b0 & 0x0f
     const masked = (b1 & 0x80) !== 0
     let payloadLen = b1 & 0x7f
@@ -131,7 +136,7 @@ function parseWsFrames(
         payload[i] = raw[i] ^ mask[i & 3]
       }
     } else {
-      payload = client.buffer.subarray(offset, offset + payloadLen)
+      payload = Buffer.from(client.buffer.subarray(offset, offset + payloadLen))
     }
     client.buffer = client.buffer.subarray(offset + maskLen + payloadLen)
 
@@ -146,8 +151,46 @@ function parseWsFrames(
       }
       continue
     }
-    if (opcode === 0x1) {
-      onText(payload.toString('utf8'))
+    if (opcode === 0xA) continue
+    if (opcode === 0x1 || opcode === 0x2) {
+      if (client.fragmentOpcode !== 0) {
+        closeWsClient(client, 1002)
+        onClose()
+        return
+      }
+      if (fin) {
+        if (opcode === 0x1) onText(payload.toString('utf8'))
+      } else {
+        client.fragmentOpcode = opcode
+        client.fragmentChunks = [payload]
+        client.fragmentBytes = payload.length
+      }
+      continue
+    }
+    if (opcode === 0x0) {
+      if (client.fragmentOpcode === 0) {
+        closeWsClient(client, 1002)
+        onClose()
+        return
+      }
+      client.fragmentBytes += payload.length
+      if (client.fragmentBytes > MAX_FRAME_BYTES) {
+        client.fragmentChunks = []
+        client.fragmentBytes = 0
+        client.fragmentOpcode = 0
+        closeWsClient(client, 1009)
+        onClose()
+        return
+      }
+      client.fragmentChunks.push(payload)
+      if (fin) {
+        const full = Buffer.concat(client.fragmentChunks, client.fragmentBytes)
+        const originalOpcode = client.fragmentOpcode
+        client.fragmentChunks = []
+        client.fragmentBytes = 0
+        client.fragmentOpcode = 0
+        if (originalOpcode === 0x1) onText(full.toString('utf8'))
+      }
     }
   }
 }
@@ -182,6 +225,7 @@ export function pickLanIpv4(): { ip: string; broadcasts: string[] } {
 
 export class SyncManager {
   private readonly hostId = randomBytes(6).toString('hex')
+  private readonly relayHostSecret = randomBytes(16).toString('hex')
   private readonly onStatus: (status: SyncStatus) => void
   private readonly onCommand: (cmd: SyncCommand, fromPeer: SyncPeer) => void
   private status: SyncStatus = emptySyncStatus()
@@ -333,7 +377,7 @@ export class SyncManager {
     const hostName = (options.hostName || os.hostname() || '桌面端').slice(0, 32)
     const roomCode = normalizeSyncRoomCode(options.roomCode || '') || generateSyncRoomCode()
     const relayUrl = (options.relayUrl || '').trim()
-    const allowLanQuickJoin = options.allowLanQuickJoin !== false
+    const allowLanQuickJoin = options.allowLanQuickJoin === true
     const requestedPort = options.port ?? SYNC_DEFAULT_PORT
 
     const server = http.createServer((_req, res) => {
@@ -445,6 +489,9 @@ export class SyncManager {
       id,
       socket,
       buffer: head.length ? Buffer.from(head) : Buffer.alloc(0),
+      fragmentChunks: [],
+      fragmentBytes: 0,
+      fragmentOpcode: 0,
       peer: { id, name: '新设备', platform: 'harmony', listenTogether: false, rttMs: 0 },
       closed: false,
     }
@@ -530,12 +577,22 @@ export class SyncManager {
       sendWsText(client, JSON.stringify({ type: 'pong', clientSentMs, serverNowMs: Date.now() }))
     } else if (type === 'cmd' && typeof msg.action === 'string') {
       const cmd = msg as unknown as SyncCommand
-      if (cmd.action === 'followHost' && typeof cmd.hostUrl === 'string' && cmd.hostUrl) {
+      if (cmd.action === 'followHost') {
+        const trustedUrls = this.localHostInfo?.relayUrl ? [this.localHostInfo.relayUrl] : []
+        if (
+          typeof cmd.hostUrl !== 'string'
+          || !isAllowedSyncRedirectUrl(cmd.hostUrl, {
+            expectedPeerHostUrl: client.peer.hostUrl,
+            trustedUrls,
+          })
+        ) {
+          return
+        }
         const redirectMsg = JSON.stringify({
           type: 'redirect',
           hostUrl: cmd.hostUrl,
-          quickToken: typeof cmd.quickToken === 'string' ? cmd.quickToken : '',
-          hostName: typeof cmd.hostName === 'string' ? cmd.hostName : '',
+          quickToken: typeof cmd.quickToken === 'string' ? normalizeSyncRoomCode(cmd.quickToken) : '',
+          hostName: typeof cmd.hostName === 'string' ? cmd.hostName.slice(0, 32) : '',
         })
         for (const other of this.clients.values()) {
           if (other.id !== client.id) sendWsText(other, redirectMsg)
@@ -597,7 +654,7 @@ export class SyncManager {
   private connectHostRelay(relayUrl: string, roomCode: string, hostName: string) {
     const parsed = parseSyncTarget(relayUrl, roomCode)
     if (!parsed) return
-    const url = buildSyncConnectUrl(parsed.wsUrl, roomCode, 'host')
+    const url = buildSyncConnectUrl(parsed.wsUrl, roomCode, 'host', this.relayHostSecret)
     try {
       const ws = new WebSocket(url)
       this.relayWs = ws
@@ -638,6 +695,12 @@ export class SyncManager {
           } else if (msg.type === 'cmd' && typeof msg.action === 'string') {
             const peer: SyncPeer = { id: 'relay', name: '远程设备', platform: 'harmony', listenTogether: false, rttMs: 0 }
             const cmd = msg as unknown as SyncCommand
+            if (cmd.action === 'followHost') {
+              const trustedUrls = this.localHostInfo?.relayUrl ? [this.localHostInfo.relayUrl] : []
+              if (typeof cmd.hostUrl !== 'string' || !isAllowedSyncRedirectUrl(cmd.hostUrl, { trustedUrls })) {
+                return
+              }
+            }
             if (
               this.status.role === 'client' &&
               (cmd.action === 'becomeHost' || cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')
@@ -728,7 +791,7 @@ export class SyncManager {
       roomCode: parsed.token,
       shareLink: hostMeta?.shareLink ?? '',
       shareQr: hostMeta?.shareQr ?? '',
-      allowLanQuickJoin: hostMeta?.allowLanQuickJoin ?? true,
+      allowLanQuickJoin: hostMeta?.allowLanQuickJoin ?? false,
       listenTogether: options.listenTogether === true,
       discovered: this.status.discovered,
     }
@@ -804,8 +867,11 @@ export class SyncManager {
           this.emitStatus()
         } else if (msg.type === 'redirect' && typeof msg.hostUrl === 'string' && msg.hostUrl) {
           const nextUrl = msg.hostUrl
-          const nextToken = typeof msg.quickToken === 'string' ? msg.quickToken : ''
-          if (nextUrl !== this.localHostInfo?.hostUrl) {
+          const nextToken = typeof msg.quickToken === 'string' ? normalizeSyncRoomCode(msg.quickToken) : ''
+          if (
+            nextUrl !== this.localHostInfo?.hostUrl
+            && isAllowedSyncRedirectUrl(nextUrl, { trustedUrls: [opts.wsUrl] })
+          ) {
             this.joinRoom({
               target: nextUrl,
               roomCode: nextToken,

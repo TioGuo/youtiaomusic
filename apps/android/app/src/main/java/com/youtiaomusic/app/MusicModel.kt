@@ -280,7 +280,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var syncHostRoomCode by mutableStateOf(SyncProtocol.generateCode())
   var syncHostShareLink by mutableStateOf("")
   var syncHostRelayInput by mutableStateOf("")
-  var syncHostAllowLanQuick by mutableStateOf(true)
+  var syncHostAllowLanQuick by mutableStateOf(false)
   var syncPeers by mutableStateOf<List<SyncPeerDto>>(emptyList())
   var syncDiscovered by mutableStateOf<List<SyncDiscoveredHostDto>>(emptyList())
   var syncTargetInput by mutableStateOf("")

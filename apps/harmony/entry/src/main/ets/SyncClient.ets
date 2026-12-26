@@ -103,6 +103,79 @@ export function normalizeSyncCode(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)
 }
 
+function extractWsOriginAndHost(rawUrl: string): { scheme: string; host: string; origin: string } | null {
+  const trimmed = rawUrl.trim()
+  const lower = trimmed.toLowerCase()
+  let scheme = ''
+  let rest = ''
+  if (lower.startsWith('ws://')) {
+    scheme = 'ws'
+    rest = trimmed.slice(5)
+  } else if (lower.startsWith('wss://')) {
+    scheme = 'wss'
+    rest = trimmed.slice(6)
+  } else {
+    return null
+  }
+  const slash = rest.indexOf('/')
+  const query = rest.indexOf('?')
+  let end = rest.length
+  if (slash >= 0 && slash < end) end = slash
+  if (query >= 0 && query < end) end = query
+  const authority = rest.slice(0, end)
+  if (!authority || authority.indexOf('@') >= 0) return null
+  const lowerAuth = authority.toLowerCase()
+  let host = lowerAuth
+  const colon = lowerAuth.lastIndexOf(':')
+  if (colon >= 0 && lowerAuth.indexOf(']') < colon) {
+    const portStr = lowerAuth.slice(colon + 1)
+    if (!/^\d{1,5}$/.test(portStr)) return null
+    const portNum = Number(portStr)
+    if (portNum < 1 || portNum > 65535) return null
+    host = lowerAuth.slice(0, colon)
+  }
+  if (!host) return null
+  return { scheme: scheme, host: host, origin: `${scheme}://${lowerAuth}` }
+}
+
+export function isPrivateLanHost(hostname: string): boolean {
+  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (!clean) return false
+  if (clean === 'localhost' || clean === '::1') return true
+  const parts = clean.split('.')
+  if (parts.length !== 4) return false
+  const nums: number[] = []
+  for (let i = 0; i < 4; i++) {
+    if (!/^\d{1,3}$/.test(parts[i])) return false
+    const n = Number(parts[i])
+    if (n < 0 || n > 255) return false
+    nums.push(n)
+  }
+  if (nums[0] === 10 || nums[0] === 127) return true
+  if (nums[0] === 192 && nums[1] === 168) return true
+  if (nums[0] === 172 && nums[1] >= 16 && nums[1] <= 31) return true
+  return false
+}
+
+export function isAllowedSyncRedirectUrl(
+  rawUrl: string,
+  expectedPeerHostUrl: string,
+  extraTrustedUrl: string
+): boolean {
+  const parsed = extractWsOriginAndHost(rawUrl)
+  if (!parsed) return false
+  if (expectedPeerHostUrl.trim().length > 0) {
+    const expected = extractWsOriginAndHost(expectedPeerHostUrl)
+    if (!expected || expected.origin !== parsed.origin) return false
+  }
+  if (isPrivateLanHost(parsed.host)) return true
+  if (extraTrustedUrl.trim().length > 0) {
+    const trusted = extractWsOriginAndHost(extraTrustedUrl)
+    if (trusted && trusted.origin === parsed.origin) return true
+  }
+  return false
+}
+
 export function parseSyncTargetUrl(rawInput: string, fallbackToken: string): SyncParsedTarget | null {
   const trimmed = rawInput.trim()
   if (!trimmed) return null
@@ -627,7 +700,12 @@ export class HarmonySyncClient {
       const nextUrl = strVal(msg, 'hostUrl')
       const nextToken = normalizeSyncCode(strVal(msg, 'quickToken'))
       const nextName = strVal(msg, 'hostName')
-      if (nextUrl.length > 0 && this.callbacks && this.callbacks.onRedirect) {
+      if (
+        nextUrl.length > 0 &&
+        isAllowedSyncRedirectUrl(nextUrl, '', this.activeUrl) &&
+        this.callbacks &&
+        this.callbacks.onRedirect
+      ) {
         this.callbacks.onRedirect(nextUrl, nextToken, nextName)
       }
     } else if (type === 'pong') {
