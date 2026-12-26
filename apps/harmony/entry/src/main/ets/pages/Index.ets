@@ -2033,7 +2033,8 @@ struct Index {
     let posMs = this.elapsedMs
     if (overridePosMs !== undefined && Number.isFinite(overridePosMs)) {
       posMs = overridePosMs
-    } else if (this.player && (this.player.state === 'playing' || this.player.state === 'paused')) {
+    } else if (this.player && this.player.state === 'playing') {
+      // A paused AVPlayer can keep reporting the pre-seek time until playback resumes.
       const pTime = this.player.currentTime
       if (Number.isFinite(pTime) && pTime >= 0) posMs = pTime
     }
@@ -2079,9 +2080,7 @@ struct Index {
       if (target >= 0) this.playAt(target)
     } else if (cmd.action === 'seek') {
       if (cmd.positionMs !== undefined && Number.isFinite(cmd.positionMs)) {
-        const clamped = Math.max(0, Math.min(Math.floor(cmd.positionMs), Math.max(this.duration, 1)))
-        this.seekTo(clamped)
-        this.publishSyncHostState(clamped)
+        this.seekTo(cmd.positionMs)
       }
     } else if (cmd.action === 'playIndex') {
       if (cmd.index !== undefined && cmd.index >= 0 && cmd.index < this.queue.length) {
@@ -3168,7 +3167,7 @@ struct Index {
         this.rampVolumeIn(player)
       }).catch(() => this.showBanner('继续播放失败'))
     } else if (this.currentIndex >= 0) {
-      this.playAt(this.currentIndex)
+      this.playAt(this.currentIndex, player ? 0 : this.elapsedMs)
     }
   }
 

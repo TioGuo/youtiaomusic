@@ -412,39 +412,36 @@ export class HarmonySyncHost {
       }
     }
 
-    const cleanup = (): void => {
-      if (client.closed) return
-      client.closed = true
-      if (this.clients.delete(id)) {
-        this.notifyPeers()
-        this.broadcastPeers()
-      }
-    }
-
     conn.on('message', (info: socket.SocketMessageInfo) => {
       if (client.closed) return
       const chunk = new Uint8Array(info.message)
       client.buf = concatBytes(client.buf, chunk)
       if (!client.upgraded) {
-        this.tryHttpUpgrade(client, cleanup)
+        this.tryHttpUpgrade(client)
       }
       if (client.upgraded && !client.closed) {
-        this.drainFrames(client, cleanup)
+        this.drainFrames(client)
       }
     })
-    conn.on('close', cleanup)
-    conn.on('error', () => {
-      this.closeClient(client, 1006)
-      cleanup()
-    })
+    conn.on('close', () => { this.removeClient(client) })
+    conn.on('error', () => { this.closeRaw(client) })
   }
 
-  private tryHttpUpgrade(client: WsClientConn, cleanup: () => void): void {
+  private removeClient(client: WsClientConn): void {
+    client.closed = true
+    if (this.clients.get(client.id) !== client) return
+    this.clients.delete(client.id)
+    if (this.running) {
+      this.notifyPeers()
+      this.broadcastPeers()
+    }
+  }
+
+  private tryHttpUpgrade(client: WsClientConn): void {
     const endIdx = findHeaderEnd(client.buf)
     if (endIdx < 0) {
       if (client.buf.length > 16384) {
         this.closeRaw(client)
-        cleanup()
       }
       return
     }
@@ -474,7 +471,6 @@ export class HarmonySyncHost {
       const resp = `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`
       client.conn.send({ data: resp }).catch(() => {})
       this.closeRaw(client)
-      cleanup()
       return
     }
 
@@ -496,7 +492,6 @@ export class HarmonySyncHost {
     if (this.roomCode.length > 0 && reqToken !== this.roomCode) {
       client.conn.send({ data: 'HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n' }).catch(() => {})
       this.closeRaw(client)
-      cleanup()
       return
     }
 
@@ -517,11 +512,10 @@ export class HarmonySyncHost {
       }
     }).catch(() => {
       this.closeRaw(client)
-      cleanup()
     })
   }
 
-  private drainFrames(client: WsClientConn, cleanup: () => void): void {
+  private drainFrames(client: WsClientConn): void {
     while (client.buf.length >= 2) {
       const b0 = client.buf[0]
       const b1 = client.buf[1]
@@ -540,7 +534,6 @@ export class HarmonySyncHost {
         const lo = (((client.buf[6] << 24) | (client.buf[7] << 16) | (client.buf[8] << 8) | client.buf[9]) >>> 0)
         if (hi > 0 || lo > MAX_FRAME_BYTES) {
           this.closeClient(client, 1009)
-          cleanup()
           return
         }
         payloadLen = lo
@@ -548,7 +541,6 @@ export class HarmonySyncHost {
       }
       if (payloadLen > MAX_FRAME_BYTES) {
         this.closeClient(client, 1009)
-        cleanup()
         return
       }
       const maskLen = masked ? 4 : 0
@@ -572,7 +564,6 @@ export class HarmonySyncHost {
 
       if (opcode === 0x8) {
         this.closeClient(client, 1000)
-        cleanup()
         return
       }
       if (opcode === 0x9) {
@@ -583,7 +574,6 @@ export class HarmonySyncHost {
       if (opcode === 0x1 || opcode === 0x2) {
         if (client.fragmentOpcode !== 0) {
           this.closeClient(client, 1002)
-          cleanup()
           return
         }
         if (fin) {
@@ -601,7 +591,6 @@ export class HarmonySyncHost {
       if (opcode === 0x0) {
         if (client.fragmentOpcode === 0) {
           this.closeClient(client, 1002)
-          cleanup()
           return
         }
         client.fragmentBytes += payload.length
@@ -610,7 +599,6 @@ export class HarmonySyncHost {
           client.fragmentBytes = 0
           client.fragmentOpcode = 0
           this.closeClient(client, 1009)
-          cleanup()
           return
         }
         client.fragmentChunks.push(payload)
@@ -639,7 +627,7 @@ export class HarmonySyncHost {
     const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
     client.conn.send({ data: ab }).catch((err: Object) => {
       diagnostics.record('sync', 'host sendBytes failed', err)
-      client.closed = true
+      this.closeRaw(client)
     })
   }
 
@@ -650,7 +638,8 @@ export class HarmonySyncHost {
   }
 
   private closeRaw(client: WsClientConn): void {
-    client.closed = true
+    if (client.closed) return
+    this.removeClient(client)
     try { client.conn.close().catch(() => {}) } catch {}
   }
 
@@ -712,7 +701,6 @@ export class HarmonySyncHost {
       for (let i = 0; i < staleIds.length; i++) {
         const old = this.clients.get(staleIds[i])
         if (old) this.closeClient(old, 1000)
-        this.clients.delete(staleIds[i])
       }
       client.peer = {
         id: cid,
@@ -981,6 +969,8 @@ export class HarmonySyncHost {
       playMode: state.playMode,
       heartbeat: state.heartbeat,
       quality: state.quality,
+      liked: state.liked,
+      likeSync: state.likeSync,
       volume: state.volume
     }
     this.latestState = stamped

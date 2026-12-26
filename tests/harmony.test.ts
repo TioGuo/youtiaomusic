@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
@@ -25,6 +26,46 @@ test('Harmony diagnostics bound the history and keep error details private in Hi
 })
 
 const syncSource = arkSource('SyncClient')
+const HarmonySyncHost = Function('util', 'diagnostics',
+  stripTypeScriptTypes(arkSource('SyncHost')) + '\nreturn HarmonySyncHost')({
+    TextEncoder: class { encodeInto(text: string) { return Buffer.from(text) } },
+    TextDecoder: { create: () => ({ decodeToString: (data: Uint8Array) => Buffer.from(data).toString() }) },
+    Base64Helper: class { encodeToStringSync(data: Uint8Array) { return Buffer.from(data).toString('base64') } },
+  }, { record() {} })
+
+test('Harmony host removes disconnected peers once, even when close follows a send failure', async () => {
+  for (const reason of ['closeFrame', 'sendFailure', 'error']) {
+    const host = new HarmonySyncHost()
+    host.running = true
+    const counts: number[] = []
+    host.callbacks = { onPeersChange: (peers: unknown[]) => counts.push(peers.length) }
+    const conn = Object.assign(new EventEmitter(), { clientId: 1, send: async () => {}, close: async () => {} })
+    host.handleIncomingTcp(conn)
+    conn.emit('message', { message: Buffer.from('GET /sync HTTP/1.1\r\nSec-WebSocket-Key: test\r\n\r\n') })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(counts, [1])
+    if (reason === 'closeFrame') conn.emit('message', { message: Uint8Array.of(0x88, 0) })
+    if (reason === 'error') conn.emit('error', new Error('disconnected'))
+    if (reason === 'sendFailure') {
+      conn.send = async () => { throw new Error('disconnected') }
+      host.broadcastPeers()
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.deepEqual(counts, [1, 0], reason)
+    conn.emit('close')
+    assert.deepEqual(counts, [1, 0], reason)
+    assert.equal(host.clients.size, 0)
+  }
+})
+
+test('Harmony host preserves explicit unlikes and like events in the published snapshot', () => {
+  const host = new HarmonySyncHost()
+  const likeSync = { trackId: '42', seq: 2, liked: false }
+  host.publishState({ liked: false, likeSync })
+  assert.equal(host.latestState.liked, false)
+  assert.deepEqual(host.latestState.likeSync, likeSync)
+})
+
 const catalog = arkSource('Catalog')
 const helpers = [
   catalog.slice(catalog.indexOf('function artistText('), catalog.indexOf('function formatTime(')),
