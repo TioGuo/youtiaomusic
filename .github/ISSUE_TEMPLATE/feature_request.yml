@@ -1,0 +1,61 @@
+name: 新功能建议
+description: 提出新功能想法、交互优化或跨端体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢为油条音乐提出新建议！请简要说明想解决的问题与期望方案，方便评估与讨论。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 功能描述 / 想解决的问题
+      description: 描述你希望新增或优化的功能，以及当前使用中遇到的不便或具体使用场景。
+      placeholder: 例如：希望在后台播放时能通过全局快捷键切歌或快捷红心收藏……
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望方案或交互
+      description: 描述你期望这个功能如何触发、呈现或交互。
+      placeholder: 例如：在「设置 → 快捷键与诊断」中支持自定义全局快捷键，或在系统托盘菜单增加快捷操作。
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 适用平台
+      description: 选填，可多选。若面向所有客户端可选择「全平台」。
+      multiple: true
+      options:
+        - 全平台
+        - Windows
+        - macOS
+        - Linux
+        - HarmonyOS（鸿蒙）
+        - Android
+        - iOS
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 参考案例或补充说明
+      description: 选填。可附上其他应用的参考做法、设计草图、截图或备选方案。
+      placeholder: 可直接拖入参考截图，或补充其他细节说明……
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前检查
+      options:
+        - label: 我已搜索过现有 [Issues](https://github.com/TioGuo/youtiaomusic/issues)，确认没有重复或高度相似的建议。
+          required: true
