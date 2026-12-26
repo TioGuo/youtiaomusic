@@ -1285,7 +1285,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   fun publishSyncHostState(overridePosMs: Long? = null) {
     if (!syncHost.isRunning() || syncRole == "client") return
     val curIdx = currentIndex
-    val windowStart = (curIdx - 15).coerceAtLeast(0)
+    val windowStart = SyncProtocol.syncQueueStart(curIdx)
     val slice = queue.drop(windowStart).take(80).mapIndexed { i, s ->
       val fallback = if (windowStart + i == curIdx && durationMs > 1L) durationMs else 0L
       SyncProtocol.songToSync(s, fallback)
@@ -1328,7 +1328,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         seekTo(pos)
         publishSyncHostState(pos)
       }
-      "playIndex" -> cmd.index?.let { idx -> if (idx in queue.indices) playAt(idx) }
+      "playIndex" -> cmd.index?.let { idx ->
+        val target = SyncProtocol.syncQueueIndex(queue, currentIndex, idx, cmd.trackId)
+        if (target >= 0) playAt(target)
+      }
       "playTracks" -> {
         val list = cmd.tracks?.map { SyncProtocol.syncToSong(it) }.orEmpty()
         if (list.isNotEmpty()) {
@@ -1471,13 +1474,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val remote = syncRemoteState
     if (syncRole == "client" && syncConnected && remote?.track != null && remote.playing) {
       val liveMs = SyncProtocol.estimatePositionMs(remote, System.currentTimeMillis(), syncClockOffsetMs)
-      val list = (if (remote.queue.isNotEmpty()) remote.queue else listOf(remote.track)).take(60)
-      val idx = remote.currentIndex.coerceIn(0, list.lastIndex)
+      val (list, idx) = SyncProtocol.syncSelection(remote.queue, remote.currentIndex, remote.track, maxCount = 60)
       initCmd = SyncCommandDto("playTracks", positionMs = liveMs, index = idx, mode = remote.playMode, tracks = list)
       syncClient.sendCommand(SyncCommandDto("pause"))
     } else if (!isSyncClientActive() && currentSong != null && playing) {
       val curIdx = currentIndex
-      val start = (curIdx - 15).coerceAtLeast(0)
+      val start = SyncProtocol.syncQueueStart(curIdx)
       val slice = queue.drop(start).take(60).mapIndexed { i, s ->
         val fallback = if (start + i == curIdx && durationMs > 1L) durationMs else 0L
         SyncProtocol.songToSync(s, fallback)
@@ -1692,7 +1694,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   fun playFromQueue(index: Int) {
     if (isSyncClientActive()) {
-      syncClient.sendCommand(SyncCommandDto("playIndex", index = index))
+      val selected = queue.getOrNull(index) ?: return
+      syncClient.sendCommand(SyncCommandDto("playIndex", index = index, trackId = selected.id))
     } else {
       playFromList(queue, index, shuffleStart = false)
     }
@@ -1783,8 +1786,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   fun playFromList(songs: List<Song>, startIndex: Int, shuffleStart: Boolean = false, keepHeartbeat: Boolean = false) {
     if (songs.isEmpty()) return
     if (isSyncClientActive()) {
-      val slice = songs.take(40).map { SyncProtocol.songToSync(it) }
-      val idx = if (shuffleStart) slice.indices.random() else startIndex.coerceIn(0, slice.lastIndex)
+      val picked = if (shuffleStart) songs.indices.random() else startIndex.coerceIn(0, songs.lastIndex)
+      val (slice, idx) = SyncProtocol.syncSelection(songs.map { SyncProtocol.songToSync(it) }, picked, maxCount = 40)
       syncClient.sendCommand(SyncCommandDto("playTracks", index = idx, tracks = slice))
       return
     }

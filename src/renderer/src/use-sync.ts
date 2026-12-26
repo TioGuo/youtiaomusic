@@ -4,6 +4,9 @@ import type { Track } from '../../shared/music'
 import {
   emptySyncStatus,
   estimateRoomPositionMs,
+  syncQueueIndex,
+  syncQueueStart,
+  syncSelection,
   type SyncCommand,
   type SyncDiscoveredHost,
   type SyncHostStartOptions,
@@ -116,7 +119,7 @@ export function useSync(player: Player, notify: (message: string) => void, likes
     const lk = likesRef.current
     const entries = p.queue.entries
     const curIdx = p.queue.index
-    const windowStart = Math.max(0, curIdx - 15)
+    const windowStart = syncQueueStart(curIdx)
     const slice = entries.slice(windowStart, windowStart + 80)
     const mappedIdx = curIdx >= 0 ? Math.max(0, curIdx - windowStart) : -1
     const posMs = typeof overridePosMs === 'number' && Number.isFinite(overridePosMs)
@@ -178,8 +181,9 @@ export function useSync(player: Player, notify: (message: string) => void, likes
           }
           break
         case 'playIndex':
-          if (typeof cmd.index === 'number' && cmd.index >= 0 && cmd.index < p.queue.entries.length) {
-            p.select(cmd.index)
+          if (typeof cmd.index === 'number') {
+            const index = syncQueueIndex(p.queue.index, cmd.index, p.queue.entries.length)
+            if (index >= 0 && (!cmd.trackId || cmd.trackId === p.queue.entries[index].track.id)) p.select(index)
           }
           break
         case 'playTracks':
@@ -471,12 +475,10 @@ export function useSync(player: Player, notify: (message: string) => void, likes
       const remoteTrack = remote.track
       if (remote.playing && remoteTrack) {
         const liveMs = estimateRoomPositionMs(remote, Date.now(), status.clockOffsetMs)
-        const list = remote.queue.length > 0 ? remote.queue : [remoteTrack]
-        const idx = Math.max(0, Math.min(list.length - 1, remote.currentIndex))
+        const selection = syncSelection(remote.queue, remote.currentIndex, remoteTrack)
         transferCmd = {
           action: 'playTracks',
-          tracks: list.slice(0, 60),
-          index: idx,
+          ...selection,
           positionMs: liveMs,
           mode: remote.playMode,
         }
@@ -485,7 +487,7 @@ export function useSync(player: Player, notify: (message: string) => void, likes
     } else if (p.selected && p.status === 'playing') {
       const entries = p.queue.entries
       const curIdx = p.queue.index
-      const windowStart = Math.max(0, curIdx - 15)
+      const windowStart = syncQueueStart(curIdx)
       const slice = entries.slice(windowStart, windowStart + 60)
       const mappedIdx = curIdx >= 0 ? Math.max(0, curIdx - windowStart) : 0
       transferCmd = {
@@ -569,13 +571,15 @@ export function useSync(player: Player, notify: (message: string) => void, likes
         return true
       },
       exitHeartbeat: () => { void sendCommand({ action: 'setHeartbeat', heartbeat: false }) },
-      select: (index: number) => { void sendCommand({ action: 'playIndex', index }) },
+      select: (index: number) => {
+        const track = status.listenTogether ? player.queue.entries[index]?.track : remote.queue[index]
+        if (track) void sendCommand({ action: 'playIndex', index, trackId: track.id })
+      },
       replay: (track: Track) => { void sendCommand({ action: 'playTracks', tracks: [trackToSync(track)], index: 0 }) },
       playList: (tracks: Track[], index?: number) => {
         if (!tracks.length) return
-        const slice = tracks.slice(0, 60)
-        const startIdx = index !== undefined && index >= 0 && index < slice.length ? index : 0
-        void sendCommand({ action: 'playTracks', tracks: slice.map(t => trackToSync(t)), index: startIdx })
+        const selection = syncSelection(tracks, index)
+        void sendCommand({ action: 'playTracks', tracks: selection.tracks.map(t => trackToSync(t)), index: selection.index })
       },
       enqueue: (track: Track | Track[]) => {
         const first = Array.isArray(track) ? track[0] : track

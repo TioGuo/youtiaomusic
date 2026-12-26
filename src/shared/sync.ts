@@ -140,6 +140,26 @@ export type SyncDriftAction =
   | { kind: 'rate'; rate: number }
   | { kind: 'seek'; targetMs: number }
 
+// Both desktop and HarmonyOS publish up to 15 tracks before the current one.
+export function syncQueueStart(currentIndex: number): number {
+  return Math.max(0, currentIndex - 15)
+}
+
+export function syncSelection<T extends { id: string }>(tracks: T[], index = 0, current?: T) {
+  if (current && tracks[index]?.id !== current.id) {
+    index = tracks.findIndex(track => track.id === current.id)
+    if (index < 0) return { tracks: [current], index: 0 }
+  }
+  if (!Number.isInteger(index) || index < 0 || index >= tracks.length) index = 0
+  const start = index < 60 ? 0 : Math.min(syncQueueStart(index), tracks.length - 60)
+  return { tracks: tracks.slice(start, start + 60), index: index - start }
+}
+
+export function syncQueueIndex(currentIndex: number, relativeIndex: number, length: number): number {
+  const index = syncQueueStart(currentIndex) + relativeIndex
+  return Number.isInteger(relativeIndex) && relativeIndex >= 0 && relativeIndex < 80 && index < length ? index : -1
+}
+
 export function normalizeSyncRoomCode(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)
 }

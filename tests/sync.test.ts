@@ -11,10 +11,28 @@ import {
   formatSyncShareLink,
   isAllowedSyncRedirectUrl,
   parseSyncTarget,
+  syncQueueIndex,
+  syncSelection,
   updateClockEstimate,
   type SyncCommand,
   type SyncRoomState,
 } from '../src/shared/sync.ts'
+
+test('desktop remote playlists and handoffs keep the selected track past the first 60', () => {
+  const queue = Array.from({ length: 150 }, (_, i) => ({ id: String(i) }))
+  for (const index of [0, 59, 60, 95, 149]) {
+    const selected = syncSelection(queue, index)
+    assert.equal(selected.tracks.length, 60)
+    assert.equal(selected.tracks[selected.index], queue[index])
+  }
+  const stale = syncSelection(queue, 5, queue[95])
+  assert.equal(stale.tracks[stale.index], queue[95])
+  assert.deepEqual(syncSelection([], 5, queue[95]), { tracks: [queue[95]], index: 0 })
+  assert.equal(syncQueueIndex(95, 17, 150), 97)
+  assert.equal(syncQueueIndex(95, 80, 200), -1)
+  assert.equal(syncQueueIndex(149, 16, 150), -1)
+  assert.equal(syncQueueIndex(95, -1, 150), -1)
+})
 
 test('sync helpers estimate live position, drift action, clock offset, and share links', () => {
   const state: SyncRoomState = {

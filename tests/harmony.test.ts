@@ -76,7 +76,8 @@ const helpers = [
 const logic = Function(stripTypeScriptTypes(helpers) + `
   return { mergeNumberIds, filterSongsByQuery, toggleNumberInList, allSongsSelected, collectSelectedSongs,
     insertSongsAfterIndex, removeSongIdsFromTracks, capQueueForStorage, buildHostSnapshotDto,
-    buildHandoffFromLocalPlayback, buildHandoffFromRemoteState, computeListenTogetherDrift }
+    buildHandoffFromLocalPlayback, buildHandoffFromRemoteState, computeListenTogetherDrift,
+    syncPlaylistSelection, syncQueueIndex }
 `)()
 const queue = Array.from({ length: 150 }, (_, id) => ({
   id, dt: 0, name: 'Track ' + id, ar: [{ name: 'Artist ' + id }], al: { name: 'Album ' + id, picUrl: '' }
@@ -95,6 +96,18 @@ test('Harmony playlist filtering and selection preserve playlist order', () => {
   assert.equal(logic.allSongsSelected(tracks, selected), false)
   const rest = logic.removeSongIdsFromTracks(tracks, selected)
   assert.deepEqual(logic.insertSongsAfterIndex(rest, 0, picked), [tracks[1], ...picked])
+})
+
+test('Harmony selects beyond 40 songs and maps a remote index back to the full host queue', () => {
+  for (const index of [0, 39, 40, 95, 149]) {
+    const selected = logic.syncPlaylistSelection(queue, index)
+    assert.equal(selected.tracks.length, 40)
+    assert.equal(selected.tracks[selected.index].id, String(index))
+  }
+  assert.equal(logic.syncQueueIndex(queue, 95, 17, '97'), 97)
+  assert.equal(logic.syncQueueIndex(queue, 96, 17, '97'), -1)
+  assert.equal(logic.syncQueueIndex(queue, 95, 17), 97)
+  assert.equal(logic.syncQueueIndex(queue, 149, 16), -1)
 })
 
 test('Harmony storage, snapshot and handoff windows retain the playing song and duration', () => {

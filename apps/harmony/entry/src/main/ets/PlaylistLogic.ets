@@ -109,6 +109,23 @@ export function capQueueForStorage(queue: Song[], currentIndex: number, maxSize:
   return { tracks: capped, index: Math.max(0, Math.min(currentIndex - start, capped.length - 1)) }
 }
 
+export function syncQueueStart(currentIndex: number): number {
+  return Math.max(0, currentIndex - 15)
+}
+
+export function syncQueueIndex(queue: Song[], currentIndex: number, index: number, trackId?: string): number {
+  if (!Number.isInteger(index) || index < 0 || index >= 80) return -1
+  const target = syncQueueStart(currentIndex) + index
+  if (target >= queue.length || (trackId && String(queue[target].id) !== trackId)) return -1
+  return target
+}
+
+export function syncPlaylistSelection(songs: Song[], index: number): SyncTrackWindow {
+  const start = index < 40 ? 0 : Math.min(syncQueueStart(index), songs.length - 40)
+  const tracks = songs.slice(start, start + 40).map((song: Song) => songToSyncTrack(song))
+  return { tracks: tracks, index: index - start }
+}
+
 export function buildSyncTrackWindow(
   queue: Song[],
   currentIndex: number,
@@ -116,7 +133,7 @@ export function buildSyncTrackWindow(
   durationMs: number,
   maxCount: number
 ): SyncTrackWindow {
-  const windowStart = Math.max(0, currentIndex - 15)
+  const windowStart = syncQueueStart(currentIndex)
   const slice: SyncTrackDto[] = []
   for (let i = windowStart; i < queue.length && slice.length < maxCount; i++) {
     const item = songToSyncTrack(queue[i])

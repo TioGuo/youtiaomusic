@@ -228,6 +228,39 @@ enum SyncProtocol {
     return comps.url
   }
 
+  static func syncQueueStart(_ currentIndex: Int) -> Int {
+    max(0, currentIndex - 15)
+  }
+
+  static func syncQueueIndex(_ queue: [Song], currentIndex: Int, relativeIndex: Int, trackId: String? = nil) -> Int {
+    guard relativeIndex >= 0 && relativeIndex < 80 else { return -1 }
+    let target = syncQueueStart(currentIndex) + relativeIndex
+    guard queue.indices.contains(target) else { return -1 }
+    if let tid = trackId, !tid.isEmpty, String(queue[target].id) != tid { return -1 }
+    return target
+  }
+
+  static func syncSelection(
+    _ tracks: [SyncTrackDto],
+    index: Int = 0,
+    current: SyncTrackDto? = nil,
+    maxCount: Int = 60
+  ) -> (tracks: [SyncTrackDto], index: Int) {
+    var selected = index
+    if let cur = current, (!tracks.indices.contains(selected) || tracks[selected].id != cur.id) {
+      if let found = tracks.firstIndex(where: { $0.id == cur.id }) {
+        selected = found
+      } else {
+        return ([cur], 0)
+      }
+    }
+    guard !tracks.isEmpty else { return ([], 0) }
+    if !tracks.indices.contains(selected) { selected = 0 }
+    let start = selected < maxCount ? 0 : min(syncQueueStart(selected), tracks.count - maxCount)
+    let end = min(tracks.count, start + maxCount)
+    return (Array(tracks[start..<end]), selected - start)
+  }
+
   static func estimatePositionMs(_ state: SyncRoomStateDto, nowMs: Int64, clockOffsetMs: Int64) -> Int64 {
     var pos = state.positionMs
     if state.playing && state.positionAtMs > 0 {

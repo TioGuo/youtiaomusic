@@ -9,6 +9,8 @@ import {
   insertSongsAfterIndex,
   mergeNumberIds,
   removeSongIdsFromTracks,
+  syncPlaylistSelection,
+  syncQueueIndex,
   toggleNumberInList
 } from '../PlaylistLogic'
 import {
@@ -94,7 +96,6 @@ import {
   SyncLikeEventDto,
   SyncPeerDto,
   SyncRoomStateDto,
-  SyncTrackDto,
   syncTrackToSong
 } from '../SyncClient'
 import {
@@ -2083,8 +2084,9 @@ struct Index {
         this.seekTo(cmd.positionMs)
       }
     } else if (cmd.action === 'playIndex') {
-      if (cmd.index !== undefined && cmd.index >= 0 && cmd.index < this.queue.length) {
-        this.playAt(cmd.index)
+      if (cmd.index !== undefined) {
+        const target = syncQueueIndex(this.queue, this.currentIndex, cmd.index, cmd.trackId)
+        if (target >= 0) this.playAt(target)
       }
     } else if (cmd.action === 'playTracks') {
       if (cmd.tracks && cmd.tracks.length > 0) {
@@ -2659,11 +2661,9 @@ struct Index {
   private playFromList(songs: Song[], startIndex: number, shuffleStart: boolean = false, keepHeartbeat: boolean = false): void {
     if (songs.length === 0) return
     if (this.isSyncClientActive()) {
-      const limit = Math.min(40, songs.length)
-      const list: SyncTrackDto[] = []
-      for (let i = 0; i < limit; i++) list.push(songToSyncTrack(songs[i]))
-      const idx = shuffleStart ? Math.floor(Math.random() * limit) : Math.max(0, Math.min(limit - 1, startIndex))
-      this.syncClient.sendCommand('playTracks', { tracks: list, index: idx })
+      const idx = shuffleStart ? Math.floor(Math.random() * songs.length) : Math.max(0, Math.min(songs.length - 1, startIndex))
+      const selection = syncPlaylistSelection(songs, idx)
+      this.syncClient.sendCommand('playTracks', { tracks: selection.tracks, index: selection.index })
       return
     }
     if (!keepHeartbeat) this.heartbeatActive = false
@@ -3624,7 +3624,8 @@ struct Index {
       onClearUpcoming: () => { this.clearUpcomingQueue() },
       onPlayFromQueue: (index: number) => {
         if (this.isSyncClientActive()) {
-          this.syncClient.sendCommand('playIndex', { index: index })
+          const selected = this.queue[index]
+          if (selected) this.syncClient.sendCommand('playIndex', { index: index, trackId: String(selected.id) })
         } else {
           this.playFromList(this.queue, index, false)
         }

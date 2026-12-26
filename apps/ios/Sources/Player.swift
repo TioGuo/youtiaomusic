@@ -1303,7 +1303,10 @@ final class Player: ObservableObject {
         publishSyncHostState(overridePosMs: pos)
       }
     case "playIndex":
-      if let idx = cmd.index, queue.indices.contains(idx) { playAt(idx) }
+      if let idx = cmd.index {
+        let target = SyncProtocol.syncQueueIndex(queue, currentIndex: currentIndex, relativeIndex: idx, trackId: cmd.trackId)
+        if target >= 0 { playAt(target) }
+      }
     case "playTracks":
       if let tracks = cmd.tracks, !tracks.isEmpty {
         let list = tracks.map { SyncProtocol.syncToSong($0) }
@@ -1486,9 +1489,8 @@ final class Player: ObservableObject {
     var initCmd: SyncCommandDto?
     if syncRole == "client", syncConnected, let remote = syncRemoteState, let rTrack = remote.track, remote.playing {
       let liveMs = SyncProtocol.estimatePositionMs(remote, nowMs: SyncProtocol.nowMs(), clockOffsetMs: syncClockOffsetMs)
-      let list = Array((remote.queue.isEmpty ? [rTrack] : remote.queue).prefix(60))
-      let idx = min(max(0, remote.currentIndex), list.count - 1)
-      initCmd = SyncCommandDto(action: "playTracks", positionMs: liveMs, index: idx, mode: remote.playMode, tracks: list)
+      let selection = SyncProtocol.syncSelection(remote.queue, index: remote.currentIndex, current: rTrack, maxCount: 60)
+      initCmd = SyncCommandDto(action: "playTracks", positionMs: liveMs, index: selection.index, mode: remote.playMode, tracks: selection.tracks)
       syncClient.sendCommand(SyncCommandDto(action: "pause"))
     } else if !isSyncClientActive(), let cur = selected, playing {
       let curIdx = currentIndex
@@ -1751,9 +1753,9 @@ final class Player: ObservableObject {
   func playFromList(_ songs: [Song], startIndex: Int, shuffleStart: Bool = false, keepHeartbeat: Bool = false) {
     guard !songs.isEmpty else { return }
     if isSyncClientActive() {
-      let slice = Array(songs.prefix(40)).map { SyncProtocol.songToSync($0) }
-      let idx = shuffleStart ? Int.random(in: slice.indices) : min(max(0, startIndex), slice.count - 1)
-      syncClient.sendCommand(SyncCommandDto(action: "playTracks", index: idx, tracks: slice))
+      let picked = shuffleStart ? Int.random(in: songs.indices) : min(max(0, startIndex), songs.count - 1)
+      let selection = SyncProtocol.syncSelection(songs.map { SyncProtocol.songToSync($0) }, index: picked, maxCount: 40)
+      syncClient.sendCommand(SyncCommandDto(action: "playTracks", index: selection.index, tracks: selection.tracks))
       return
     }
     if !keepHeartbeat { heartbeatActive = false }

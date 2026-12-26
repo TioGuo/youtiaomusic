@@ -10,6 +10,28 @@ import org.junit.Test
 
 class SyncEngineTest {
   @Test
+  fun longQueueSelectionAndRemoteIndexMappingKeepSelectedTrack() {
+    val songs = (0 until 150).map { i ->
+      Song(id = i.toString(), title = "Track $i", artists = "Artist", primaryArtistId = 0L, album = "Album", cover = null, durationMs = 180_000L)
+    }
+    val syncTracks = songs.map { SyncProtocol.songToSync(it) }
+    for (index in listOf(0, 39, 40, 59, 60, 95, 149)) {
+      val (tracks40, mapped40) = SyncProtocol.syncSelection(syncTracks, index, maxCount = 40)
+      assertEquals(40, tracks40.size)
+      assertEquals(index.toString(), tracks40[mapped40].id)
+      val (tracks60, mapped60) = SyncProtocol.syncSelection(syncTracks, index, maxCount = 60)
+      assertEquals(60, tracks60.size)
+      assertEquals(index.toString(), tracks60[mapped60].id)
+    }
+    val (staleTracks, staleIdx) = SyncProtocol.syncSelection(syncTracks, 5, syncTracks[95], maxCount = 60)
+    assertEquals("95", staleTracks[staleIdx].id)
+    assertEquals(97, SyncProtocol.syncQueueIndex(songs, 95, 17, "97"))
+    assertEquals(-1, SyncProtocol.syncQueueIndex(songs, 96, 17, "97"))
+    assertEquals(97, SyncProtocol.syncQueueIndex(songs, 95, 17))
+    assertEquals(-1, SyncProtocol.syncQueueIndex(songs, 149, 16))
+  }
+
+  @Test
   fun parseAndFormatShareLinksAndEstimatePosition() {
     val link = SyncProtocol.formatShareLink("ws://192.168.1.9:41826/sync", "482913", "Studio-PC")
     val parsed = SyncProtocol.parseTarget(link)

@@ -264,6 +264,33 @@ object SyncProtocol {
     }
   }
 
+  fun syncQueueStart(currentIndex: Int): Int = (currentIndex - 15).coerceAtLeast(0)
+
+  fun syncQueueIndex(queue: List<Song>, currentIndex: Int, relativeIndex: Int, trackId: String? = null): Int {
+    if (relativeIndex !in 0 until 80) return -1
+    val target = syncQueueStart(currentIndex) + relativeIndex
+    if (target !in queue.indices) return -1
+    if (!trackId.isNullOrEmpty() && queue[target].id != trackId) return -1
+    return target
+  }
+
+  fun syncSelection(
+    tracks: List<SyncTrackDto>,
+    index: Int = 0,
+    current: SyncTrackDto? = null,
+    maxCount: Int = 60
+  ): Pair<List<SyncTrackDto>, Int> {
+    var selected = index
+    if (current != null && tracks.getOrNull(selected)?.id != current.id) {
+      selected = tracks.indexOfFirst { it.id == current.id }
+      if (selected < 0) return listOf(current) to 0
+    }
+    if (tracks.isEmpty()) return emptyList<SyncTrackDto>() to 0
+    if (selected !in tracks.indices) selected = 0
+    val start = if (selected < maxCount) 0 else minOf(syncQueueStart(selected), tracks.size - maxCount)
+    return tracks.subList(start, minOf(tracks.size, start + maxCount)) to (selected - start)
+  }
+
   fun estimatePositionMs(state: SyncRoomStateDto, nowMs: Long, clockOffsetMs: Long): Long {
     var pos = state.positionMs
     if (state.playing && state.positionAtMs > 0L) {
