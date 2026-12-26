@@ -1,4 +1,5 @@
 import { embedAudioMetadata } from './AudioTagger'
+import { diagnostics } from './Diagnostics'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { util } from '@kit.ArkTS'
@@ -203,7 +204,8 @@ export class LocalStore {
         fadeSeconds: fadeSeconds,
         themeMode: themeMode
       }
-    } catch {
+    } catch (err) {
+      diagnostics.record('storage', 'init preferences failed', err)
       return defaultUserPrefs()
     }
   }
@@ -264,8 +266,8 @@ export class LocalStore {
       attr.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_FIRST_UNLOCKED)
       attr.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.OVERWRITE)
       await asset.add(attr)
-    } catch {
-      // Ignore secure storage error.
+    } catch (err) {
+      diagnostics.record('storage', 'saveCookie secure asset failed', err)
     }
   }
 
@@ -278,8 +280,8 @@ export class LocalStore {
     try {
       await this.pref.put(key, value)
       await this.pref.flush()
-    } catch {
-      // Ignore persistence write error.
+    } catch (err) {
+      diagnostics.record('storage', `saveString(${key}) failed`, err)
     }
   }
 
@@ -288,8 +290,8 @@ export class LocalStore {
     try {
       await this.pref.put(key, value)
       await this.pref.flush()
-    } catch {
-      // Ignore persistence write error.
+    } catch (err) {
+      diagnostics.record('storage', `saveBool(${key}) failed`, err)
     }
   }
 
@@ -334,7 +336,8 @@ export class LocalStore {
             }
             writtenTotal += n
           }
-        } catch {
+        } catch (err) {
+          diagnostics.record('storage', 'download chunk write failed', err)
           writeFailed = true
         }
       })
@@ -418,7 +421,8 @@ export class LocalStore {
       const file = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY)
       const opened: OpenedLocalFile = { fd: file.fd, url: `fd://${file.fd}` }
       return opened
-    } catch {
+    } catch (err) {
+      diagnostics.record('storage', 'openLocalFdUrl failed', err)
       return null
     }
   }
@@ -448,7 +452,8 @@ export class LocalStore {
         return parsed
       }
       return null
-    } catch {
+    } catch (err) {
+      diagnostics.record('storage', 'openLocalFdUrl failed', err)
       return null
     }
   }
@@ -465,8 +470,8 @@ export class LocalStore {
       } finally {
         fileIo.closeSync(file.fd)
       }
-    } catch {
-      // Ignore cache write errors.
+    } catch (err) {
+      diagnostics.record('storage', 'writeCachedLyrics failed', err)
     }
   }
 
@@ -497,8 +502,8 @@ export class LocalStore {
       for (let i = 0; i < names.length; i++) {
         try { fileIo.unlinkSync(`${dir}/${names[i]}`) } catch { /* ignore */ }
       }
-    } catch {
-      // Ignore clear errors.
+    } catch (err) {
+      diagnostics.record('storage', 'clearLyricCache failed', err)
     }
   }
 

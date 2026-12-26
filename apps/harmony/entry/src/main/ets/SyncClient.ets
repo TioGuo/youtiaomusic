@@ -1,6 +1,7 @@
 import { socket, webSocket } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
 import { Artist, AudioQuality, Song } from './Catalog'
+import { diagnostics } from './Diagnostics'
 import { PlayMode } from './UiModels'
 
 export const SYNC_DEFAULT_PORT: number = 41826
@@ -680,7 +681,8 @@ export class HarmonySyncClient {
     let msg: Record<string, Object>
     try {
       msg = JSON.parse(raw) as Record<string, Object>
-    } catch {
+    } catch (err) {
+      diagnostics.record('sync', 'client message JSON parse failed', err)
       return
     }
     const type = strVal(msg, 'type')
@@ -706,12 +708,9 @@ export class HarmonySyncClient {
       const nextUrl = strVal(msg, 'hostUrl')
       const nextToken = normalizeSyncCode(strVal(msg, 'quickToken'))
       const nextName = strVal(msg, 'hostName')
-      if (
-        nextUrl.length > 0 &&
-        isAllowedSyncRedirectUrl(nextUrl, '', this.activeUrl) &&
-        this.callbacks &&
-        this.callbacks.onRedirect
-      ) {
+      if (nextUrl.length > 0 && !isAllowedSyncRedirectUrl(nextUrl, '', this.activeUrl)) {
+        diagnostics.record('sync', 'ignored untrusted redirect URL', nextUrl)
+      } else if (nextUrl.length > 0 && this.callbacks && this.callbacks.onRedirect) {
         this.callbacks.onRedirect(nextUrl, nextToken, nextName)
       }
     } else if (type === 'pong') {

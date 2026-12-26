@@ -2,6 +2,7 @@ import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { connection, socket, webSocket } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
 import { AudioQuality } from './Catalog'
+import { diagnostics } from './Diagnostics'
 import { PlayMode } from './UiModels'
 import {
   isAllowedSyncRedirectUrl,
@@ -251,7 +252,9 @@ function detectLanNetwork(): LanNetInfo {
           const b = calcBroadcast(ip, item.prefixLength)
           if (bcasts.indexOf(b) < 0) bcasts.push(b)
         }
-      } catch {}
+      } catch (err) {
+      diagnostics.record('sync', 'CSPRNG room code fallback', err)
+    }
     }
   } catch {}
   return { ip: bestIp || '127.0.0.1', broadcasts: bcasts }
@@ -353,7 +356,9 @@ export class HarmonySyncHost {
         const localAddr = await srv.getLocalAddress()
         const p = localAddr?.port
         if (p !== undefined && p > 0) boundPort = p
-      } catch {}
+      } catch (err) {
+      diagnostics.record('sync', 'CSPRNG room code fallback', err)
+    }
     }
 
     this.running = true
@@ -628,7 +633,8 @@ export class HarmonySyncHost {
   private sendBytes(client: WsClientConn, bytes: Uint8Array): void {
     if (client.closed) return
     const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-    client.conn.send({ data: ab }).catch(() => {
+    client.conn.send({ data: ab }).catch((err: Object) => {
+      diagnostics.record('sync', 'host sendBytes failed', err)
       client.closed = true
     })
   }
@@ -686,7 +692,8 @@ export class HarmonySyncHost {
     let msg: Record<string, Object>
     try {
       msg = JSON.parse(raw) as Record<string, Object>
-    } catch {
+    } catch (err) {
+      diagnostics.record('sync', 'relay message JSON parse failed', err)
       return
     }
     const type = strField(msg, 'type')
@@ -739,6 +746,7 @@ export class HarmonySyncHost {
       if (action === 'followHost') {
         const nextUrl = strField(msg, 'hostUrl')
         if (!isAllowedSyncRedirectUrl(nextUrl, client.peer.hostUrl || '', this.relayUrl)) {
+          diagnostics.record('sync', 'rejected untrusted followHost URL', nextUrl)
           return
         }
         const redir = JSON.stringify({
@@ -837,7 +845,9 @@ export class HarmonySyncHost {
         sendOnce()
         this.beaconTimer = setInterval(sendOnce, 1800)
       }).catch(() => {})
-    } catch {}
+    } catch (err) {
+      diagnostics.record('sync', 'CSPRNG room code fallback', err)
+    }
   }
 
   private connectRelay(baseWsUrl: string): void {
@@ -878,7 +888,8 @@ export class HarmonySyncHost {
     let msg: Record<string, Object>
     try {
       msg = JSON.parse(raw) as Record<string, Object>
-    } catch {
+    } catch (err) {
+      diagnostics.record('sync', 'relay message JSON parse failed', err)
       return
     }
     const type = strField(msg, 'type')
