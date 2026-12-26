@@ -655,7 +655,9 @@ export class HarmonySyncHost {
         name: client.peer.name,
         platform: client.peer.platform,
         listenTogether: msg['listenTogether'] === true,
-        rttMs: client.peer.rttMs
+        rttMs: client.peer.rttMs,
+        hostUrl: client.peer.hostUrl,
+        quickToken: client.peer.quickToken
       }
       this.notifyPeers()
       this.broadcastPeers()

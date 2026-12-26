@@ -541,7 +541,7 @@ export function useSync(player: Player, notify: (message: string) => void, likes
       }
       notifyRef.current(pauseHost ? '已切换为本机播放' : '已退出协同，本机独立续播')
     }
-  }, [status.remoteState, status.clockOffsetMs])
+  }, [status.remoteState, status.clockOffsetMs, status.localHostReady, status.shareLink])
 
   const effectivePlayer = useMemo<Player>(() => {
     if (status.role !== 'client' || !status.connected || !status.remoteState) {

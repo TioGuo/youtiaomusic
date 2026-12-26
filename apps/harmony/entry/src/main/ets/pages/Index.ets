@@ -346,7 +346,7 @@ struct Index {
       this.playQuality = prefs.playQuality
       this.actualQuality = prefs.playQuality
       this.downloadQuality = prefs.downloadQuality
-      this.lyricSourcePref = 'auto'
+      this.lyricSourcePref = prefs.lyricSource
       this.showTranslation = prefs.showTranslation
       this.showRomanization = prefs.showRomanization
       this.autoMix = prefs.autoMix
