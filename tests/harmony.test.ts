@@ -97,8 +97,16 @@ test('Harmony listening sync only seeks beyond 650 ms of drift', () => {
 test('Harmony AutoMix discards a player created after the user cancels prefetch', async () => {
   let releases = 0
   const media = { createAVPlayer: async () => ({ release: async () => { releases++ } }) }
-  const manager = { deactivateAudioSession: async () => {} }
-  const audio = { getAudioManager: () => ({ getSessionManager: () => manager }) }
+  let deactivations = 0
+  const manager = {
+    activateAudioSession: async () => {},
+    isAudioSessionActivated: () => true,
+    deactivateAudioSession: async () => { deactivations++ }
+  }
+  const audio = {
+    AudioConcurrencyMode: { CONCURRENCY_MIX_WITH_OTHERS: 1 },
+    getAudioManager: () => ({ getSessionManager: () => manager })
+  }
   const MixController = Function('audio', 'media',
     stripTypeScriptTypes(arkSource('MixController')) + '\nreturn MixController')(audio, media)
   const states: string[] = []
@@ -122,4 +130,12 @@ test('Harmony AutoMix discards a player created after the user cancels prefetch'
   assert.equal(ctrl.hasAttempted(), false)
   assert.equal(ctrl.promoteActiveIfPlaying(), false)
   assert.equal(states.at(-1), 'idle')
+  assert.equal(deactivations, 0)
+
+  // Cancel twice while activation is pending. Only the first cancel owns the session.
+  ctrl.sessionActivation = ctrl.activateSession()
+  ctrl.cancel()
+  ctrl.cancel()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(deactivations, 1)
 })

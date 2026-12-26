@@ -32,6 +32,7 @@ export class MixController {
   private mixId: number = 0
   private mixTimer: number = -1
   private mixAttempt: boolean = false
+  private sessionActivation?: Promise<boolean>
   private deck?: MixDeck
   private host: MixHostBridge
 
@@ -56,23 +57,31 @@ export class MixController {
     return this.host.getAutoMix() && !fade ? 4 : fade
   }
 
-  private setAudioSession(active: boolean): void {
+  private async activateSession(): Promise<boolean> {
     try {
       const manager = audio.getAudioManager().getSessionManager()
-      if (active) {
-        const strategy: audio.AudioSessionStrategy = {
-          concurrencyMode: audio.AudioConcurrencyMode.CONCURRENCY_MIX_WITH_OTHERS
-        }
-        manager.activateAudioSession(strategy).catch((err: Object) => {
-          diagnostics.record('automix', 'activateAudioSession failed', err)
-        })
-      } else {
-        manager.deactivateAudioSession().catch((err: Object) => {
-          diagnostics.record('automix', 'deactivateAudioSession failed', err)
-        })
+      const strategy: audio.AudioSessionStrategy = {
+        concurrencyMode: audio.AudioConcurrencyMode.CONCURRENCY_MIX_WITH_OTHERS
       }
+      await manager.activateAudioSession(strategy)
+      return true
     } catch (err) {
-      diagnostics.record('automix', 'AudioSessionManager unavailable', err)
+      diagnostics.record('automix', 'activateAudioSession failed', err)
+      return false
+    }
+  }
+
+  private async releaseSession(): Promise<void> {
+    const activation = this.sessionActivation
+    this.sessionActivation = undefined
+    if (!activation) return
+    try {
+      const activated = await activation
+      if (!activated || this.sessionActivation) return
+      const manager = audio.getAudioManager().getSessionManager()
+      if (manager.isAudioSessionActivated()) await manager.deactivateAudioSession()
+    } catch (err) {
+      diagnostics.record('automix', 'deactivateAudioSession failed', err)
     }
   }
 
@@ -92,7 +101,7 @@ export class MixController {
         store.closeFd(next.fd)
       })
     }
-    this.setAudioSession(false)
+    this.releaseSession()
     const current = this.host.getPlayer()
     if (current) {
       try { current.setVolume(1) } catch (err) {
@@ -253,7 +262,7 @@ export class MixController {
       if (!shouldStart || left < 700) return
       next.window = plan ? Math.min(plan.durationMs, left) : left
       next.startAtOutMs = nowMs
-      this.setAudioSession(true)
+      this.sessionActivation = this.activateSession()
       const initRate = plan ? computeBridgeRate(plan.outPlaybackRate, 0) : next.rate
       next.lastAppliedRate = initRate
       try { p.setPlaybackRate(playbackSpeed * initRate) } catch {
