@@ -78,7 +78,9 @@ export function generateSyncRoomCode(): string {
       const val = (((blob.data[0] << 24) | (blob.data[1] << 16) | (blob.data[2] << 8) | blob.data[3]) >>> 0)
       return String(100000 + (val % 900000))
     }
-  } catch {}
+  } catch (err) {
+    diagnostics.record('sync', 'CSPRNG room code fallback', err)
+  }
   return String(100000 + Math.floor(Math.random() * 900000))
 }
 
@@ -253,10 +255,12 @@ function detectLanNetwork(): LanNetInfo {
           if (bcasts.indexOf(b) < 0) bcasts.push(b)
         }
       } catch (err) {
-      diagnostics.record('sync', 'CSPRNG room code fallback', err)
+        diagnostics.record('sync', 'read network properties failed', err)
+      }
     }
-    }
-  } catch {}
+  } catch (err) {
+    diagnostics.record('sync', 'list networks failed', err)
+  }
   return { ip: bestIp || '127.0.0.1', broadcasts: bcasts }
 }
 
@@ -357,8 +361,8 @@ export class HarmonySyncHost {
         const p = localAddr?.port
         if (p !== undefined && p > 0) boundPort = p
       } catch (err) {
-      diagnostics.record('sync', 'CSPRNG room code fallback', err)
-    }
+        diagnostics.record('sync', 'read bound server port failed', err)
+      }
     }
 
     this.running = true
@@ -693,7 +697,7 @@ export class HarmonySyncHost {
     try {
       msg = JSON.parse(raw) as Record<string, Object>
     } catch (err) {
-      diagnostics.record('sync', 'relay message JSON parse failed', err)
+      diagnostics.record('sync', 'peer message JSON parse failed', err)
       return
     }
     const type = strField(msg, 'type')
@@ -746,7 +750,7 @@ export class HarmonySyncHost {
       if (action === 'followHost') {
         const nextUrl = strField(msg, 'hostUrl')
         if (!isAllowedSyncRedirectUrl(nextUrl, client.peer.hostUrl || '', this.relayUrl)) {
-          diagnostics.record('sync', 'rejected untrusted followHost URL', nextUrl)
+          diagnostics.record('sync', 'rejected untrusted followHost URL')
           return
         }
         const redir = JSON.stringify({
@@ -844,9 +848,11 @@ export class HarmonySyncHost {
         this.sendBeaconFn = sendOnce
         sendOnce()
         this.beaconTimer = setInterval(sendOnce, 1800)
-      }).catch(() => {})
+      }).catch((err: Object) => {
+        diagnostics.record('sync', 'bind discovery socket failed', err)
+      })
     } catch (err) {
-      diagnostics.record('sync', 'CSPRNG room code fallback', err)
+      diagnostics.record('sync', 'start discovery beacon failed', err)
     }
   }
 

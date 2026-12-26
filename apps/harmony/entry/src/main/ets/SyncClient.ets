@@ -709,7 +709,7 @@ export class HarmonySyncClient {
       const nextToken = normalizeSyncCode(strVal(msg, 'quickToken'))
       const nextName = strVal(msg, 'hostName')
       if (nextUrl.length > 0 && !isAllowedSyncRedirectUrl(nextUrl, '', this.activeUrl)) {
-        diagnostics.record('sync', 'ignored untrusted redirect URL', nextUrl)
+        diagnostics.record('sync', 'ignored untrusted redirect URL')
       } else if (nextUrl.length > 0 && this.callbacks && this.callbacks.onRedirect) {
         this.callbacks.onRedirect(nextUrl, nextToken, nextName)
       }

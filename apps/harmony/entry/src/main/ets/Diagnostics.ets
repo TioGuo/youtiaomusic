@@ -18,7 +18,7 @@ function formatDetail(error?: Object | null): string {
   }
   if (typeof error === 'string') return error
   try {
-    return JSON.stringify(error)
+    return JSON.stringify(error) ?? ''
   } catch {
     return String(error)
   }
@@ -39,7 +39,7 @@ class HarmonyDiagnostics {
       this.entries.splice(0, this.entries.length - MAX_ENTRIES)
     }
     if (detail.length > 0) {
-      hilog.warn(LOG_DOMAIN, LOG_TAG, '[%{public}s] %{public}s: %{public}s', scope, message, detail)
+      hilog.warn(LOG_DOMAIN, LOG_TAG, '[%{public}s] %{public}s: %{private}s', scope, message, detail)
     } else {
       hilog.warn(LOG_DOMAIN, LOG_TAG, '[%{public}s] %{public}s', scope, message)
     }

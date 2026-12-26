@@ -453,7 +453,7 @@ export class LocalStore {
       }
       return null
     } catch (err) {
-      diagnostics.record('storage', 'openLocalFdUrl failed', err)
+      diagnostics.record('storage', 'readCachedLyrics failed', err)
       return null
     }
   }
