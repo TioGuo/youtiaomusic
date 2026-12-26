@@ -3,7 +3,7 @@ import { MemoryCache } from './memory-cache.ts'
 
 const minute = 60_000
 
-export class Catalog {
+class Catalog {
   discovery = new MemoryCache<Playlist[]>(1, 10 * minute)
   daily = new MemoryCache<Track[]>(1, 30 * minute)
   search = new MemoryCache<SearchPage>(60, 5 * minute)

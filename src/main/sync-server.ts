@@ -4,6 +4,7 @@ import http, { type IncomingMessage } from 'node:http'
 import { createRequire } from 'node:module'
 import type { Duplex } from 'node:stream'
 import os from 'node:os'
+import { diagnostics } from '../shared/diagnostics.ts'
 import {
   buildSyncConnectUrl,
   emptySyncStatus,
@@ -195,7 +196,7 @@ function parseWsFrames(
   }
 }
 
-export function pickLanIpv4(): { ip: string; broadcasts: string[] } {
+function pickLanIpv4(): { ip: string; broadcasts: string[] } {
   const nets = os.networkInterfaces()
   const candidates: Array<{ ip: string; broadcast: string; score: number }> = []
   for (const [name, entries] of Object.entries(nets)) {
@@ -303,7 +304,8 @@ export class SyncManager {
     }
     try {
       const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
-      sock.on('error', () => {
+      sock.on('error', err => {
+        diagnostics.record('sync', 'UDP discovery socket error', err)
         try { sock.close() } catch { /* ignore */ }
         if (this.discoverySocket === sock) this.discoverySocket = null
       })
@@ -470,7 +472,9 @@ export class SyncManager {
     try {
       const u = new URL(req.url || '/', 'http://localhost')
       reqToken = normalizeSyncRoomCode(u.searchParams.get('token') ?? u.searchParams.get('room') ?? '')
-    } catch { /* ignore */ }
+    } catch (err) {
+      diagnostics.record('sync', 'invalid upgrade url', err)
+    }
     if (expectedToken && reqToken !== expectedToken) {
       socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n')
       return
@@ -648,7 +652,9 @@ export class SyncManager {
         this.beaconTimer = setInterval(sendOnce, 1800)
       })
       this.beaconSocket = sock
-    } catch { /* ignore */ }
+    } catch (err) {
+      diagnostics.record('sync', 'UDP beacon start failed', err)
+    }
   }
 
   private connectHostRelay(relayUrl: string, roomCode: string, hostName: string) {
@@ -710,7 +716,9 @@ export class SyncManager {
             }
             this.onCommand(cmd, peer)
           }
-        } catch { /* ignore */ }
+        } catch (err) {
+          diagnostics.record('sync', 'relay message parse failed', err)
+        }
       })
       ws.addEventListener('close', () => {
         if (this.relayWs !== ws) return
@@ -723,7 +731,9 @@ export class SyncManager {
         }
       })
       ws.addEventListener('error', () => { /* handled by close */ })
-    } catch { /* ignore */ }
+    } catch (err) {
+      diagnostics.record('sync', 'host relay connect failed', err)
+    }
   }
 
   private sendViaRelay(text: string) {
@@ -894,7 +904,9 @@ export class SyncManager {
             this.emitStatus()
           }
         }
-      } catch { /* ignore */ }
+      } catch (err) {
+        diagnostics.record('sync', 'client message parse failed', err)
+      }
     })
     ws.addEventListener('close', event => {
       if (this.clientWs !== ws) return

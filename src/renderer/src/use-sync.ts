@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { diagnostics } from '../../shared/diagnostics'
 import type { Track } from '../../shared/music'
 import {
   emptySyncStatus,
@@ -62,7 +63,7 @@ export function loadSavedRelayUrl(): string {
   }
 }
 
-export function saveRelayUrl(url: string) {
+function saveRelayUrl(url: string) {
   try {
     const clean = url.trim()
     if (clean) localStorage.setItem(RELAY_STORAGE_KEY, clean)
@@ -79,6 +80,8 @@ export interface SyncLikeBridge {
 
 export function useSync(player: Player, notify: (message: string) => void, likes?: SyncLikeBridge) {
   const [status, setStatus] = useState<SyncStatus>(emptySyncStatus)
+  const [publishNonce, setPublishNonce] = useState(0)
+  const requestHostPublish = useCallback(() => setPublishNonce(n => n + 1), [])
   const revision = useRef(0)
   const playerRef = useRef(player)
   playerRef.current = player
@@ -198,29 +201,23 @@ export function useSync(player: Player, notify: (message: string) => void, likes
           if (cmd.mode) {
             if (p.heartbeat) p.exitHeartbeat()
             p.changeMode(cmd.mode)
-            window.setTimeout(() => {
-              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
-            }, 30)
+            requestHostPublish()
           }
           break
         case 'setQuality':
           if (cmd.quality) {
             p.changeQuality(cmd.quality)
-            window.setTimeout(() => {
-              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
-            }, 60)
+            requestHostPublish()
           }
           break
         case 'setHeartbeat':
           if (cmd.heartbeat) {
             void p.startHeartbeat().then(() => {
-              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
-            }).catch(() => {})
+              requestHostPublish()
+            }).catch(reason => diagnostics.record('sync', 'remote startHeartbeat failed', reason))
           } else {
             p.exitHeartbeat()
-            window.setTimeout(() => {
-              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
-            }, 30)
+            requestHostPublish()
           }
           break
         case 'setVolume':
@@ -233,16 +230,12 @@ export function useSync(player: Player, notify: (message: string) => void, likes
           if (targetId && typeof cmd.liked === 'boolean') {
             likesRef.current?.applyRemoteLike(targetId, cmd.liked, cmd.syncedToCloud !== true)
             lastLikeEventRef.current = { trackId: targetId, liked: cmd.liked, seq: ++likeSeqRef.current }
-            window.setTimeout(() => {
-              void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
-            }, 25)
+            requestHostPublish()
           }
           break
         }
         case 'becomeHost':
-          window.setTimeout(() => {
-            void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
-          }, 30)
+          requestHostPublish()
           break
         case 'followHost':
           if (cmd.hostUrl) {
@@ -253,23 +246,24 @@ export function useSync(player: Player, notify: (message: string) => void, likes
               listenTogether: false,
             }).then(next => {
               if (active) setStatus(next)
-            }).catch(() => {})
+            }).catch(reason => diagnostics.record('sync', 'followHost join failed', reason))
           }
           break
       }
     })
     void window.music.syncStatus().then(next => {
       if (active) setStatus(next)
-    }).catch(() => {})
+    }).catch(reason => diagnostics.record('sync', 'load syncStatus failed', reason))
     return () => {
       active = false
       offStatus()
       offCmd()
     }
-  }, [])
+  }, [requestHostPublish])
 
   // Broadcast state whenever key playback fields change while hosting.
   useEffect(() => {
+    void publishNonce
     void player.selected?.id
     void player.status
     void player.duration
@@ -283,9 +277,12 @@ export function useSync(player: Player, notify: (message: string) => void, likes
     void likes?.revision
     void likes?.hasAuthoritativeLikes
     if (status.role !== 'host') return
-    void window.music.syncPublishState(buildHostSnapshot()).catch(() => {})
+    void window.music.syncPublishState(buildHostSnapshot()).catch(reason => {
+      diagnostics.record('sync', 'publish host state failed', reason)
+    })
   }, [
     status.role,
+    publishNonce,
     player.selected?.id,
     player.status,
     player.duration,

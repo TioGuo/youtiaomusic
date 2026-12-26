@@ -4,7 +4,7 @@ import type { Player } from './player'
 import { activeLyricRows, alignLyricLines, lyricWordProgress, parseLyrics, type LyricLine, type LyricWord } from './player-logic'
 import { errorText } from './view-helpers'
 
-export const lyricSources = { auto: '自动 · AMLL 优先', netease: '网易云', amll: 'AMLL TTML' } as const
+const lyricSources = { auto: '自动 · AMLL 优先', netease: '网易云', amll: 'AMLL TTML' } as const
 export type LyricSource = keyof typeof lyricSources
 
 interface SongLyrics {
@@ -128,7 +128,7 @@ function linkedAuxiliary(document: Document, name: 'translation' | 'transliterat
   return linked
 }
 
-export function parseCommunityLyrics(xml: string): LyricLine[] {
+function parseCommunityLyrics(xml: string): LyricLine[] {
   if (!xml || /<!DOCTYPE/i.test(xml)) return []
   const document = new DOMParser().parseFromString(xml, 'application/xml')
   if (document.documentElement.localName !== 'tt' || document.getElementsByTagName('parsererror').length) return []
