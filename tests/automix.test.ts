@@ -224,3 +224,23 @@ test('Camelot key estimation and smart queue ordering group compatible BPM and h
   const ordered = orderQueueForAutoMix(['far', 'unknown1', 'near2', 'near1', 'unknown2'], feats.cur, id => feats[id])
   assert.deepEqual(ordered, ['near1', 'near2', 'far', 'unknown1', 'unknown2'])
 })
+
+test('AutoMix trims silent intros, isolated clicks, and long fade-out tails to avoid dead-air mixing', () => {
+  const sr = AUTOMIX_SAMPLE_RATE
+  // Outgoing: 20 s of 120 BPM music followed by 14 s of dead silence with a single 0.08 s blip at 31 s.
+  const outSamples = synthBeatTrack({ bpm: 120, durationSec: 34, trailingSilenceSec: 14 })
+  for (let i = Math.round(31 * sr); i < Math.round(31.08 * sr); i++) outSamples[i] = 0.25
+  // Incoming: 6 s of dead silence with a single 0.08 s count-in click at 1 s, then 28 s of 122 BPM music.
+  const inSamples = synthBeatTrack({ bpm: 122, durationSec: 34, leadingSilenceSec: 6 })
+  for (let i = Math.round(1.0 * sr); i < Math.round(1.08 * sr); i++) inSamples[i] = 0.25
+
+  const outAnalysis = analyzeTrackSegment(outSamples, { windowStartSec: 146, trackDurationSec: 180, role: 'outgoing' })
+  const inAnalysis = analyzeTrackSegment(inSamples, { windowStartSec: 0, trackDurationSec: 180, role: 'incoming' })
+  assert.ok(outAnalysis.bodyEndSec < 168.5, `expected silent tail trimmed before blip, got ${outAnalysis.bodyEndSec}`)
+  assert.ok(inAnalysis.introStartSec >= 5.5, `expected silent intro & click skipped, got ${inAnalysis.introStartSec}`)
+
+  const plan = planAutoMix(outAnalysis, inAnalysis, { fallbackCrossfadeSec: 4 })
+  assert.ok(plan.outStartSec + plan.durationSec <= outAnalysis.bodyEndSec + 0.2,
+    `overlap should finish inside active body (${plan.outStartSec + plan.durationSec} vs ${outAnalysis.bodyEndSec})`)
+  assert.ok(plan.inStartSec >= 5.5, `incoming start should skip silent intro, got ${plan.inStartSec}`)
+})

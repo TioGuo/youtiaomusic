@@ -205,7 +205,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
       return false
     }
     val left = durationMs - elapsedMs
-    if (left > 26000L) {
+    if (left > 34000L) {
       if (deck != null) cancelMix()
       return false
     }

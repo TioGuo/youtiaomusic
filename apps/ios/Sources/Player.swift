@@ -228,7 +228,7 @@ final class Player: ObservableObject {
   private func tickMix() -> Bool {
     let left = duration - elapsed
     let window = Double(fadeWindow)
-    guard autoMix, left <= 26, duration >= 30, !isTrialStream, playMode != .repeatOne,
+    guard autoMix, left <= 34, duration >= 30, !isTrialStream, playMode != .repeatOne,
           queue.count > 1, sleepMode != "track", audio.timeControlStatus == .playing,
           let source = (audio.currentItem?.asset as? AVURLAsset)?.url else {
       if mixTask != nil { cancelMix() }

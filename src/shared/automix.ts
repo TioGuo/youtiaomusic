@@ -747,24 +747,60 @@ export function analyzeTrackSegment(
   // Detect intro start (skip dead air at start) and body end (before quiet tail).
   let introStartSec = 0
   if (refRms > 1e-4) {
-    const threshold = refRms * 0.18
-    for (let i = 0; i + 1 < rmsFrames.length; i++) {
-      if (rmsFrames[i] >= threshold && rmsFrames[i + 1] >= threshold) {
-        introStartSec = Math.max(0, i * 0.1)
+    // Use a 1.0 s rolling RMS window + >= 2 active 100 ms frames so sparse rhythmic intros
+    // (e.g. kick-only / plucked notes) pass while isolated clicks or whispered fade-ins are trimmed.
+    const sustainThreshold = Math.max(0.008, refRms * 0.24)
+    const frameFloor = Math.max(0.006, refRms * 0.18)
+    const win = Math.min(10, rmsFrames.length)
+    let found = false
+    for (let i = 0; i + win <= rmsFrames.length; i++) {
+      let sq = 0
+      let active = 0
+      let firstActive = -1
+      for (let j = 0; j < win; j++) {
+        const v = rmsFrames[i + j]
+        sq += v * v
+        if (v >= frameFloor) {
+          if (firstActive < 0) firstActive = i + j
+          active++
+        }
+      }
+      if (Math.sqrt(sq / win) >= sustainThreshold && active >= Math.min(2, win)) {
+        introStartSec = Math.max(0, (firstActive >= 0 ? firstActive : i) * 0.1)
+        found = true
         break
       }
     }
+    if (!found) introStartSec = Math.max(0, windowDurationSec - 2)
   }
 
   let bodyEndLocal = windowDurationSec
   if (refRms > 1e-4) {
-    const threshold = refRms * 0.22
-    for (let i = rmsFrames.length - 1; i >= 2; i--) {
-      if (rmsFrames[i] >= threshold && rmsFrames[i - 1] >= threshold) {
-        bodyEndLocal = Math.min(windowDurationSec, (i + 1) * 0.1)
+    // Trim trailing dead silence and low-level fade-out tails (~ -11 dB below body)
+    // using a 1.0 s rolling RMS window + >= 2 active frames so isolated blips don't extend the tail.
+    const sustainThreshold = Math.max(0.010, refRms * 0.28)
+    const frameFloor = Math.max(0.007, refRms * 0.20)
+    const win = Math.min(10, rmsFrames.length)
+    let found = false
+    for (let i = rmsFrames.length - win; i >= 0; i--) {
+      let sq = 0
+      let active = 0
+      let lastActive = -1
+      for (let j = 0; j < win; j++) {
+        const v = rmsFrames[i + j]
+        sq += v * v
+        if (v >= frameFloor) {
+          lastActive = i + j
+          active++
+        }
+      }
+      if (Math.sqrt(sq / win) >= sustainThreshold && active >= Math.min(2, win)) {
+        bodyEndLocal = Math.min(windowDurationSec, ((lastActive >= 0 ? lastActive : i + win - 1) + 1) * 0.1)
+        found = true
         break
       }
     }
+    if (!found) bodyEndLocal = Math.min(windowDurationSec, 2)
   }
 
   const { chromaFrames, vocalFrames } = computeChromaAndVocalFrames(
@@ -828,6 +864,31 @@ function windowLoudness(analysis: TrackSegmentAnalysis, startSec: number, endSec
   const to = Math.min(analysis.rmsFrames.length, Math.ceil((endSec - analysis.windowStartSec) * 10))
   if (to <= from) return analysis.refRms
   return percentile(analysis.rmsFrames.slice(from, to), 0.65)
+}
+
+function windowActiveFraction(
+  analysis: TrackSegmentAnalysis,
+  startSec: number,
+  endSec: number,
+  minRatio = 0.22,
+): number {
+  const from = Math.max(0, Math.floor((startSec - analysis.windowStartSec) * 10))
+  const to = Math.min(analysis.rmsFrames.length, Math.ceil((endSec - analysis.windowStartSec) * 10))
+  if (to <= from) return 0
+  // Evaluate 1.0 s (10-frame) RMS blocks so sparse rhythmic kicks aren't misread as silence,
+  // while multi-second dead air or deep fade-out tails score near 0.
+  const floor = Math.max(0.007, analysis.refRms * minRatio)
+  const block = Math.min(10, to - from)
+  let totalBlocks = 0
+  let activeBlocks = 0
+  for (let i = from; i < to; i += block) {
+    const end = Math.min(to, i + block)
+    let sq = 0
+    for (let j = i; j < end; j++) sq += analysis.rmsFrames[j] ** 2
+    totalBlocks++
+    if (Math.sqrt(sq / (end - i)) >= floor) activeBlocks++
+  }
+  return totalBlocks > 0 ? activeBlocks / totalBlocks : 0
 }
 
 function cosineSimilarity(a: Float32Array, b: Float32Array): number {
@@ -904,12 +965,20 @@ export function planAutoMix(
         const outSpanSec = targetDur * ratio // Outgoing advances faster/slower at playbackRate = ratio
         for (const outStart of outgoing.downbeats) {
           const outEnd = outStart + outSpanSec
-          if (outEnd > outgoing.trackDurationSec - 0.25 || outEnd > outgoing.bodyEndSec + 0.5) continue
+          if (outEnd > outgoing.trackDurationSec - 0.25 || outEnd > outgoing.bodyEndSec + 0.15) continue
           if (outStart < outgoing.windowStartSec + 0.5) continue
           if (inStart + targetDur > incoming.windowStartSec + incoming.windowDurationSec - 2) continue
           const swap = targetDur / 2
           if (!outgoing.downbeats.some(t => Math.abs(t - outStart - swap * ratio) < 0.08)
             || !incoming.downbeats.some(t => Math.abs(t - inStart - swap) < 0.08)) continue
+
+          const lOut = Math.max(1e-4, windowLoudness(outgoing, outStart, outEnd))
+          const lIn = Math.max(1e-4, windowLoudness(incoming, inStart, inStart + targetDur))
+          // Avoid dead-air mixing over silent tails or near-silent intros.
+          if (lOut < Math.max(0.008, outgoing.refRms * 0.28) || lIn < Math.max(0.008, incoming.refRms * 0.26)) continue
+          const outActive = windowActiveFraction(outgoing, outStart, outEnd, 0.22)
+          const inActive = windowActiveFraction(incoming, inStart, inStart + targetDur, 0.20)
+          if (outActive < 0.65 || inActive < 0.60) continue
 
           const outChroma = averageChroma(
             outgoing.chromaFrames,
@@ -919,8 +988,6 @@ export function planAutoMix(
           const harmonicSim = cosineSimilarity(outChroma, inChroma)
           const vocalClash = measureVocalClash(outgoing, outStart, outSpanSec, incoming, inStart, targetDur)
           const preferredDur = vocalClash >= 0.24 ? 4.2 : (harmonicSim >= 0.7 ? 14 : 7.5)
-          const lOut = Math.max(1e-4, windowLoudness(outgoing, outStart, outEnd))
-          const lIn = Math.max(1e-4, windowLoudness(incoming, inStart, inStart + targetDur))
 
           const cost =
             Math.abs(targetDur - preferredDur) / preferredDur
@@ -930,6 +997,8 @@ export function planAutoMix(
             + (1 - harmonicSim) * (targetDur / 8)
             + vocalClash * (1.8 + targetDur / 5)
             + 0.06 * Math.max(0, inStart - firstIn)
+            + (1 - outActive) * 1.4
+            + (1 - inActive) * 1.1
 
           if (cost < bestCost) {
             bestCost = cost
@@ -971,9 +1040,12 @@ export function planAutoMix(
       const outStart = anchor - offset
       if (outStart < outgoing.windowStartSec + 0.5 || outStart + durationSec > lastEnd) continue
       if (inStart + durationSec >= incoming.windowStartSec + incoming.windowDurationSec - 2) continue
+      const outActive = windowActiveFraction(outgoing, outStart, outStart + durationSec, 0.22)
+      const inActive = windowActiveFraction(incoming, inStart, inStart + durationSec, 0.20)
+      if (outActive < 0.60 || inActive < 0.55) continue
       const vocalClash = measureVocalClash(outgoing, outStart, durationSec, incoming, inStart, durationSec)
       const tailDist = (lastEnd - (outStart + durationSec)) / Math.max(1.5, barIn)
-      const score = tailDist * 0.35 + vocalClash * 2.0
+      const score = tailDist * 0.35 + vocalClash * 2.0 + (1 - outActive) * 1.2
       if (score < bestScore) {
         bestScore = score
         bestBridge = {
@@ -995,16 +1067,32 @@ export function planAutoMix(
     if (swap && bestBridge) return bestBridge
   }
 
-  // Tier 3: Smart Equal-Power Crossfade fallback (skips dead silence at intro and tail)
+  // Tier 3: Smart Equal-Power Crossfade fallback (trims dead silence & whispered fade-out tails)
   const inStart = Math.max(0, incoming.introStartSec)
-  const safeDuration = Math.max(
-    2,
-    Math.min(fallbackCrossfade, outgoing.trackDurationSec * 0.25, Math.max(2, incoming.trackDurationSec - inStart - 2)),
+  const audibleTailSpan = Math.max(0, outgoing.bodyEndSec - outgoing.windowStartSec - 0.5)
+  const outgoingHasBody = outgoing.refRms >= 0.008 && audibleTailSpan >= 1.5
+  let safeDuration = Math.max(
+    1.5,
+    Math.min(
+      fallbackCrossfade,
+      outgoing.trackDurationSec * 0.25,
+      Math.max(1.5, incoming.trackDurationSec - inStart - 2),
+      outgoingHasBody ? Math.max(1.5, audibleTailSpan) : 1.5,
+    ),
   )
-  const outStart = Math.max(
-    0,
-    Math.min(outgoing.trackDurationSec - safeDuration - 0.2, Math.max(outgoing.windowStartSec, outgoing.bodyEndSec - safeDuration)),
+  let outStart = Math.max(
+    outgoing.windowStartSec + 0.5,
+    Math.min(outgoing.trackDurationSec - safeDuration - 0.2, outgoing.bodyEndSec - safeDuration),
   )
+  // If the candidate overlap is still mostly silent, tighten to a crisp 1.5 s transition
+  // right at the last active body edge so we never linger over dead air.
+  if (windowActiveFraction(outgoing, outStart, outStart + safeDuration, 0.22) < 0.45) {
+    safeDuration = Math.min(safeDuration, 1.5)
+    outStart = Math.max(
+      outgoing.windowStartSec + 0.5,
+      Math.min(outgoing.trackDurationSec - safeDuration - 0.2, outgoing.bodyEndSec - safeDuration),
+    )
+  }
   const vocalClash = measureVocalClash(outgoing, outStart, safeDuration, incoming, inStart, safeDuration)
 
   return {
