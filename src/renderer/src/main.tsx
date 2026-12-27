@@ -6,6 +6,7 @@ import type { Account, ArtistCredit, Playlist, Track } from '../../shared/music'
 import { AccountDialog } from './account-dialog'
 import { Cover, LyricsView, PlayerBar, WindowTitleBar } from './components'
 import { DownloadSongButton, DownloadsPage, useDownloads } from './downloads'
+import { LaunchSplash } from './launch-splash'
 import { usePreloadLyrics } from './lyrics'
 import { usePlayer } from './player'
 import { RecognizeDialog } from './recognize-dialog'
@@ -58,6 +59,8 @@ function App() {
   const [recognizeOpen, setRecognizeOpen] = useState(false)
   const [syncOpen, setSyncOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [splashVisible, setSplashVisible] = useState(true)
+  const closeSplash = useCallback(() => setSplashVisible(false), [])
   const [playlistRevision, setPlaylistRevision] = useState({ id: '', version: 0 })
 
   function libraryChanged(id: string, nextGroup?: Playlist['group']) {
@@ -261,6 +264,7 @@ function App() {
     {settingsOpen && <SettingsDialog player={localPlayer} downloads={downloads}
       theme={colorScheme.preference} setTheme={colorScheme.setPreference}
       notify={notify} close={() => setSettingsOpen(false)} />}
+    {splashVisible && <LaunchSplash onDone={closeSplash} />}
   </div>
 }
 
