@@ -15,7 +15,7 @@ import { CommunityIndex, fetchCommunityLyrics, isTimedText } from './lyrics'
 import { day, DiskCache } from './disk-cache'
 import { MemoryCache } from './memory-cache'
 import {
-  artistOf, bodyOf, callNetease, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, trackOf, tracksOf, upstreamId,
+  artistOf, bodyOf, callNetease, commentsOf, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, trackOf, tracksOf, upstreamId,
 } from './netease'
 import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, loginWithCookie, loginWithSms, logout, requireSession, sendSmsCaptcha, session } from './session'
 
@@ -445,6 +445,32 @@ const endpoints: MusicApi = {
   stemModels: () => stemModelStore.cachedOnly(),
   stemModelStatus: () => stemModelStore.status(),
   async downloadStemModels() { await stemModelStore.load() },
+  async comments(id, offset) {
+    const response = await callNetease('comment_music', {
+      id: idOf(id), offset: offsetOf(offset), limit: 20,
+    }, currentCookie())
+    const body = bodyOf(response, '评论加载失败，请稍后重试。')
+    const count = list(body.comments).length
+    return {
+      hot: commentsOf(body.hotComments), latest: commentsOf(body.comments),
+      total: Math.max(0, number(body.total)),
+      next: body.more === true && count ? offset + count : null,
+    }
+  },
+  async postComment(id, text, replyTo) {
+    const { auth } = requireSession()
+    const content = typeof text === 'string' ? text.trim() : ''
+    if (!content || content.length > 140) throw new Error('请输入 1 到 140 字的评论。')
+    const target = replyTo === undefined ? { t: 1 } : { t: 2, commentId: idOf(replyTo) }
+    bodyOf(await callNetease('comment', { type: 0, id: idOf(id), content, ...target }, auth),
+      '评论未发送，请检查登录状态和评论内容。')
+  },
+  async likeComment(id, commentId, liked) {
+    const { auth } = requireSession()
+    if (typeof liked !== 'boolean') throw new Error('点赞状态无效。')
+    bodyOf(await callNetease('comment_like', { type: 0, id: idOf(id), cid: idOf(commentId), t: liked ? 1 : 0 }, auth),
+      '点赞操作失败，请稍后重试。')
+  },
   async lyrics(id, refresh) {
     const key = idOf(id)
     const account = currentAccount()

@@ -112,6 +112,7 @@ import { FADE_OPTIONS, FadeOption, HOME_FILTERS, PlayMode, SLEEP_OPTIONS, SleepO
 import { FloatingGlassDockView, FloatingMiniPlayerView } from '../components/FloatingChrome'
 import { ArtistDetailView } from '../components/TrackComponents'
 import { HomeTabView, LibraryTabView, PlaylistDetailView } from '../components/BrowseViews'
+import { CommentsSheet } from '../components/CommentsSheet'
 import { NowPlayingStageView } from '../components/NowPlayingViews'
 import {
   CreatePlaylistSheet,
@@ -327,6 +328,7 @@ struct Index {
   private webController: webview.WebviewController = new webview.WebviewController()
   private store: LocalStore = new LocalStore()
   private bgMedia: BackgroundMediaController = new BackgroundMediaController()
+  @State private commentSong: Song | null = null
   @State private syncOpen: boolean = false
   @State private syncRole: string = 'off'
   @State private syncLocalHostReady: boolean = false
@@ -486,6 +488,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.commentSong) {
+      this.commentSong = null
+      return true
+    }
     if (this.syncOpen) {
       this.closeSyncSheet()
       return true
@@ -3719,6 +3725,7 @@ struct Index {
       onTogglePlay: () => { this.togglePlay() },
       onOpenQueue: () => { this.openQueueSheet() },
       onCloseQueue: () => { this.closeQueueSheet() },
+      onOpenComments: () => { this.commentSong = this.song },
       onOpenDevices: () => { this.openSyncSheet() },
       onOpenSettings: () => { this.settingsOpen = true },
       onClearUpcoming: () => { this.clearUpcomingQueue() },
@@ -4069,6 +4076,17 @@ struct Index {
         })
       }
 
+      if (this.commentSong) {
+        CommentsSheet({
+          songId: this.commentSong.id,
+          title: this.commentSong.name,
+          signedIn: this.account !== null,
+          safeBottom: this.safeBottom,
+          colors: this.colors(),
+          accent: this.accent(),
+          onClose: () => { this.commentSong = null }
+        })
+      }
       if (this.syncOpen) {
         SyncSheet({
           role: this.syncRole,

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { AudioWaveform, ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
+import { AudioWaveform, ChevronLeft, ChevronRight, MessageCircle, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
 import type { Account, ArtistCredit, Playlist, Track } from '../../shared/music'
+import { CommentsDialog } from './comments-dialog'
 import { AccountDialog } from './account-dialog'
 import { Cover, LyricsView, PlayerBar, WindowTitleBar } from './components'
 import { DownloadSongButton, DownloadsPage, useDownloads } from './downloads'
@@ -30,6 +31,7 @@ function App() {
   const accountId = account?.id
   const localPlayer = usePlayer(accountId)
   const { notice, notify } = useNotice()
+  const [commentTrack, setCommentTrack] = useState<Track | null>(null)
   const [accountOpen, setAccountOpen] = useState(false)
   const openLogin = useCallback(() => setAccountOpen(true), [])
   const syncLikeNotifierRef = useRef<((trackId: string, liked: boolean, syncedToCloud: boolean) => void) | null>(null)
@@ -245,12 +247,17 @@ function App() {
       activeDeviceName={sync.status.role === 'client' && sync.status.connected ? (sync.status.hostName || '其他设备') : undefined}
       syncOpen={syncOpen}
       songActions={<>
+        <button className="icon-button" title="歌曲评论" aria-label="歌曲评论" onClick={() => setCommentTrack(player.selected ?? null)}>
+          <MessageCircle size={17} />
+        </button>
         <LikeSongButton track={player.selected} likes={likes} />
         {player.selected && <SaveSongButton key={accountId + ':' + libraryRevision} track={player.selected} signedIn={!!accountId}
           openLogin={openLogin} openCreate={() => setCreatePlaylistOpen(true)} saving={saving} save={saveSong} />}
         <DownloadSongButton track={player.selected} signedIn={!!accountId} openLogin={openLogin} downloads={downloads} />
       </>} />
     <div className="song-notice" role="status" hidden={!notice}>{notice}</div>
+    {commentTrack && <CommentsDialog key={commentTrack.id + ':' + accountId} track={commentTrack}
+      signedIn={!!accountId} openLogin={openLogin} close={() => setCommentTrack(null)} />}
     {accountOpen && <AccountDialog account={account} close={closeAccount} onAccount={updateAccount} />}
     {createPlaylistOpen && account && <CreatePlaylistDialog close={() => setCreatePlaylistOpen(false)}
       onCreated={created => {

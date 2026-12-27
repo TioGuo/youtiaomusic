@@ -246,6 +246,24 @@ let BROWSE_CATEGORIES: [BrowseCategory] = [
   BrowseCategory(id: "ost", title: "影视原声", subtitle: "经典电影与动漫", query: "OST", startHex: 0x6F346B, endHex: 0x331736)
 ]
 
+struct SongComment: Identifiable {
+  let id: Int64
+  let author: String
+  let avatar: URL?
+  let text: String
+  let date: Date
+  let quote: String?
+  var liked: Bool
+  var likes: Int
+}
+
+struct CommentPage {
+  var hot: [SongComment]
+  var latest: [SongComment]
+  let total: Int
+  var next: Int?
+}
+
 enum Catalog {
   private static var cookieLock = NSLock()
   private static var storedCookie = ""
@@ -592,6 +610,55 @@ enum Catalog {
   static func setCloudLiked(songId: Int64, liked: Bool) async {
     guard !getSessionCookie().isEmpty else { return }
     _ = try? await fetchJSON("song/like", ["trackId": "\(songId)", "like": liked ? "true" : "false", "timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"])
+  }
+
+  static func comments(id: Int64, offset: Int) async throws -> CommentPage {
+    let (json, _) = try await fetchJSON("v1/resource/comments/R_SO_4_\(id)", [
+      "limit": "20", "offset": String(offset), "timestamp": String(Int(Date().timeIntervalSince1970 * 1000))
+    ])
+    guard int64(json["code"]) == 200 else { throw URLError(.badServerResponse) }
+    func rows(_ items: [[String: Any]]) -> [SongComment] {
+      var seen = Set<Int64>()
+      return items.compactMap { row -> SongComment? in
+        let cid = int64(row["commentId"])
+        guard cid > 0, let text = row["content"] as? String, !text.isEmpty,
+              seen.insert(cid).inserted else { return nil }
+        let user = row["user"] as? [String: Any]
+        let parent = (row["beReplied"] as? [[String: Any]])?.first
+        let name = (parent?["user"] as? [String: Any])?["nickname"] as? String ?? "网易云用户"
+        let quote = (parent?["content"] as? String).map { "@" + name + "　" + $0 }
+        return SongComment(id: cid, author: user?["nickname"] as? String ?? "网易云用户",
+          avatar: media(user?["avatarUrl"] as? String, size: 96), text: text,
+          date: Date(timeIntervalSince1970: Double(int64(row["time"])) / 1000), quote: quote,
+          liked: row["liked"] as? Bool ?? false, likes: Int(int64(row["likedCount"])))
+      }
+    }
+    let current = json["comments"] as? [[String: Any]] ?? []
+    let more = (json["more"] as? Bool == true) && !current.isEmpty
+    return CommentPage(hot: rows(json["hotComments"] as? [[String: Any]] ?? []), latest: rows(current),
+      total: Int(int64(json["total"])), next: more ? offset + current.count : nil)
+  }
+
+  private static func writeComment(_ id: Int64, path: String, params: String) async throws {
+    let cookie = getSessionCookie()
+    guard !cookie.isEmpty, id > 0 else { throw URLError(.userAuthenticationRequired) }
+    let csrf = cookie.components(separatedBy: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+      .first(where: { $0.hasPrefix("__csrf=") }).map { String($0.dropFirst(7)) } ?? ""
+    let token = csrf.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    let (json, _) = try await fetchJSON(path, method: "POST", formBody: "threadId=R_SO_4_\(id)&csrf_token=\(token)&" + params)
+    guard int64(json["code"]) == 200 else { throw URLError(.badServerResponse) }
+  }
+
+  static func postComment(id: Int64, text: String, reply: Int64?) async throws {
+    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard (1...140).contains(clean.utf16.count),
+          let encoded = clean.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { throw URLError(.badURL) }
+    let params = "content=" + encoded + (reply.map { "&commentId=\($0)" } ?? "")
+    try await writeComment(id, path: reply == nil ? "resource/comments/add" : "resource/comments/reply", params: params)
+  }
+
+  static func likeComment(id: Int64, cid: Int64, liked: Bool) async throws {
+    try await writeComment(id, path: liked ? "v1/comment/like" : "v1/comment/unlike", params: "commentId=\(cid)")
   }
 
   static func createUserPlaylist(name: String, isPrivate: Bool) async throws -> PlaylistSummary? {

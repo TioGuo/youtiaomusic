@@ -8,6 +8,15 @@ struct NowPlayingStage: View {
   @State private var dragging = false
   @State private var dragValue = 0.0
   @State private var artistPickerOpen = false
+  @State private var commentSong: Song?
+
+  private var commentButton: some View {
+    Button { commentSong = model.selected } label: {
+      Image(systemName: "bubble.left").frame(width: 36, height: 38).foregroundStyle(AppTheme.textPrimary)
+    }
+    .accessibilityLabel("歌曲评论")
+    .disabled(model.selected == nil)
+  }
   @Namespace private var playerPillNamespace
 
   var body: some View {
@@ -31,6 +40,9 @@ struct NowPlayingStage: View {
           portraitContent(elapsedMs: elapsedMs, activeIdx: activeIdx)
         }
       }
+    }
+    .sheet(item: $commentSong) { song in
+      CommentsView(song: song, signedIn: model.account != nil)
     }
     .sheet(isPresented: $model.queueSheetOpen) {
       NavigationStack {
@@ -243,6 +255,7 @@ struct NowPlayingStage: View {
           Spacer()
           let remoteActive = model.syncRole == "client" && model.syncConnected
           let syncActive = remoteActive || !model.syncPeers.isEmpty
+          commentButton
           Button { model.openSyncSheet() } label: {
             HStack(spacing: 5) {
               Image(systemName: "hifispeaker.2.fill")
@@ -422,6 +435,7 @@ struct NowPlayingStage: View {
         .background(.ultraThinMaterial, in: Capsule())
         Spacer()
         let syncActive = (model.syncRole == "client" && model.syncConnected) || !model.syncPeers.isEmpty
+        commentButton
         Button { model.openSyncSheet() } label: {
           Image(systemName: "hifispeaker.2.fill")
             .font(.subheadline)

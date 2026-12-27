@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { audioQualities, type Account, type Artist, type AudioQuality, type Playlist, type Stream, type Track } from '../shared/music'
+import { audioQualities, type Account, type Artist, type AudioQuality, type Playlist, type SongComment, type Stream, type Track } from '../shared/music'
 
 // Keep the package external. Its main entry loads endpoint modules from disk.
 const require = createRequire(__filename)
@@ -69,6 +69,28 @@ export function bodyOf(response: Data, message = '网易云暂时无法处理请
   const body = record(response.body)
   if (response.status !== 200 || (body.code !== undefined && body.code !== 200)) throw new Error(message)
   return body
+}
+
+export function commentsOf(input: unknown): SongComment[] {
+  const items = new Map<string, SongComment>()
+  for (const entry of list(input)) {
+    const row = record(entry)
+    const id = upstreamId(row.commentId)
+    const text = string(row.content).trim()
+    if (!id || !text) continue
+    const user = record(row.user)
+    const parent = record(list(row.beReplied)[0])
+    const quote = string(parent.content).trim()
+    items.set(id, {
+      id, text, author: string(user.nickname) || '网易云用户',
+      avatar: neteaseMedia(user.avatarUrl),
+      time: number(row.time),
+      liked: row.liked === true,
+      likes: Math.max(0, number(row.likedCount)),
+      quote: quote ? { author: string(record(parent.user).nickname) || '网易云用户', text: quote } : null,
+    })
+  }
+  return [...items.values()]
 }
 
 export function trackOf(value: unknown): Track | null {

@@ -59,6 +59,9 @@ const music: MusicBridge = {
     ipcRenderer.on(stemModelEvent, listener)
     return () => ipcRenderer.removeListener(stemModelEvent, listener)
   },
+  comments: (id, offset) => ipcRenderer.invoke(channels.comments, id, offset),
+  postComment: (id, text, replyTo) => ipcRenderer.invoke(channels.postComment, id, text, replyTo),
+  likeComment: (id, commentId, liked) => ipcRenderer.invoke(channels.likeComment, id, commentId, liked),
   lyrics: (id, refresh) => ipcRenderer.invoke(channels.lyrics, id, refresh),
   ttmlLyrics: (id, refresh) => ipcRenderer.invoke(channels.ttmlLyrics, id, refresh),
   coverTheme: cover => ipcRenderer.invoke(channels.coverTheme, cover),

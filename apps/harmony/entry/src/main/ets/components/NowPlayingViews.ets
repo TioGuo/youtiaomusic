@@ -352,6 +352,7 @@ export struct NowPlayingStageView {
   onTogglePlay: () => void = () => {}
   onOpenQueue: () => void = () => {}
   onCloseQueue: () => void = () => {}
+  onOpenComments: () => void = () => {}
   onOpenDevices: () => void = () => {}
   onOpenSettings: () => void = () => {}
   onClearUpcoming: () => void = () => {}
@@ -426,6 +427,19 @@ export struct NowPlayingStageView {
   }
 
   @Builder
+  private commentButton() {
+    if (this.song) {
+      Text('评论')
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.colors.textBody)
+        .height(36)
+        .padding({ left: 8, right: 8 })
+        .onClick(() => { this.onOpenComments() })
+    }
+  }
+
+  @Builder
   private landscapeContent() {
     if (this.song) {
       Row({ space: 16 }) {
@@ -440,6 +454,7 @@ export struct NowPlayingStageView {
             .justifyContent(FlexAlign.Center)
             .onClick(() => { this.onCollapse() })
             Blank()
+            this.commentButton()
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
                 .fontSize(17)
@@ -830,7 +845,7 @@ export struct NowPlayingStageView {
             .border({ width: 0.8, color: this.colors.borderStrong })
 
             Blank()
-
+            this.commentButton()
             Column() {
               SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
                 .fontSize(19)

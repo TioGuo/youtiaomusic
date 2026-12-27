@@ -773,6 +773,101 @@ export async function setCloudLiked(songId: number, liked: boolean): Promise<boo
   }
 }
 
+interface CommentUser {
+  nickname?: string
+  avatarUrl?: string
+}
+
+interface CommentEntry {
+  commentId?: number
+  user?: CommentUser
+  content?: string
+  time?: number
+  beReplied?: CommentEntry[]
+  liked?: boolean
+  likedCount?: number
+}
+
+interface CommentResponse {
+  code: number
+  total?: number
+  more?: boolean
+  hotComments?: CommentEntry[]
+  comments?: CommentEntry[]
+}
+
+export interface SongComment {
+  id: number
+  author: string
+  avatar: string
+  text: string
+  date: string
+  quote: string
+  liked: boolean
+  likes: number
+}
+
+export interface CommentPage {
+  hot: SongComment[]
+  latest: SongComment[]
+  total: number
+  next: number
+}
+
+function commentRows(entries: CommentEntry[]): SongComment[] {
+  const rows: SongComment[] = []
+  const ids = new Set<number>()
+  for (const entry of entries) {
+    const id = entry.commentId || 0
+    if (id <= 0 || !entry.content?.trim() || ids.has(id)) continue
+    ids.add(id)
+    const parent = entry.beReplied?.[0]
+    rows.push({
+      id: id,
+      author: entry.user?.nickname || '网易云用户',
+      avatar: mediaUrl(entry.user?.avatarUrl || '', 96),
+      text: entry.content || '',
+      date: entry.time ? new Date(entry.time).toLocaleDateString() : '',
+      quote: parent?.content ? '@' + (parent.user?.nickname || '网易云用户') + '　' + parent.content : '',
+      liked: entry.liked === true,
+      likes: entry.likedCount || 0
+    })
+  }
+  return rows
+}
+
+export async function fetchComments(id: number, offset: number): Promise<CommentPage> {
+  const raw = await requestApi('v1/resource/comments/R_SO_4_' + id + '?limit=20&offset=' + offset + '&timestamp=' + Date.now())
+  const page = JSON.parse(raw) as CommentResponse
+  if (page.code !== 200) throw new Error('评论加载失败')
+  const count = page.comments?.length || 0
+  return {
+    hot: commentRows(page.hotComments || []),
+    latest: commentRows(page.comments || []),
+    total: page.total || 0,
+    next: page.more && count > 0 ? offset + count : -1
+  }
+}
+
+async function writeComment(id: number, path: string, params: string): Promise<void> {
+  if (!sessionCookie || !(id > 0)) throw new Error('请先登录')
+  const csrf = sessionCookie.split(';').find((part: string) => part.trim().startsWith('__csrf='))?.trim().slice(7) || ''
+  const body = 'threadId=R_SO_4_' + id + '&csrf_token=' + encodeURIComponent(csrf) + '&' + params
+  const box = await requestFull('https://music.163.com/api/' + path, true, 12000, http.RequestMethod.POST, body)
+  if ((JSON.parse(box.body) as GenericCodeResponse).code !== 200) throw new Error('评论操作失败')
+}
+
+export async function postComment(id: number, text: string, reply: number): Promise<void> {
+  const clean = text.trim()
+  if (!clean || clean.length > 140) throw new Error('评论长度无效')
+  await writeComment(id, reply ? 'resource/comments/reply' : 'resource/comments/add',
+    'content=' + encodeURIComponent(clean) + (reply ? '&commentId=' + reply : ''))
+}
+
+export async function likeComment(id: number, cid: number, liked: boolean): Promise<void> {
+  await writeComment(id, liked ? 'v1/comment/like' : 'v1/comment/unlike', 'commentId=' + cid)
+}
+
 export async function createUserPlaylist(name: string, isPrivate: boolean): Promise<PlaylistSummary | null> {
   if (!sessionCookie) return null
   const clean = name.trim()

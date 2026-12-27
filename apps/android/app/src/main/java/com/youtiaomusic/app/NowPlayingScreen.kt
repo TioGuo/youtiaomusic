@@ -368,6 +368,7 @@ internal fun LandscapeNowPlayingContent(
           Icon(Icons.Rounded.KeyboardArrowDown, null, tint = appColors().textSecondary)
         }
         Spacer(Modifier.weight(1f))
+        CommentButton(model, song, accent)
         val remoteActive = model.syncRole == "client" && model.syncConnected
         val syncActive = remoteActive || model.syncPeers.isNotEmpty()
         Row(
@@ -622,6 +623,7 @@ internal fun NowPlayingStage(
           }
         }
         Spacer(Modifier.weight(1f))
+        if (song != null) CommentButton(model, song, accent)
         val remoteActive = model.syncRole == "client" && model.syncConnected
         val syncActive = remoteActive || model.syncPeers.isNotEmpty()
         IconButton(

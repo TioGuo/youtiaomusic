@@ -120,6 +120,24 @@ export interface MusicBridge extends MusicApi {
   onSyncCommand(listener: (command: SyncCommand, peer: SyncPeer) => void): () => void
 }
 
+export interface SongComment {
+  id: string
+  author: string
+  avatar: string | null
+  text: string
+  time: number
+  liked: boolean
+  likes: number
+  quote: { author: string; text: string } | null
+}
+
+export interface CommentPage {
+  hot: SongComment[]
+  latest: SongComment[]
+  total: number
+  next: number | null
+}
+
 export interface MusicApi {
   discover(): Promise<Playlist[]>
   dailyRecommendations(): Promise<Track[]>
@@ -158,6 +176,9 @@ export interface MusicApi {
   stemModels(): Promise<Uint8Array[] | null>
   stemModelStatus(): Promise<BeatModelStatus>
   downloadStemModels(): Promise<void>
+  comments(id: string, offset: number): Promise<CommentPage>
+  postComment(id: string, text: string, replyTo?: string): Promise<void>
+  likeComment(id: string, commentId: string, liked: boolean): Promise<void>
   lyrics(id: string, refresh?: boolean): Promise<NeteaseLyrics>
   ttmlLyrics(id: string, refresh?: boolean): Promise<string | null>
   coverTheme(cover: string): Promise<string | null>
@@ -213,6 +234,9 @@ export const channels = {
   stemModels: 'music:stem-models',
   stemModelStatus: 'music:stem-model-status',
   downloadStemModels: 'music:download-stem-models',
+  comments: 'music:comments',
+  postComment: 'music:post-comment',
+  likeComment: 'music:like-comment',
   lyrics: 'music:lyrics',
   ttmlLyrics: 'music:ttml-lyrics',
   coverTheme: 'music:cover-theme',

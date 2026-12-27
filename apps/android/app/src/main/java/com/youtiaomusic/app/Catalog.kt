@@ -47,6 +47,13 @@ data class ArtistCredit(val id: Long, val name: String)
 
 data class ArtistRef(val id: Long, val name: String, val cover: String? = null, val description: String = "")
 
+data class SongComment(
+  val id: Long, val author: String, val avatar: String?, val text: String, val date: String,
+  val quote: String?, val liked: Boolean, val likes: Int
+)
+
+data class CommentPage(val hot: List<SongComment>, val latest: List<SongComment>, val total: Int, val next: Int?)
+
 data class Song(
   val id: String,
   val title: String,
@@ -478,6 +485,49 @@ object Catalog {
       fetchApi("song/like?trackId=$songId&like=$liked&timestamp=${System.currentTimeMillis()}")
       true
     }.getOrDefault(false)
+  }
+
+  suspend fun comments(id: String, offset: Int): CommentPage {
+    require(id.toLong() > 0 && offset >= 0)
+    val json = fetchApi("v1/resource/comments/R_SO_4_$id?limit=20&offset=$offset&timestamp=" + System.currentTimeMillis())
+    check(json.optInt("code") == 200)
+    val dates = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA)
+    fun rows(key: String): List<SongComment> {
+      val list = json.optJSONArray(key) ?: return emptyList()
+      return (0 until list.length()).mapNotNull { i ->
+        val row = list.optJSONObject(i) ?: return@mapNotNull null
+        val cid = row.optLong("commentId", 0)
+        val user = row.optJSONObject("user")
+        if (cid <= 0 || row.isNull("content") || row.optString("content").isBlank()) return@mapNotNull null
+        val parent = row.optJSONArray("beReplied")?.optJSONObject(0)
+        val quote = if (parent == null || parent.isNull("content")) null else
+          "@" + (parent.optJSONObject("user")?.optString("nickname") ?: "网易云用户") + "　" + parent.optString("content")
+        SongComment(cid, user?.optString("nickname") ?: "网易云用户", media(user?.optString("avatarUrl"), 96),
+          row.optString("content"), dates.format(java.util.Date(row.optLong("time"))), quote,
+          row.optBoolean("liked"), row.optInt("likedCount"))
+      }.distinctBy { it.id }
+    }
+    val count = json.optJSONArray("comments")?.length() ?: 0
+    return CommentPage(rows("hotComments"), rows("comments"), json.optInt("total"),
+      if (count > 0 && json.optBoolean("more")) offset + count else null)
+  }
+
+  private suspend fun writeComment(id: String, path: String, params: String) {
+    check(sessionCookie.isNotEmpty() && id.toLong() > 0)
+    val csrf = sessionCookie.split(';').map { it.trim() }.firstOrNull { it.startsWith("__csrf=") }?.substringAfter('=').orEmpty()
+    val box = fetchFull("https://music.163.com/api/$path", method = "POST",
+      formBody = "threadId=R_SO_4_$id&csrf_token=" + encode(csrf) + "&" + params)
+    check(JSONObject(box.body).optInt("code") == 200)
+  }
+
+  suspend fun postComment(id: String, text: String, reply: Long?) {
+    require(text.trim().length in 1..140)
+    val action = if (reply == null) "add" else "reply"
+    writeComment(id, "resource/comments/$action", "content=" + encode(text.trim()) + (reply?.let { "&commentId=$it" } ?: ""))
+  }
+
+  suspend fun likeComment(id: String, cid: Long, liked: Boolean) {
+    writeComment(id, if (liked) "v1/comment/like" else "v1/comment/unlike", "commentId=$cid")
   }
 
   suspend fun createUserPlaylist(name: String, isPrivate: Boolean): PlaylistSummary? {
