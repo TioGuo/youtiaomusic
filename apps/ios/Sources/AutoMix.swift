@@ -9,6 +9,130 @@ struct MobileMixPlan {
   let loudnessRatio: Float
   let bpmOut: Float
   let bpmIn: Float
+  let outKey: String
+  let inKey: String
+}
+
+struct TrackMixFeature: Codable, Equatable {
+  let bpm: Float
+  let camelotNumber: Int
+  let camelotMode: String
+}
+
+func parseCamelotLabel(_ label: String) -> (Int, String)? {
+  let clean = label.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+  guard clean.count >= 2 && clean.count <= 3,
+        let modeChar = clean.last, modeChar == "A" || modeChar == "B",
+        let num = Int(clean.dropLast()), (1...12).contains(num) else { return nil }
+  return (num, String(modeChar))
+}
+
+func foldTempoRatio(_ outInterval: Double, _ inInterval: Double) -> Double {
+  var ratio = outInterval / inInterval
+  while ratio > 1.4142 { ratio /= 2.0 }
+  while ratio < 0.7071 { ratio *= 2.0 }
+  return ratio
+}
+
+func camelotDistance(_ a: TrackMixFeature, _ b: TrackMixFeature) -> Int {
+  if a.camelotNumber < 1 || b.camelotNumber < 1 { return 2 }
+  let diff = abs(a.camelotNumber - b.camelotNumber)
+  let wheel = min(diff, 12 - diff)
+  if a.camelotMode == b.camelotMode { return wheel }
+  return wheel == 0 ? 1 : wheel + 1
+}
+
+func mixCompatibilityScore(_ a: TrackMixFeature, _ b: TrackMixFeature) -> Double {
+  guard a.bpm > 0 && b.bpm > 0 else { return 0 }
+  let ratio = foldTempoRatio(60.0 / Double(a.bpm), 60.0 / Double(b.bpm))
+  let speedDiff = abs(ratio - 1.0)
+  let tempoScore: Double
+  if speedDiff <= 0.08 {
+    tempoScore = 70.0 - (speedDiff / 0.08) * 18.0
+  } else if speedDiff <= 0.25 {
+    tempoScore = 45.0 - ((speedDiff - 0.08) / 0.17) * 28.0
+  } else {
+    tempoScore = max(0, 15.0 - (speedDiff - 0.25) * 40.0)
+  }
+  let keyDist = camelotDistance(a, b)
+  let keyScore: Double
+  switch keyDist {
+  case 0: keyScore = 30
+  case 1: keyScore = 26
+  case 2: keyScore = 15
+  default: keyScore = max(0, 10.0 - Double(keyDist) * 2.0)
+  }
+  return tempoScore + keyScore
+}
+
+func smartReorderIOSQueue(
+  queue: [Song],
+  currentIndex: Int,
+  features: [String: TrackMixFeature],
+  preserveImmediateNext: Bool = false
+) -> (tracks: [Song], knownCount: Int, changed: Bool) {
+  guard queue.indices.contains(currentIndex) else { return (queue, 0, false) }
+  let upcomingStart = currentIndex + 1
+  guard upcomingStart < queue.count else { return (queue, 0, false) }
+  let upcoming = Array(queue[upcomingStart...])
+  guard upcoming.count >= 2 else { return (queue, 0, false) }
+  let knownCount = upcoming.filter { (features[String($0.id)]?.bpm ?? 0) > 0 }.count
+  guard knownCount >= 2 else { return (queue, knownCount, false) }
+
+  let prefixEnd: Int
+  let anchorSong: Song
+  let candidates: [Song]
+  if preserveImmediateNext {
+    guard upcoming.count >= 3 else { return (queue, knownCount, false) }
+    prefixEnd = upcomingStart + 1
+    anchorSong = upcoming[0]
+    candidates = Array(upcoming.dropFirst())
+  } else {
+    prefixEnd = upcomingStart
+    anchorSong = queue[currentIndex]
+    candidates = upcoming
+  }
+
+  var known: [(Song, TrackMixFeature)] = []
+  var unknown: [Song] = []
+  for song in candidates {
+    if let feat = features[String(song.id)], feat.bpm > 0 {
+      known.append((song, feat))
+    } else {
+      unknown.append(song)
+    }
+  }
+  guard known.count > 1 else { return (queue, knownCount, false) }
+
+  var ordered: [Song] = []
+  var pool = known
+  var anchor: TrackMixFeature
+  if let cur = features[String(anchorSong.id)], cur.bpm > 0 {
+    anchor = cur
+  } else {
+    let first = pool.removeFirst()
+    ordered.append(first.0)
+    anchor = first.1
+  }
+  while !pool.isEmpty {
+    var bestIdx = 0
+    var bestScore = -1.0
+    for i in pool.indices {
+      let score = mixCompatibilityScore(anchor, pool[i].1)
+      if score > bestScore {
+        bestScore = score
+        bestIdx = i
+      }
+    }
+    let picked = pool.remove(at: bestIdx)
+    ordered.append(picked.0)
+    anchor = picked.1
+  }
+
+  let nextTail = ordered + unknown
+  let changed = zip(nextTail, candidates).contains { $0.id != $1.id }
+  guard changed else { return (queue, knownCount, false) }
+  return (Array(queue[..<prefixEnd]) + nextTail, knownCount, true)
 }
 
 func computeMixGains(loudnessRatio: Float, progress: Double) -> (Float, Float) {
@@ -247,7 +371,9 @@ final class MixDeck {
         outPlaybackRate: max(0.88, min(1.12, Float(parts[4]) ?? 1)),
         loudnessRatio: max(0.5, min(2.0, Float(parts[5]) ?? 1)),
         bpmOut: Float(parts[6]) ?? 0,
-        bpmIn: Float(parts[7]) ?? 0
+        bpmIn: Float(parts[7]) ?? 0,
+        outKey: parts.count > 8 ? parts[8].trimmingCharacters(in: .whitespacesAndNewlines) : "",
+        inKey: parts.count > 9 ? parts[9].trimmingCharacters(in: .whitespacesAndNewlines) : ""
       )
     } catch {
       return nil

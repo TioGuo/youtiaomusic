@@ -878,6 +878,22 @@ internal fun NowPlayingStage(
                 Text(badge, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
               }
             }
+            if (!model.heartbeatActive && (model.queue.size > 2 || model.autoSmartOrder)) {
+              Box(
+                Modifier
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(if (model.autoSmartOrder) accent else appColors().surfaceCard)
+                  .clickable { model.enableAutoSmartOrder(!model.autoSmartOrder) }
+                  .padding(horizontal = 8.dp, vertical = 4.dp)
+              ) {
+                Text(
+                  if (model.autoSmartOrder) "自动顺滑" else "顺滑排歌",
+                  color = if (model.autoSmartOrder) appColors().onAccent else accent,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold
+                )
+              }
+            }
             if (model.queue.size > 1) {
               Box(
                 Modifier.clip(RoundedCornerShape(10.dp)).background(appColors().surfaceCard).clickable { model.clearUpcomingQueue() }.padding(horizontal = 8.dp, vertical = 4.dp)

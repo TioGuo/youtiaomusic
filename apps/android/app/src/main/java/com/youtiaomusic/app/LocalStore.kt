@@ -133,6 +133,45 @@ class LocalStore(private val context: Context) {
     get() = prefs.getBoolean("autoMix", false)
     set(value) { prefs.edit().putBoolean("autoMix", value).apply() }
 
+  var autoSmartOrder: Boolean
+    get() = prefs.getBoolean("autoSmartOrder", false)
+    set(value) { prefs.edit().putBoolean("autoSmartOrder", value).apply() }
+
+  internal fun loadMixFeatures(): MutableMap<String, TrackMixFeature> {
+    val map = LinkedHashMap<String, TrackMixFeature>()
+    val raw = prefs.getString("mixFeatures", "{}").orEmpty()
+    runCatching {
+      val obj = JSONObject(raw)
+      val keys = obj.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = obj.optJSONObject(k) ?: continue
+        val bpm = o.optDouble("bpm", 0.0).toFloat()
+        if (bpm > 0f) {
+          val num = o.optInt("n", 0)
+          val mode = if (o.optString("m") == "A") 'A' else 'B'
+          map[k] = TrackMixFeature(bpm, num, mode)
+        }
+      }
+    }
+    return map
+  }
+
+  internal fun saveMixFeatures(features: Map<String, TrackMixFeature>) {
+    val entries = features.entries.toList()
+    val start = (entries.size - 500).coerceAtLeast(0)
+    val obj = JSONObject()
+    for (i in start until entries.size) {
+      val (k, f) = entries[i]
+      obj.put(k, JSONObject().apply {
+        put("bpm", f.bpm.toDouble())
+        put("n", f.camelotNumber)
+        put("m", f.camelotMode.toString())
+      })
+    }
+    prefs.edit().putString("mixFeatures", obj.toString()).apply()
+  }
+
   fun saveFadeSeconds(sec: Int) { prefs.edit().putInt("fadeSeconds", sec).apply() }
   fun saveThemeMode(mode: String) { prefs.edit().putString("themeMode", mode).apply() }
 

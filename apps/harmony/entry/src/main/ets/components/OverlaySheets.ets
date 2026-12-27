@@ -287,6 +287,7 @@ export struct SettingsSheet {
   @Prop showTranslation: boolean = true
   @Prop showRomanization: boolean = false
   @Prop autoMix: boolean = false
+  @Prop autoSmartOrder: boolean = false
   @Prop mixWebReady: boolean = false
   @Prop mixState: string = 'idle'
   @Prop mixProgress: number = 0
@@ -315,6 +316,7 @@ export struct SettingsSheet {
   onToggleTranslation: () => void = () => {}
   onToggleRomanization: () => void = () => {}
   onToggleAutoMix: (enabled: boolean) => void = () => {}
+  onToggleAutoSmartOrder: (enabled: boolean) => void = () => {}
   onSetFadeSeconds: (sec: number) => void = () => {}
   onSetPlaybackSpeed: (rate: number) => void = () => {}
   onSetSleepTimer: (key: string) => void = () => {}
@@ -493,6 +495,20 @@ export struct SettingsSheet {
                 .alignItems(HorizontalAlign.Start)
                 Toggle({ type: ToggleType.Switch, isOn: this.autoMix }).selectedColor(this.accent)
                   .onChange((enabled: boolean) => { this.onToggleAutoMix(enabled) })
+              }.width('100%')
+
+              Row() {
+                Column({ space: 2 }) {
+                  Text('自动顺滑排歌').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody)
+                  Text('切歌或完成节拍分析后，按 BPM 与 Camelot 调性自动顺滑重排待播队列')
+                    .fontSize(11)
+                    .fontColor(this.colors.textMuted)
+                    .maxLines(2)
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+                Toggle({ type: ToggleType.Switch, isOn: this.autoSmartOrder }).selectedColor(this.accent)
+                  .onChange((enabled: boolean) => { this.onToggleAutoSmartOrder(enabled) })
               }.width('100%')
 
               if (this.autoMix) {

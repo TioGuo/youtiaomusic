@@ -159,10 +159,62 @@ final class Player: ObservableObject {
       cancelMix()
     }
   }
+  @Published var autoSmartOrder = UserDefaults.standard.bool(forKey: "yt_autoSmartOrder")
+  private var mixFeatures: [String: TrackMixFeature] = [:]
   @Published private(set) var mixing = false
   var fadeWindow: Int { autoMix && fadeSeconds == 0 ? 4 : fadeSeconds }
   private var deck: MixDeck?
   private var mixTask: Task<Void, Never>?
+
+  func setAutoSmartOrder(_ enabled: Bool) {
+    autoSmartOrder = enabled
+    UserDefaults.standard.set(enabled, forKey: "yt_autoSmartOrder")
+    if !enabled {
+      showBanner("已关闭自动顺滑排歌")
+      return
+    }
+    let count = applyAutoSmartOrder(preserveImmediateNext: mixing)
+    showBanner(count >= 2 ? "已开启自动顺滑 · 已优化 \(count) 首" : "已开启自动顺滑 · 听歌积累节拍后自动重排")
+  }
+
+  private func recordTrackMixFeatures(outId: Int64, inId: Int64, plan: MobileMixPlan) {
+    var updated = false
+    func saveOne(_ id: Int64, _ bpm: Float, _ keyLabel: String) {
+      guard id > 0, bpm.isFinite, bpm > 0 else { return }
+      let parsed = parseCamelotLabel(keyLabel)
+      mixFeatures[String(id)] = TrackMixFeature(
+        bpm: Float((Double(bpm) * 10.0).rounded() / 10.0),
+        camelotNumber: parsed?.0 ?? 0,
+        camelotMode: parsed?.1 ?? "B"
+      )
+      updated = true
+    }
+    saveOne(outId, plan.bpmOut, plan.outKey)
+    saveOne(inId, plan.bpmIn, plan.inKey)
+    if updated {
+      store.saveMixFeatures(mixFeatures)
+      if autoSmartOrder { _ = applyAutoSmartOrder(preserveImmediateNext: true) }
+    }
+  }
+
+  @discardableResult
+  private func applyAutoSmartOrder(preserveImmediateNext: Bool) -> Int {
+    guard !heartbeatActive, playMode != .repeatOne, !isSyncClientActive(), queue.indices.contains(currentIndex) else {
+      return 0
+    }
+    let res = smartReorderIOSQueue(
+      queue: queue,
+      currentIndex: currentIndex,
+      features: mixFeatures,
+      preserveImmediateNext: preserveImmediateNext
+    )
+    if res.changed {
+      queue = res.tracks
+      persistQueueState()
+      publishSyncHostState()
+    }
+    return res.knownCount
+  }
 
   private func cancelMix() {
     mixTask?.cancel()
@@ -203,6 +255,9 @@ final class Player: ObservableObject {
         if let planned = await MixDeck.plan(outUrl: source, outDurationSec: outDurSec, inUrl: next.url, inDurationSec: inDurSec, fadeSec: fadeWindow),
            !Task.isCancelled, next.window == 0 {
           next.plan = planned
+          if let outId = selected?.id {
+            recordTrackMixFeatures(outId: outId, inId: song.id, plan: planned)
+          }
           next.rate = computeBridgeRate(outPlaybackRate: planned.outPlaybackRate, progress: 0)
           if planned.inStartSec > 0.25 && !next.inSeekApplied {
             next.inSeekApplied = true
@@ -273,6 +328,7 @@ final class Player: ObservableObject {
 
   init() {
     let prefs = store.load()
+    mixFeatures = store.loadMixFeatures()
     playQuality = prefs.playQuality
     actualQuality = prefs.playQuality
     downloadQuality = prefs.downloadQuality
@@ -1703,6 +1759,9 @@ final class Player: ObservableObject {
     if let idx = all.firstIndex(of: playMode) {
       playMode = all[(idx + 1) % all.count]
       showBanner("播放方式：\(playMode.rawValue)")
+      if autoSmartOrder && playMode != .repeatOne && !isSyncClientActive() {
+        applyAutoSmartOrder(preserveImmediateNext: autoMix)
+      }
       if isSyncClientActive() {
         syncClient.sendCommand(SyncCommandDto(action: "setMode", mode: playMode))
       } else {
@@ -1773,7 +1832,7 @@ final class Player: ObservableObject {
   private func nextIndex(step: Int, automatic: Bool) -> Int {
     guard !queue.isEmpty else { return -1 }
     if queue.count == 1 { return (automatic && playMode == .sequential) ? -1 : 0 }
-    if playMode == .shuffle && !heartbeatActive {
+    if playMode == .shuffle && !heartbeatActive && !autoSmartOrder {
       let pick = Int.random(in: queue.indices)
       return pick == currentIndex ? (pick + 1) % queue.count : pick
     }
@@ -1874,6 +1933,7 @@ final class Player: ObservableObject {
     currentIndex = index
     let song = queue[index]
     selected = song
+    if autoSmartOrder { applyAutoSmartOrder(preserveImmediateNext: false) }
     elapsed = resumeSeconds
     duration = max(1, Double(song.durationMs) / 1000.0)
     isTrialStream = false

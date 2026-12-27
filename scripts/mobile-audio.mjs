@@ -6,7 +6,7 @@ import { dirname } from 'node:path'
 const demo = 'node_modules/@neteasecloudmusicapienhanced/api/public/audio_match_demo'
 const automixJs = stripTypeScriptTypes(readFileSync('src/shared/automix.ts', 'utf8'), { mode: 'transform' })
   .replace(/^export\s+(?=(?:const|function|class|let|var)\s)/gm, '')
-const automixBundle = 'globalThis.AutoMixCore = (function() {\n' + automixJs + '\nreturn { analyzeTrackSegment, planAutoMix, mixLoudnessGains, foldTempoRatio };\n})();'
+const automixBundle = 'globalThis.AutoMixCore = (function() {\n' + automixJs + '\nreturn { analyzeTrackSegment, planAutoMix, mixLoudnessGains, foldTempoRatio, estimateMusicalKey, camelotDistance, mixCompatibilityScore, orderQueueForAutoMix };\n})();'
 const scripts = [
   readFileSync(demo + '/afp.wasm.js', 'utf8'),
   readFileSync(demo + '/afp.js', 'utf8'),

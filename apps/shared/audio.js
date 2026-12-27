@@ -194,6 +194,8 @@ function planMix(inTrackDurationSec, fadeSec) {
       plan.loudnessRatio.toFixed(4),
       plan.bpmOut.toFixed(1),
       plan.bpmIn.toFixed(1),
+      outgoing.key ? outgoing.key.label : '',
+      incoming.key ? incoming.key.label : '',
     ].join(',')
   }).catch(() => {
     outgoingAudio = null

@@ -243,6 +243,7 @@ struct SettingsSheet: View {
         }
         Section("播放体验") {
           Toggle("AutoMix 智能衔接", isOn: $model.autoMix)
+          Toggle("自动顺滑排歌", isOn: Binding(get: { model.autoSmartOrder }, set: { model.setAutoSmartOrder($0) }))
           Picker("平滑淡入淡出", selection: Binding(get: { model.fadeWindow }, set: { model.setFadeSeconds($0) })) {
             if !model.autoMix { Text("关闭").tag(0) }
             Text("2 秒").tag(2)

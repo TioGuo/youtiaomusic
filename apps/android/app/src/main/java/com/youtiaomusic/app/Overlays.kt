@@ -320,6 +320,13 @@ internal fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
         Text("AutoMix 智能衔接", color = appColors().textPrimary, modifier = Modifier.weight(1f))
         Switch(checked = model.autoMix, onCheckedChange = model::enableAutoMix)
       }
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+          Text("自动顺滑排歌", color = appColors().textPrimary)
+          Text("按 BPM 与 Camelot 调性自动重排待播队列", color = appColors().textMuted, fontSize = 11.sp)
+        }
+        Switch(checked = model.autoSmartOrder, onCheckedChange = model::enableAutoSmartOrder)
+      }
       Text("平滑淡入淡出", color = appColors().textBody, fontWeight = FontWeight.Bold, fontSize = 14.sp)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(0 to "关闭", 2 to "2秒", 4 to "4秒", 6 to "6秒").forEach { (sec, label) ->

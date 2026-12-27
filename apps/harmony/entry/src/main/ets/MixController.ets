@@ -1,7 +1,7 @@
 import { audio } from '@kit.AudioKit'
 import { media } from '@kit.MediaKit'
 import { webview } from '@kit.ArkWeb'
-import { beatGrid, computeBridgeRate, computeMixGains, MixDeck, planMobileMix } from './AutoMix'
+import { beatGrid, computeBridgeRate, computeMixGains, MixDeck, MobileMixPlan, planMobileMix } from './AutoMix'
 import { AudioQuality, DownloadedItem, resolveStream, Song } from './Catalog'
 import { diagnostics } from './Diagnostics'
 import { LocalStore } from './Storage'
@@ -25,6 +25,7 @@ export interface MixHostBridge {
   findDownload: (songId: number) => DownloadedItem | null
   nextIndex: (step: number, automatic: boolean) => number
   onStateUpdate: (state: string, progress: number, statusText: string, mixing: boolean) => void
+  onFeaturesRecorded?: (outSongId: number, inSongId: number, plan: MobileMixPlan) => void
   onPromote: (index: number, seekMs: number, deck: MixDeck) => void
 }
 
@@ -195,6 +196,10 @@ export class MixController {
     if (!active() || next.window > 0) return
     if (plan) {
       next.plan = plan
+      const curSong = queue[curIdx]
+      if (curSong && this.host.onFeaturesRecorded) {
+        this.host.onFeaturesRecorded(curSong.id, song.id, plan)
+      }
       next.rate = computeBridgeRate(plan.outPlaybackRate, 0)
       const bpmLabel = plan.bpmOut > 0 && plan.bpmIn > 0
         ? `（${Math.round(plan.bpmOut)} → ${Math.round(plan.bpmIn)} BPM）`

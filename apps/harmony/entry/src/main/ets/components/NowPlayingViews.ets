@@ -307,6 +307,7 @@ export struct NowPlayingStageView {
   @Prop lyricPreview: string = ''
   @Prop lyricTranslation: string = ''
   @Prop queueSheetOpen: boolean = false
+  @Prop autoSmartOrder: boolean = false
   @Prop queue: Song[] = []
   @Prop currentIndex: number = -1
   @Prop sleepBadge: string = ''
@@ -354,6 +355,7 @@ export struct NowPlayingStageView {
   onOpenDevices: () => void = () => {}
   onOpenSettings: () => void = () => {}
   onClearUpcoming: () => void = () => {}
+  onToggleAutoSmartOrder: () => void = () => {}
   onPlayFromQueue: (index: number) => void = () => {}
   onEnqueueSong: (song: Song) => void = () => {}
   onRemoveQueueAt: (index: number) => void = () => {}
@@ -1335,6 +1337,16 @@ export struct NowPlayingStageView {
                 .borderRadius(10)
                 .backgroundColor(this.colors.surfaceCard)
                 .onClick(() => { this.onOpenSettings() })
+            }
+            if (!this.heartbeatActive && (this.queue.length > 2 || this.autoSmartOrder)) {
+              Text(this.autoSmartOrder ? '自动顺滑' : '顺滑排歌')
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.autoSmartOrder ? this.colors.onAccent : this.accent)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .borderRadius(10)
+                .backgroundColor(this.autoSmartOrder ? this.accent : this.colors.surfaceCard)
+                .onClick(() => { this.onToggleAutoSmartOrder() })
             }
             if (this.queue.length > 1) {
               Text('清空待播')

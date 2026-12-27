@@ -77,7 +77,7 @@ const logic = Function(stripTypeScriptTypes(helpers) + `
   return { mergeNumberIds, filterSongsByQuery, toggleNumberInList, allSongsSelected, collectSelectedSongs,
     insertSongsAfterIndex, removeSongIdsFromTracks, capQueueForStorage, buildHostSnapshotDto,
     buildHandoffFromLocalPlayback, buildHandoffFromRemoteState, computeListenTogetherDrift,
-    syncPlaylistSelection, syncQueueIndex }
+    syncPlaylistSelection, syncQueueIndex, parseCamelotLabel, smartReorderHarmonyQueue }
 `)()
 const queue = Array.from({ length: 150 }, (_, id) => ({
   id, dt: 0, name: 'Track ' + id, ar: [{ name: 'Artist ' + id }], al: { name: 'Album ' + id, picUrl: '' }
@@ -264,4 +264,30 @@ test('Harmony BackgroundMediaController always reports positive speed to AVSessi
   assert.ok(states[0].speed > 0)
   assert.equal(states[1].state, 3)
   assert.ok(states[1].speed > 0, `expected paused AVSession speed > 0, got ${states[1].speed}`)
+})
+
+test('Harmony smart queue reorder harmonizes BPM and Camelot keys while optionally pinning next track', () => {
+  assert.deepEqual(logic.parseCamelotLabel(' 11b '), { bpm: 0, camelotNumber: 11, camelotMode: 'B' })
+  assert.equal(logic.parseCamelotLabel('13A'), null)
+  const sample = queue.slice(0, 5)
+  const features = {
+    '0': { bpm: 120, camelotNumber: 8, camelotMode: 'B' },
+    '1': { bpm: 145, camelotNumber: 2, camelotMode: 'A' },
+    '2': { bpm: 122, camelotNumber: 8, camelotMode: 'B' },
+    '3': { bpm: 144, camelotNumber: 2, camelotMode: 'A' },
+    '4': { bpm: 121, camelotNumber: 9, camelotMode: 'B' },
+  }
+  const full = logic.smartReorderHarmonyQueue(sample, 0, features, false)
+  assert.equal(full.changed, true)
+  assert.equal(full.knownCount, 4)
+  assert.deepEqual(full.tracks.map((s: { id: number }) => s.id), [0, 2, 4, 3, 1])
+
+  const pinned = logic.smartReorderHarmonyQueue(sample, 0, features, true)
+  assert.equal(pinned.changed, true)
+  assert.equal(pinned.tracks[0].id, 0)
+  assert.equal(pinned.tracks[1].id, 1)
+  assert.equal(pinned.tracks[2].id, 3)
+
+  const idempotent = logic.smartReorderHarmonyQueue(full.tracks, 0, features, false)
+  assert.equal(idempotent.changed, false)
 })

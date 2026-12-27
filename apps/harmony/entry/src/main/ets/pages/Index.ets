@@ -1,4 +1,4 @@
-import { MixDeck } from '../AutoMix'
+import { MixDeck, MobileMixPlan } from '../AutoMix'
 import { diagnostics } from '../Diagnostics'
 import { MixController } from '../MixController'
 import {
@@ -8,10 +8,13 @@ import {
   filterSongsByQuery,
   insertSongsAfterIndex,
   mergeNumberIds,
+  parseCamelotLabel,
   removeSongIdsFromTracks,
+  smartReorderHarmonyQueue,
   syncPlaylistSelection,
   syncQueueIndex,
-  toggleNumberInList
+  toggleNumberInList,
+  TrackMixFeature
 } from '../PlaylistLogic'
 import {
   buildHandoffFromLocalPlayback,
@@ -267,6 +270,8 @@ struct Index {
   private manualScrollUntil: number = 0
   private openLocalFd: number = -1
   @State private autoMix: boolean = false
+  @State private autoSmartOrder: boolean = false
+  private mixFeatures: Record<string, TrackMixFeature> = {}
   @State private mixWebReady: boolean = false
   @State private mixState: string = 'idle'
   @State private mixProgress: number = 0
@@ -296,6 +301,9 @@ struct Index {
       if (this.mixProgress !== progress) this.mixProgress = progress
       if (this.mixStatusText !== statusText) this.mixStatusText = statusText
       if (this.mixing !== mixing) this.mixing = mixing
+    },
+    onFeaturesRecorded: (outSongId: number, inSongId: number, plan: MobileMixPlan) => {
+      this.recordTrackMixFeatures(outSongId, inSongId, plan)
     },
     onPromote: (index: number, seekMs: number, deck: MixDeck) => {
       this.playAt(index, seekMs, deck)
@@ -393,6 +401,8 @@ struct Index {
       this.showTranslation = prefs.showTranslation
       this.showRomanization = prefs.showRomanization
       this.autoMix = prefs.autoMix
+      this.autoSmartOrder = prefs.autoSmartOrder
+      this.mixFeatures = prefs.mixFeatures
       this.fadeSeconds = prefs.fadeSeconds
       this.themeMode = prefs.themeMode
       this.syncHostAllowLanQuick = prefs.syncAllowLanQuick
@@ -2617,6 +2627,9 @@ struct Index {
       this.showBanner('播放方式：列表顺序')
     }
     this.playMode = nextMode
+    if (this.autoSmartOrder && nextMode !== 'repeat') {
+      this.applyAutoSmartOrder(this.autoMix)
+    }
     this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), this.playMode).catch(() => {})
     this.publishSyncHostState()
   }
@@ -2696,7 +2709,7 @@ struct Index {
     const count = this.queue.length
     if (count === 0) return -1
     if (count === 1) return automatic && this.playMode === 'sequential' ? -1 : 0
-    if (this.playMode === 'shuffle' && !this.heartbeatActive) {
+    if (this.playMode === 'shuffle' && !this.heartbeatActive && !this.autoSmartOrder) {
       let pick = Math.floor(Math.random() * count)
       if (pick === this.currentIndex) pick = (pick + 1) % count
       return pick
@@ -2906,6 +2919,53 @@ struct Index {
     this.mixCtrl.cancel()
   }
 
+  private recordTrackMixFeatures(outSongId: number, inSongId: number, plan: MobileMixPlan): void {
+    let updated = false
+    const saveOne = (id: number, bpm: number, keyLabel: string) => {
+      if (id <= 0 || !Number.isFinite(bpm) || bpm <= 0) return
+      const parsed = parseCamelotLabel(keyLabel)
+      const feat: TrackMixFeature = {
+        bpm: Math.round(bpm * 10) / 10,
+        camelotNumber: parsed ? parsed.camelotNumber : 0,
+        camelotMode: parsed ? parsed.camelotMode : 'B'
+      }
+      this.mixFeatures[String(id)] = feat
+      updated = true
+    }
+    saveOne(outSongId, plan.bpmOut, plan.outKey)
+    saveOne(inSongId, plan.bpmIn, plan.inKey)
+    if (updated) {
+      this.store.saveMixFeatures(this.mixFeatures).catch(() => {})
+      if (this.autoSmartOrder) {
+        this.applyAutoSmartOrder(true)
+      }
+    }
+  }
+
+  private applyAutoSmartOrder(preserveImmediateNext: boolean): number {
+    if (this.heartbeatActive || this.playMode === 'repeat' || this.isSyncClientActive() || this.currentIndex < 0) {
+      return 0
+    }
+    const res = smartReorderHarmonyQueue(this.queue, this.currentIndex, this.mixFeatures, preserveImmediateNext)
+    if (res.changed) {
+      this.syncQueue(res.tracks)
+      this.persistQueueState()
+      this.publishSyncHostState()
+    }
+    return res.knownCount
+  }
+
+  private toggleAutoSmartOrder(enabled: boolean): void {
+    this.autoSmartOrder = enabled
+    this.store.saveString('autoSmartOrder', enabled ? '1' : '0').catch(() => {})
+    if (!enabled) {
+      this.showBanner('已关闭自动顺滑排歌')
+      return
+    }
+    const count = this.applyAutoSmartOrder(this.mixing)
+    this.showBanner(count >= 2 ? `已开启自动顺滑 · 已优化 ${count} 首` : '已开启自动顺滑 · 听歌积累节拍后自动重排')
+  }
+
   private handlePlayFailure(token: number, song: Song, notice: string = '本曲暂不可播放，试试下一首', allowSkip: boolean = true): void {
     if (token !== this.playId) return
     this.playing = false
@@ -3090,6 +3150,9 @@ struct Index {
     const song = this.queue[index]
     this.currentIndex = index
     this.song = song
+    if (this.autoSmartOrder) {
+      this.applyAutoSmartOrder(false)
+    }
     this.playing = false
     this.elapsedMs = resumeSeekMs
     this.syncSmoothClock(resumeSeekMs, true)
@@ -3571,6 +3634,7 @@ struct Index {
       lyricPreview: this.currentLyricPreview(),
       lyricTranslation: this.currentLyricTranslation(),
       queueSheetOpen: this.queueSheetOpen,
+      autoSmartOrder: this.autoSmartOrder,
       queue: this.queue,
       currentIndex: this.currentIndex,
       sleepBadge: this.sleepTimerBadge(),
@@ -3646,6 +3710,7 @@ struct Index {
       onOpenDevices: () => { this.openSyncSheet() },
       onOpenSettings: () => { this.settingsOpen = true },
       onClearUpcoming: () => { this.clearUpcomingQueue() },
+      onToggleAutoSmartOrder: () => { this.toggleAutoSmartOrder(!this.autoSmartOrder) },
       onPlayFromQueue: (index: number) => {
         if (this.isSyncClientActive()) {
           const selected = this.queue[index]
@@ -3703,6 +3768,7 @@ struct Index {
       showTranslation: this.showTranslation,
       showRomanization: this.showRomanization,
       autoMix: this.autoMix,
+      autoSmartOrder: this.autoSmartOrder,
       mixWebReady: this.mixWebReady,
       mixState: this.mixState,
       mixProgress: this.mixProgress,
@@ -3735,6 +3801,9 @@ struct Index {
         this.autoMix = enabled
         if (!enabled) this.mixWebReady = false
         this.store.saveString('autoMix', enabled ? '1' : '0').catch(() => {})
+      },
+      onToggleAutoSmartOrder: (enabled: boolean) => {
+        this.toggleAutoSmartOrder(enabled)
       },
       onSetFadeSeconds: (sec: number) => { this.setFadeSeconds(sec) },
       onSetPlaybackSpeed: (rate: number) => { this.setPlaybackSpeed(rate) },

@@ -7,6 +7,7 @@ import { asset } from '@kit.AssetStoreKit'
 import { fileIo, picker } from '@kit.CoreFileKit'
 import { http } from '@kit.NetworkKit'
 import { AudioQuality, DownloadedItem, LyricSourcePref, ParsedLyrics, Song } from './Catalog'
+import { TrackMixFeature } from './PlaylistLogic'
 
 export interface OpenedLocalFile {
   fd: number
@@ -28,6 +29,8 @@ export interface UserPrefs {
   lastQueue: Song[]
   lastQueueIndex: number
   autoMix: boolean
+  autoSmartOrder: boolean
+  mixFeatures: Record<string, TrackMixFeature>
   fadeSeconds: number
   themeMode: ThemeMode
   syncAllowLanQuick: boolean
@@ -112,6 +115,8 @@ export function defaultUserPrefs(): UserPrefs {
     lastQueue: [],
     lastQueueIndex: -1,
     autoMix: false,
+    autoSmartOrder: false,
+    mixFeatures: {},
     fadeSeconds: 2,
     themeMode: 'system',
     syncAllowLanQuick: false
@@ -190,6 +195,28 @@ export class LocalStore {
         lastQueueIndex = -1
       }
 
+      const mixFeaturesRaw = (await this.pref.get('mixFeatures', '{}')) as string
+      let mixFeatures: Record<string, TrackMixFeature> = {}
+      try {
+        const parsed = JSON.parse(mixFeaturesRaw) as Record<string, TrackMixFeature>
+        if (parsed && typeof parsed === 'object') {
+          const keys = Object.keys(parsed)
+          for (let i = 0; i < keys.length; i++) {
+            const k = keys[i]
+            const f = parsed[k]
+            if (f && typeof f.bpm === 'number' && f.bpm > 0 && typeof f.camelotNumber === 'number') {
+              mixFeatures[k] = {
+                bpm: f.bpm,
+                camelotNumber: f.camelotNumber,
+                camelotMode: f.camelotMode === 'A' ? 'A' : 'B'
+              }
+            }
+          }
+        }
+      } catch {
+        mixFeatures = {}
+      }
+
       return {
         cookie: cookie,
         playQuality: playQuality,
@@ -203,6 +230,8 @@ export class LocalStore {
         lastQueue: lastQueue,
         lastQueueIndex: lastQueueIndex,
         autoMix: (await this.pref.get('autoMix', '0')) === '1',
+        autoSmartOrder: (await this.pref.get('autoSmartOrder', '0')) === '1',
+        mixFeatures: mixFeatures,
         fadeSeconds: fadeSeconds,
         themeMode: themeMode,
         syncAllowLanQuick: (await this.pref.get('syncAllowLanQuick', false)) as boolean
@@ -295,6 +324,23 @@ export class LocalStore {
       await this.pref.flush()
     } catch (err) {
       diagnostics.record('storage', `saveBool(${key}) failed`, err)
+    }
+  }
+
+  async saveMixFeatures(features: Record<string, TrackMixFeature>): Promise<void> {
+    if (!this.pref) return
+    try {
+      const keys = Object.keys(features)
+      const trimmed: Record<string, TrackMixFeature> = {}
+      const start = Math.max(0, keys.length - 500)
+      for (let i = start; i < keys.length; i++) {
+        const k = keys[i]
+        trimmed[k] = features[k]
+      }
+      await this.pref.put('mixFeatures', JSON.stringify(trimmed))
+      await this.pref.flush()
+    } catch (err) {
+      diagnostics.record('storage', 'saveMixFeatures failed', err)
     }
   }
 

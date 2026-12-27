@@ -51,6 +51,15 @@ struct NowPlayingStage: View {
         .navigationTitle("播放队列 · \(model.queue.count) 首")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+          if !model.heartbeatActive && (model.queue.count > 2 || model.autoSmartOrder) {
+            ToolbarItem(placement: .topBarLeading) {
+              Button(model.autoSmartOrder ? "自动顺滑 ✓" : "顺滑排歌") {
+                model.setAutoSmartOrder(!model.autoSmartOrder)
+              }
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(model.autoSmartOrder ? model.palette.accent : .primary)
+            }
+          }
           if model.queue.count > 1 {
             ToolbarItem(placement: .topBarTrailing) {
               Button("清空待播") { model.clearUpcomingQueue() }

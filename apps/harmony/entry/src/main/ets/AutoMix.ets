@@ -14,6 +14,8 @@ export interface MobileMixPlan {
   loudnessRatio: number
   bpmOut: number
   bpmIn: number
+  outKey: string
+  inKey: string
 }
 
 export interface MixGains {
@@ -231,7 +233,9 @@ export async function planMobileMix(
       outPlaybackRate: Number.isFinite(outPlaybackRate) ? Math.max(0.88, Math.min(1.12, outPlaybackRate)) : 1,
       loudnessRatio: Number.isFinite(loudnessRatio) ? Math.max(0.5, Math.min(2, loudnessRatio)) : 1,
       bpmOut: Number.isFinite(bpmOut) ? bpmOut : 0,
-      bpmIn: Number.isFinite(bpmIn) ? bpmIn : 0
+      bpmIn: Number.isFinite(bpmIn) ? bpmIn : 0,
+      outKey: parts.length > 8 ? parts[8].trim() : '',
+      inKey: parts.length > 9 ? parts[9].trim() : ''
     }
   } catch {
     return null

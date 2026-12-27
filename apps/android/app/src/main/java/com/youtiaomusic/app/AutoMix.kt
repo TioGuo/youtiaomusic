@@ -20,8 +20,128 @@ internal data class MobileMixPlan(
   val outPlaybackRate: Float,
   val loudnessRatio: Float,
   val bpmOut: Float,
-  val bpmIn: Float
+  val bpmIn: Float,
+  val outKey: String = "",
+  val inKey: String = ""
 )
+
+internal data class TrackMixFeature(
+  val bpm: Float,
+  val camelotNumber: Int,
+  val camelotMode: Char
+)
+
+internal data class SmartReorderResult(
+  val tracks: List<Song>,
+  val knownCount: Int,
+  val changed: Boolean
+)
+
+internal fun parseCamelotLabel(label: String): Pair<Int, Char>? {
+  val clean = label.trim().uppercase()
+  val match = Regex("^(\\d{1,2})([AB])$").matchEntire(clean) ?: return null
+  val num = match.groupValues[1].toIntOrNull() ?: return null
+  if (num !in 1..12) return null
+  return num to match.groupValues[2][0]
+}
+
+internal fun foldTempoRatio(outInterval: Double, inInterval: Double): Double {
+  var ratio = outInterval / inInterval
+  while (ratio > 1.4142) ratio /= 2.0
+  while (ratio < 0.7071) ratio *= 2.0
+  return ratio
+}
+
+internal fun camelotDistance(a: TrackMixFeature, b: TrackMixFeature): Int {
+  if (a.camelotNumber < 1 || b.camelotNumber < 1) return 2
+  val diff = abs(a.camelotNumber - b.camelotNumber)
+  val wheel = minOf(diff, 12 - diff)
+  if (a.camelotMode == b.camelotMode) return wheel
+  return if (wheel == 0) 1 else wheel + 1
+}
+
+internal fun mixCompatibilityScore(a: TrackMixFeature, b: TrackMixFeature): Double {
+  if (a.bpm <= 0f || b.bpm <= 0f) return 0.0
+  val ratio = foldTempoRatio(60.0 / a.bpm, 60.0 / b.bpm)
+  val speedDiff = abs(ratio - 1.0)
+  val tempoScore = when {
+    speedDiff <= 0.08 -> 70.0 - (speedDiff / 0.08) * 18.0
+    speedDiff <= 0.25 -> 45.0 - ((speedDiff - 0.08) / 0.17) * 28.0
+    else -> (15.0 - (speedDiff - 0.25) * 40.0).coerceAtLeast(0.0)
+  }
+  val keyDist = camelotDistance(a, b)
+  val keyScore = when (keyDist) {
+    0 -> 30.0
+    1 -> 26.0
+    2 -> 15.0
+    else -> (10.0 - keyDist * 2.0).coerceAtLeast(0.0)
+  }
+  return tempoScore + keyScore
+}
+
+internal fun smartReorderAndroidQueue(
+  queue: List<Song>,
+  currentIndex: Int,
+  features: Map<String, TrackMixFeature>,
+  preserveImmediateNext: Boolean = false
+): SmartReorderResult {
+  if (currentIndex !in queue.indices) return SmartReorderResult(queue, 0, false)
+  val upcomingStart = currentIndex + 1
+  val upcoming = queue.subList(upcomingStart, queue.size)
+  if (upcoming.size < 2) return SmartReorderResult(queue, 0, false)
+  val knownCount = upcoming.count { (features[it.id]?.bpm ?: 0f) > 0f }
+  if (knownCount < 2) return SmartReorderResult(queue, knownCount, false)
+
+  val prefixEnd: Int
+  val anchorSong: Song
+  val candidates: List<Song>
+  if (preserveImmediateNext) {
+    if (upcoming.size < 3) return SmartReorderResult(queue, knownCount, false)
+    prefixEnd = upcomingStart + 1
+    anchorSong = upcoming[0]
+    candidates = upcoming.subList(1, upcoming.size)
+  } else {
+    prefixEnd = upcomingStart
+    anchorSong = queue[currentIndex]
+    candidates = upcoming
+  }
+
+  val known = mutableListOf<Pair<Song, TrackMixFeature>>()
+  val unknown = mutableListOf<Song>()
+  for (song in candidates) {
+    val feat = features[song.id]
+    if (feat != null && feat.bpm > 0f) known.add(song to feat) else unknown.add(song)
+  }
+  if (known.size <= 1) return SmartReorderResult(queue, knownCount, false)
+
+  val ordered = mutableListOf<Song>()
+  val pool = known.toMutableList()
+  var anchor = features[anchorSong.id]?.takeIf { it.bpm > 0f }
+  if (anchor == null) {
+    val first = pool.removeAt(0)
+    ordered.add(first.first)
+    anchor = first.second
+  }
+  while (pool.isNotEmpty()) {
+    var bestIdx = 0
+    var bestScore = -1.0
+    for (i in pool.indices) {
+      val score = mixCompatibilityScore(anchor, pool[i].second)
+      if (score > bestScore) {
+        bestScore = score
+        bestIdx = i
+      }
+    }
+    val picked = pool.removeAt(bestIdx)
+    ordered.add(picked.first)
+    anchor = picked.second
+  }
+
+  val nextTail = ordered + unknown
+  val changed = nextTail.indices.any { nextTail[it].id != candidates[it].id }
+  if (!changed) return SmartReorderResult(queue, knownCount, false)
+  return SmartReorderResult(queue.subList(0, prefixEnd) + nextTail, knownCount, true)
+}
 
 internal fun computeMixGains(loudnessRatio: Float, progress: Float): Pair<Float, Float> {
   val p = progress.coerceIn(0f, 1f)
@@ -145,7 +265,9 @@ internal suspend fun planMobileMix(
     outPlaybackRate = (parts[4].toFloatOrNull() ?: 1f).coerceIn(0.88f, 1.12f),
     loudnessRatio = (parts[5].toFloatOrNull() ?: 1f).coerceIn(0.5f, 2f),
     bpmOut = parts[6].toFloatOrNull() ?: 0f,
-    bpmIn = parts[7].toFloatOrNull() ?: 0f
+    bpmIn = parts[7].toFloatOrNull() ?: 0f,
+    outKey = parts.getOrNull(8)?.trim().orEmpty(),
+    inKey = parts.getOrNull(9)?.trim().orEmpty()
   )
 }.getOrNull()
 

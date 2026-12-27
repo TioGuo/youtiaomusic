@@ -128,6 +128,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var sleepRemainingSec by mutableIntStateOf(0)
   var autoMix by mutableStateOf(store.autoMix)
     private set
+  var autoSmartOrder by mutableStateOf(store.autoSmartOrder)
+    private set
+  private val mixFeatures = store.loadMixFeatures()
   var mixing by mutableStateOf(false)
     private set
   private var sourceUri: Uri? = null
@@ -139,6 +142,51 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     cancelMix()
     store.autoMix = enabled
     autoMix = enabled
+  }
+
+  fun enableAutoSmartOrder(enabled: Boolean) {
+    store.autoSmartOrder = enabled
+    autoSmartOrder = enabled
+    if (!enabled) {
+      showBanner("已关闭自动顺滑排歌")
+      return
+    }
+    val count = applyAutoSmartOrder(preserveImmediateNext = mixing)
+    showBanner(if (count >= 2) "已开启自动顺滑 · 已优化 $count 首" else "已开启自动顺滑 · 听歌积累节拍后自动重排")
+  }
+
+  private fun recordTrackMixFeatures(outId: String, inId: String, plan: MobileMixPlan) {
+    var updated = false
+    fun saveOne(id: String, bpm: Float, keyLabel: String) {
+      if (id.isEmpty() || !bpm.isFinite() || bpm <= 0f) return
+      val parsed = parseCamelotLabel(keyLabel)
+      mixFeatures.remove(id)
+      mixFeatures[id] = TrackMixFeature(
+        bpm = (bpm * 10f).toInt() / 10f,
+        camelotNumber = parsed?.first ?: 0,
+        camelotMode = parsed?.second ?: 'B'
+      )
+      updated = true
+    }
+    saveOne(outId, plan.bpmOut, plan.outKey)
+    saveOne(inId, plan.bpmIn, plan.inKey)
+    if (updated) {
+      store.saveMixFeatures(mixFeatures)
+      if (autoSmartOrder) applyAutoSmartOrder(preserveImmediateNext = true)
+    }
+  }
+
+  private fun applyAutoSmartOrder(preserveImmediateNext: Boolean): Int {
+    if (heartbeatActive || playMode == PlayMode.REPEAT || isSyncClientActive() || currentIndex !in queue.indices) {
+      return 0
+    }
+    val res = smartReorderAndroidQueue(queue, currentIndex, mixFeatures, preserveImmediateNext)
+    if (res.changed) {
+      queue = res.tracks
+      persistQueueState()
+      publishSyncHostState()
+    }
+    return res.knownCount
   }
 
   private fun cancelMix() {
@@ -185,6 +233,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         ensureActive()
         if (planned != null && next.windowMs == 0L) {
           next.plan = planned
+          currentSong?.id?.let { outId -> recordTrackMixFeatures(outId, song.id, planned) }
           next.rate = computeBridgeRate(planned.outPlaybackRate, 0f)
           if (planned.inStartMs > 250L && !next.inSeekApplied) {
             next.inSeekApplied = true
@@ -1742,6 +1791,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val values = PlayMode.entries
     playMode = values[(values.indexOf(playMode) + 1) % values.size]
     showBanner("播放方式：${playMode.label}")
+    if (autoSmartOrder && playMode != PlayMode.REPEAT && !isSyncClientActive()) {
+      applyAutoSmartOrder(preserveImmediateNext = autoMix)
+    }
     if (isSyncClientActive()) {
       syncClient.sendCommand(SyncCommandDto("setMode", mode = playMode))
     } else {
@@ -1811,7 +1863,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   private fun nextIndex(step: Int, automatic: Boolean = false): Int {
     if (queue.isEmpty()) return -1
     if (queue.size == 1) return if (automatic && playMode == PlayMode.SEQUENTIAL) -1 else 0
-    if (playMode == PlayMode.SHUFFLE && !heartbeatActive) {
+    if (playMode == PlayMode.SHUFFLE && !heartbeatActive && !autoSmartOrder) {
       val pick = queue.indices.random()
       return if (pick == currentIndex) (pick + 1) % queue.size else pick
     }
@@ -1867,6 +1919,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val song = queue.getOrNull(index) ?: return
     currentIndex = index
     currentSong = song
+    if (autoSmartOrder) applyAutoSmartOrder(preserveImmediateNext = false)
     elapsedMs = resumeMs
     durationMs = song.durationMs.coerceAtLeast(1L)
     isTrialStream = false

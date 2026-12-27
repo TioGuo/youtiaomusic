@@ -273,6 +273,23 @@ final class LocalStore {
   func saveFadeSeconds(_ sec: Int) { defaults.set(sec, forKey: "yt_fadeSeconds") }
   func saveThemeMode(_ mode: String) { defaults.set(mode, forKey: "yt_themeMode") }
 
+  func loadMixFeatures() -> [String: TrackMixFeature] {
+    guard let data = defaults.data(forKey: "yt_mixFeatures"),
+          let decoded = try? decoder.decode([String: TrackMixFeature].self, from: data) else { return [:] }
+    return decoded.filter { $0.value.bpm > 0 }
+  }
+
+  func saveMixFeatures(_ features: [String: TrackMixFeature]) {
+    var trimmed = features
+    if trimmed.count > 500 {
+      let keepKeys = Array(trimmed.keys.prefix(500))
+      trimmed = Dictionary(uniqueKeysWithValues: keepKeys.compactMap { k in trimmed[k].map { (k, $0) } })
+    }
+    if let data = try? encoder.encode(trimmed) {
+      defaults.set(data, forKey: "yt_mixFeatures")
+    }
+  }
+
   func downloadTrack(song: Song, url: URL, quality: AudioQuality) async throws -> DownloadedItem {
     var req = URLRequest(url: url, timeoutInterval: 60)
     req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
