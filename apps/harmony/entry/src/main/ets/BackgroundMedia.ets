@@ -2,6 +2,7 @@ import { common, wantAgent } from '@kit.AbilityKit'
 import { avSession } from '@kit.AVSessionKit'
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit'
 import { artistText, mediaUrl, Song } from './Catalog'
+import { diagnostics } from './Diagnostics'
 import { PlayMode } from './UiModels'
 
 export interface MediaRemoteCallbacks {
@@ -40,6 +41,7 @@ export class BackgroundMediaController {
   private lastLoopMode: avSession.LoopMode = avSession.LoopMode.LOOP_MODE_LIST
   private lastPlaying: boolean = false
   private lastElapsedMs: number = 0
+  private lastSpeed: number = 1.0
 
   async init(context: common.UIAbilityContext, callbacks: MediaRemoteCallbacks): Promise<void> {
     this.context = context
@@ -197,18 +199,33 @@ export class BackgroundMediaController {
     }
   }
 
+  async activateSession(): Promise<void> {
+    if (!this.session) return
+    try {
+      await this.session.activate()
+    } catch (err) {
+      diagnostics.record('bgMedia', 'activate AVSession failed', err)
+    }
+  }
+
   async updatePlaybackState(
     playing: boolean,
     elapsedMs: number,
     isFavorite?: boolean,
-    playMode?: PlayMode
+    playMode?: PlayMode,
+    playbackSpeed?: number
   ): Promise<void> {
     this.lastPlaying = playing
     this.lastElapsedMs = Math.max(0, Math.floor(elapsedMs))
     if (isFavorite !== undefined) this.lastFavorite = isFavorite
     if (playMode !== undefined) this.lastLoopMode = toAvLoopMode(playMode)
+    if (playbackSpeed !== undefined && Number.isFinite(playbackSpeed) && playbackSpeed > 0) {
+      this.lastSpeed = playbackSpeed
+    }
     if (!this.session) return
     try {
+      // HarmonyOS AVSession requires speed > 0 even when paused; passing 0 causes
+      // SetAVPlaybackState to fail with "state not valid" and breaks Live Capsule resume.
       const state: avSession.AVPlaybackState = {
         state: playing
           ? avSession.PlaybackState.PLAYBACK_STATE_PLAY
@@ -217,13 +234,13 @@ export class BackgroundMediaController {
           elapsedTime: this.lastElapsedMs,
           updateTime: Date.now()
         },
-        speed: playing ? 1.0 : 0.0,
+        speed: Math.max(0.5, this.lastSpeed),
         isFavorite: this.lastFavorite,
         loopMode: this.lastLoopMode
       }
       await this.session.setAVPlaybackState(state)
-    } catch {
-      // Ignore state error.
+    } catch (err) {
+      diagnostics.record('bgMedia', 'setAVPlaybackState failed', err)
     }
   }
 

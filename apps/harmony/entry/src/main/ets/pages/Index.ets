@@ -421,8 +421,20 @@ struct Index {
       }
 
       this.bgMedia.init(context, {
-        onPlay: () => { this.resumePlayback() },
-        onPause: () => { this.pausePlayback() },
+        onPlay: () => {
+          if (this.isSyncClientActive()) {
+            this.syncClient.sendCommand('play')
+          } else {
+            this.resumePlayback()
+          }
+        },
+        onPause: () => {
+          if (this.isSyncClientActive()) {
+            this.syncClient.sendCommand('pause')
+          } else {
+            this.pausePlayback()
+          }
+        },
         onNext: () => { this.stepTrack(1) },
         onPrevious: () => { this.stepTrack(-1) },
         onSeek: (timeMs: number) => { this.seekTo(timeMs) },
@@ -3157,18 +3169,29 @@ struct Index {
     this.stopFadeTimer()
     const player = this.player
     if (player?.state === 'playing') {
-      player.pause().catch(() => this.showBanner('暂停失败'))
+      player.pause().then(() => {
+        this.bgMedia.updatePlaybackState(false, this.elapsedMs).catch(() => {})
+      }).catch(() => this.showBanner('暂停失败'))
     }
   }
 
   private resumePlayback(): void {
     const player = this.player
-    if (player?.state === 'paused' || player?.state === 'completed') {
+    this.bgMedia.startBackgroundTask().catch(() => {})
+    this.bgMedia.activateSession().catch(() => {})
+    if (player?.state === 'paused' || player?.state === 'completed' || player?.state === 'prepared') {
       player.play().then(() => {
         this.rampVolumeIn(player)
-      }).catch(() => this.showBanner('继续播放失败'))
+        this.bgMedia.updatePlaybackState(true, this.elapsedMs, undefined, undefined, this.playbackSpeed).catch(() => {})
+      }).catch(() => {
+        if (this.currentIndex >= 0) {
+          this.playAt(this.currentIndex, this.elapsedMs)
+        } else {
+          this.showBanner('继续播放失败')
+        }
+      })
     } else if (this.currentIndex >= 0) {
-      this.playAt(this.currentIndex, player ? 0 : this.elapsedMs)
+      this.playAt(this.currentIndex, this.elapsedMs)
     }
   }
 

@@ -193,3 +193,70 @@ test('Harmony AutoMix discards a player created after the user cancels prefetch'
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(deactivations, 1)
 })
+
+test('Harmony TTML parser keeps nested x-bg background vocals intact as a separate sub-line', () => {
+  const catalogSrc = readFileSync('apps/harmony/entry/src/main/ets/Catalog.ets', 'utf8')
+  const start = catalogSrc.indexOf('function decodeXmlEntities(')
+  const slice = catalogSrc.slice(start, catalogSrc.indexOf('function normalizeMatchKey(')).replace(/^export\s+/gm, '')
+  const parseTtmlLyrics = Function(stripTypeScriptTypes(slice) + '\nreturn parseTtmlLyrics')()
+  const xml = `<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+    <p begin="00:17.127" end="00:24.608" ttm:agent="v1">
+      <span begin="00:17.127" end="00:17.309">鞋</span><span begin="00:17.309" end="00:17.859">底</span><span begin="00:20.734" end="00:21.063">泞</span>
+      <span ttm:role="x-bg"><span begin="00:21.738" end="00:21.963">伤</span><span begin="00:21.963" end="00:22.211">口</span><span begin="00:22.211" end="00:22.457">还</span><span begin="00:22.457" end="00:22.799">在</span><span begin="00:23.548" end="00:23.799">没</span><span begin="00:23.799" end="00:24.040">关</span><span begin="00:24.040" end="00:24.608">系</span></span>
+    </p>
+  </div></body></tt>`
+  const lines = parseTtmlLyrics(xml)
+  assert.equal(lines.length, 2)
+  assert.equal(lines[0].text, '鞋底泞')
+  assert.equal(lines[0].isBackground, undefined)
+  assert.equal(lines[0].endMs, 21063)
+  assert.equal(lines[1].text, '伤口还在没关系')
+  assert.equal(lines[1].isBackground, true)
+  assert.equal(lines[1].timeMs, 21738)
+  assert.equal(lines[1].endMs, 24608)
+  assert.equal(lines[1].words.length, 7)
+  assert.equal(lines[1].words[0].text, '伤')
+})
+
+test('Harmony BackgroundMediaController always reports positive speed to AVSession when paused', async () => {
+  const states: Array<{ state: number; speed: number }> = []
+  const avSession = {
+    LoopMode: { LOOP_MODE_SEQUENCE: 0, LOOP_MODE_SINGLE: 1, LOOP_MODE_LIST: 2, LOOP_MODE_SHUFFLE: 3 },
+    PlaybackState: { PLAYBACK_STATE_PLAY: 2, PLAYBACK_STATE_PAUSE: 3 },
+    createAVSession: async () => ({
+      on() {},
+      setLaunchAbility: async () => {},
+      activate: async () => {},
+      setAVPlaybackState: async (s: { state: number; speed: number }) => { states.push(s) },
+      destroy: async () => {},
+    }),
+  }
+  const wantAgent = {
+    OperationType: { START_ABILITY: 2 },
+    WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 },
+    getWantAgent: async () => ({}),
+  }
+  const backgroundTaskManager = {
+    BackgroundMode: { AUDIO_PLAYBACK: 2, AUDIO_RECORDING: 3, DATA_TRANSFER: 1 },
+    startBackgroundRunning: async () => {},
+    stopBackgroundRunning: async () => {},
+    updateBackgroundRunning: async () => {},
+    requestSuspendDelay: () => ({ requestId: -1 }),
+    cancelSuspendDelay: () => {},
+  }
+  const BackgroundMediaController = Function(
+    'wantAgent', 'avSession', 'backgroundTaskManager', 'artistText', 'mediaUrl', 'diagnostics',
+    stripTypeScriptTypes(arkSource('BackgroundMedia')) + '\nreturn BackgroundMediaController'
+  )(wantAgent, avSession, backgroundTaskManager, () => '', () => '', { record() {} })
+  const ctrl = new BackgroundMediaController()
+  await ctrl.init({ abilityInfo: { bundleName: 'com.youtiaomusic.app', name: 'EntryAbility' } }, {
+    onPlay() {}, onPause() {}, onNext() {}, onPrevious() {}, onSeek() {}, onToggleFavorite() {}, onSetLoopMode() {},
+  })
+  await ctrl.updatePlaybackState(true, 1000)
+  await ctrl.updatePlaybackState(false, 2000)
+  assert.equal(states.length, 2)
+  assert.equal(states[0].state, 2)
+  assert.ok(states[0].speed > 0)
+  assert.equal(states[1].state, 3)
+  assert.ok(states[1].speed > 0, `expected paused AVSession speed > 0, got ${states[1].speed}`)
+})
