@@ -116,11 +116,10 @@ internal fun smartReorderAndroidQueue(
 
   val ordered = mutableListOf<Song>()
   val pool = known.toMutableList()
-  var anchor = features[anchorSong.id]?.takeIf { it.bpm > 0f }
-  if (anchor == null) {
+  var anchor: TrackMixFeature = features[anchorSong.id]?.takeIf { it.bpm > 0f } ?: run {
     val first = pool.removeAt(0)
     ordered.add(first.first)
-    anchor = first.second
+    first.second
   }
   while (pool.isNotEmpty()) {
     var bestIdx = 0
