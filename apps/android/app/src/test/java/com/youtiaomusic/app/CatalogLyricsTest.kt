@@ -39,6 +39,30 @@ class CatalogLyricsTest {
   }
 
   @Test
+  fun parseTtmlSeparatesNestedBackgroundVocalsWithoutDroppingFirstWord() {
+    val xml = """
+      <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+        <body><div>
+          <p begin="00:17.127" end="00:24.608" ttm:agent="v1">
+            <span begin="00:17.127" end="00:17.309">鞋</span><span begin="00:20.734" end="00:21.063">泞</span>
+            <span ttm:role="x-bg"><span begin="00:21.738" end="00:21.963">伤</span><span begin="00:21.963" end="00:22.211">口</span><span begin="00:22.211" end="00:22.457">还</span><span begin="00:22.457" end="00:22.799">在</span></span>
+          </p>
+        </div></body>
+      </tt>
+    """.trimIndent()
+    val lines = Catalog.parseTtmlLyrics(xml)
+    assertEquals(2, lines.size)
+    assertEquals("鞋泞", lines[0].text)
+    assertEquals(false, lines[0].isBackground)
+    assertEquals(21063L, lines[0].endMs)
+    assertEquals("伤口还在", lines[1].text)
+    assertEquals(true, lines[1].isBackground)
+    assertEquals(21738L, lines[1].timeMs)
+    assertEquals(4, lines[1].words.size)
+    assertEquals("伤", lines[1].words[0].text)
+  }
+
+  @Test
   fun parseTimedLrcAlignsTranslations() {
     val lrc = "[00:10.00]First line\n[00:15.50]Second line"
     val trans = "[00:10.05]第一句\n[00:15.45]第二句"

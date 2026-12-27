@@ -865,8 +865,9 @@ object Catalog {
         "x-bg" -> bgSpans.add(sp)
         else -> {
           val wBegin = attrValue(sp.attrs, "begin")
-          val wText = stripTags(sp.body) + sp.trailingSpace
-          if (wBegin.isNotEmpty() && wText.trim().isNotEmpty()) {
+          val rawText = stripTags(sp.body)
+          val wText = if (sp.trailingSpace.isNotEmpty() && !rawText.endsWith(" ")) rawText + " " else rawText
+          if (wBegin.isNotEmpty() && rawText.trim().isNotEmpty()) {
             val ws = parseTtmlTimestamp(wBegin)
             val wEnd = attrValue(sp.attrs, "end")
             val we = if (wEnd.isNotEmpty()) parseTtmlTimestamp(wEnd) else ws + 300L

@@ -1300,8 +1300,9 @@ function parseTtmlSpanContent(inner: string): TtmlSpanContent {
     } else {
       const wBegin = attrValue(sp.attrs, 'begin')
       const wEnd = attrValue(sp.attrs, 'end')
-      const wText = stripTags(sp.body) + sp.trailingSpace
-      if (wBegin && wText.trim().length > 0) {
+      const rawText = stripTags(sp.body)
+      const wText = (sp.trailingSpace.length > 0 && !rawText.endsWith(' ')) ? rawText + ' ' : rawText
+      if (wBegin && rawText.trim().length > 0) {
         const ws = parseTtmlTimestamp(wBegin)
         const we = wEnd ? parseTtmlTimestamp(wEnd) : ws + 300
         words.push({ startMs: ws, endMs: Math.max(we, ws + 60), text: wText })

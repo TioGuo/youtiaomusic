@@ -216,6 +216,11 @@ test('Harmony TTML parser keeps nested x-bg background vocals intact as a separa
   assert.equal(lines[1].endMs, 24608)
   assert.equal(lines[1].words.length, 7)
   assert.equal(lines[1].words[0].text, '伤')
+  const spaced = parseTtmlLyrics(`<tt><body><div><p begin="00:01.000" end="00:04.500">
+    <span begin="00:01.000" end="00:02.000">Hello </span>
+    <span begin="00:02.000" end="00:03.500">World</span>
+  </p></div></body></tt>`)
+  assert.equal(spaced[0].text, 'Hello World')
 })
 
 test('Harmony BackgroundMediaController always reports positive speed to AVSession when paused', async () => {

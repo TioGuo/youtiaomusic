@@ -1017,8 +1017,9 @@ enum Catalog {
         bgSpans.append(sp)
       } else {
         let wBegin = attrValue(sp.attrs, "begin")
-        let wText = stripTags(sp.body) + sp.trailingSpace
-        if !wBegin.isEmpty && !wText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let rawText = stripTags(sp.body)
+        let wText = (!sp.trailingSpace.isEmpty && !rawText.hasSuffix(" ")) ? rawText + " " : rawText
+        if !wBegin.isEmpty && !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           let ws = parseTtmlTimestamp(wBegin)
           let wEnd = attrValue(sp.attrs, "end")
           let we = wEnd.isEmpty ? ws + 300 : parseTtmlTimestamp(wEnd)
