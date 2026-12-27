@@ -1365,7 +1365,6 @@ export struct SyncSheet {
   @Prop hostUrl: string = ''
   @Prop hostRoomCode: string = ''
   @Prop hostShareLink: string = ''
-  @Prop hostRelayInput: string = ''
   @Prop hostAllowLanQuick: boolean = true
   @Prop peers: SyncPeerDto[] = []
   @Prop targetInput: string = ''
@@ -1390,7 +1389,6 @@ export struct SyncSheet {
   onSwitchToDevice: (host: SyncDiscoveredHostDto) => void = () => {}
   onToggleDiscoverable: (enabled: boolean) => void = () => {}
   onToggleLanQuick: (enabled: boolean) => void = () => {}
-  onRelayChange: (val: string) => void = () => {}
   onCopyShareLink: () => void = () => {}
   onTargetChange: (val: string) => void = () => {}
   onCodeChange: (val: string) => void = () => {}
@@ -1794,9 +1792,8 @@ export struct SyncSheet {
                 .width('100%')
             }
 
-            // Collapsible Advanced / QR / 5G Relay / Privacy
             Row() {
-              Text('二维码配对 / 5G 远程中继 / 发现设置')
+              Text('二维码配对 / 局域网设置')
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.colors.textMuted)
@@ -1903,17 +1900,7 @@ export struct SyncSheet {
                   .backgroundColor(this.colors.surfaceSubtle)
                 }
 
-                TextInput({ placeholder: '自定义 5G 远程中继（可选，如 wss://sync.example.com/relay）', text: this.hostRelayInput })
-                  .fontSize(13)
-                  .fontColor(this.colors.textPrimary)
-                  .placeholderColor(this.colors.textFaint)
-                  .backgroundColor(this.colors.borderSubtle)
-                  .borderRadius(12)
-                  .height(42)
-                  .padding({ left: 12, right: 12 })
-                  .onChange((val: string) => { this.onRelayChange(val) })
-
-                TextInput({ placeholder: '手动连接：IP:端口 / wss://中继 / 粘贴配对口令', text: this.targetInput })
+                TextInput({ placeholder: '局域网 IP:端口 / 粘贴配对口令', text: this.targetInput })
                   .fontSize(13)
                   .fontColor(this.colors.textPrimary)
                   .placeholderColor(this.colors.textFaint)

@@ -337,7 +337,6 @@ struct Index {
   @State private syncHostUrl: string = ''
   @State private syncHostRoomCode: string = generateSyncRoomCode()
   @State private syncHostShareLink: string = ''
-  @State private syncHostRelayInput: string = ''
   @State private syncHostAllowLanQuick: boolean = false
   @State private syncPeers: SyncPeerDto[] = []
   @State private syncTargetInput: string = ''
@@ -2206,7 +2205,6 @@ struct Index {
       const res = await this.syncHost.start(
         hostLabel,
         this.syncHostRoomCode,
-        this.syncHostRelayInput,
         this.syncHostAllowLanQuick,
         {
           onPeersChange: (peers: SyncPeerDto[]) => {
@@ -2381,7 +2379,7 @@ struct Index {
   private connectSync(initialCmd?: SyncInitialCmd): void {
     const raw = this.syncTargetInput.trim()
     if (!raw) {
-      this.syncError = '请输入电脑局域网 IP、中继地址或粘贴配对口令'
+      this.syncError = '请输入局域网 IP或粘贴配对口令'
       return
     }
     this.syncError = ''
@@ -2438,7 +2436,7 @@ struct Index {
       this.syncRole = this.syncHost.isRunning() ? 'host' : 'off'
       this.syncActiveRemoteUrl = ''
       this.syncConnecting = false
-      this.syncError = '协同地址格式无效，请检查后重试'
+      this.syncError = '仅支持局域网直连，请检查地址或配对口令'
     }
   }
 
@@ -4083,7 +4081,6 @@ struct Index {
           hostUrl: this.syncHostUrl,
           hostRoomCode: this.syncHostRoomCode,
           hostShareLink: this.syncHostShareLink,
-          hostRelayInput: this.syncHostRelayInput,
           hostAllowLanQuick: this.syncHostAllowLanQuick,
           peers: this.syncPeers,
           targetInput: this.syncTargetInput,
@@ -4117,7 +4114,6 @@ struct Index {
             this.store.saveBool('syncAllowLanQuick', enabled).catch(() => {})
             if (this.syncLocalHostReady) this.startSyncHost(true).catch(() => {})
           },
-          onRelayChange: (val: string) => { this.syncHostRelayInput = val },
           onCopyShareLink: () => { this.copySyncShareLink() },
           onTargetChange: (val: string) => { this.syncTargetInput = val },
           onCodeChange: (val: string) => { this.syncCodeInput = val },

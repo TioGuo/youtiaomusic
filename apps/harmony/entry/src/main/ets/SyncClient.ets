@@ -104,56 +104,33 @@ export function normalizeSyncCode(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)
 }
 
-interface WsOriginInfo {
-  scheme: string
-  host: string
-  origin: string
-}
-
-function extractWsOriginAndHost(rawUrl: string): WsOriginInfo | null {
+function lanOrigin(rawUrl: string): string | null {
   const trimmed = rawUrl.trim()
   const lower = trimmed.toLowerCase()
-  let scheme = ''
-  let rest = ''
-  if (lower.startsWith('ws://')) {
-    scheme = 'ws'
-    rest = trimmed.slice(5)
-  } else if (lower.startsWith('wss://')) {
-    scheme = 'wss'
-    rest = trimmed.slice(6)
-  } else {
-    return null
-  }
+  if (!lower.startsWith('ws://')) return null
+  const rest = lower.slice(5)
   const slash = rest.indexOf('/')
-  const query = rest.indexOf('?')
-  let end = rest.length
-  if (slash >= 0 && slash < end) end = slash
-  if (query >= 0 && query < end) end = query
-  const authority = rest.slice(0, end)
-  if (!authority || authority.indexOf('@') >= 0) return null
-  const lowerAuth = authority.toLowerCase()
-  let host = lowerAuth
-  const colon = lowerAuth.lastIndexOf(':')
-  if (colon >= 0 && lowerAuth.indexOf(']') < colon) {
-    const portStr = lowerAuth.slice(colon + 1)
-    if (!/^\d{1,5}$/.test(portStr)) return null
-    const portNum = Number(portStr)
-    if (portNum < 1 || portNum > 65535) return null
-    host = lowerAuth.slice(0, colon)
-  }
-  if (!host) return null
-  return { scheme: scheme, host: host, origin: `${scheme}://${lowerAuth}` }
+  const path = slash < 0 ? '' : rest.slice(slash)
+  if (path !== '' && path !== '/' && path !== '/sync') return null
+  const authority = slash < 0 ? rest : rest.slice(0, slash)
+  const colon = authority.lastIndexOf(':')
+  const hasPort = colon > authority.indexOf(']')
+  const host = hasPort ? authority.slice(0, colon) : authority
+  const port = hasPort ? authority.slice(colon + 1) : '80'
+  if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return null
+  if (host.trim() !== host || !isPrivateLanHost(host)) return null
+  return 'ws://' + host + ':' + Number(port)
 }
 
 export function isPrivateLanHost(hostname: string): boolean {
-  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  const clean = hostname.trim().toLowerCase()
   if (!clean) return false
-  if (clean === 'localhost' || clean === '::1') return true
+  if (clean === 'localhost' || clean === '::1' || clean === '[::1]') return true
   const parts = clean.split('.')
   if (parts.length !== 4) return false
   const nums: number[] = []
   for (let i = 0; i < 4; i++) {
-    if (!/^\d{1,3}$/.test(parts[i])) return false
+    if (!/^(0|[1-9]\d{0,2})$/.test(parts[i])) return false
     const n = Number(parts[i])
     if (n < 0 || n > 255) return false
     nums.push(n)
@@ -166,21 +143,11 @@ export function isPrivateLanHost(hostname: string): boolean {
 
 export function isAllowedSyncRedirectUrl(
   rawUrl: string,
-  expectedPeerHostUrl: string,
-  extraTrustedUrl: string
+  expectedPeerHostUrl: string = ''
 ): boolean {
-  const parsed = extractWsOriginAndHost(rawUrl)
-  if (!parsed) return false
-  if (expectedPeerHostUrl.trim().length > 0) {
-    const expected = extractWsOriginAndHost(expectedPeerHostUrl)
-    if (!expected || expected.origin !== parsed.origin) return false
-  }
-  if (isPrivateLanHost(parsed.host)) return true
-  if (extraTrustedUrl.trim().length > 0) {
-    const trusted = extractWsOriginAndHost(extraTrustedUrl)
-    if (trusted && trusted.origin === parsed.origin) return true
-  }
-  return false
+  const origin = lanOrigin(rawUrl)
+  if (!origin) return false
+  return !expectedPeerHostUrl.trim() || lanOrigin(expectedPeerHostUrl) === origin
 }
 
 export function parseSyncTargetUrl(rawInput: string, fallbackToken: string): SyncParsedTarget | null {
@@ -209,9 +176,8 @@ export function parseSyncTargetUrl(rawInput: string, fallbackToken: string): Syn
 
   if (target.startsWith('http://')) {
     target = 'ws://' + target.slice(7)
-  } else if (target.startsWith('https://')) {
-    target = 'wss://' + target.slice(8)
-  } else if (!target.startsWith('ws://') && !target.startsWith('wss://')) {
+  } else if (!target.startsWith('ws://')) {
+    if (target.includes('://')) return null
     const slashIdx = target.indexOf('/')
     const hostPart = slashIdx >= 0 ? target.slice(0, slashIdx) : target
     const pathPart = slashIdx >= 0 ? target.slice(slashIdx) : '/sync'
@@ -219,34 +185,28 @@ export function parseSyncTargetUrl(rawInput: string, fallbackToken: string): Syn
     target = `ws://${hostPart}${hasPort ? '' : ':' + SYNC_DEFAULT_PORT}${pathPart}`
   }
 
-  // Strip existing token/room/role query params so we rebuild cleanly
   const qPos = target.indexOf('?')
   if (qPos >= 0) {
     const base = target.slice(0, qPos)
     const pairs = target.slice(qPos + 1).split('&')
-    const kept: string[] = []
     for (let i = 0; i < pairs.length; i++) {
       const kv = pairs[i].split('=')
       const k = kv[0]
       const v = kv.length > 1 ? decodeURIComponent(kv.slice(1).join('=')) : ''
       if ((k === 'token' || k === 'room') && v && !token) {
         token = normalizeSyncCode(v)
-      } else if (k !== 'token' && k !== 'room' && k !== 'role' && pairs[i].length > 0) {
-        kept.push(pairs[i])
       }
     }
-    target = kept.length > 0 ? `${base}?${kept.join('&')}` : base
+    target = base
   }
-  return { wsUrl: target, token: token }
+  const origin = lanOrigin(target)
+  if (!origin) return null
+  return { wsUrl: origin + '/sync', token: token }
 }
 
 export function buildSyncWsUrl(baseUrl: string, token: string): string {
-  const sep = baseUrl.indexOf('?') >= 0 ? '&' : '?'
   const clean = normalizeSyncCode(token)
-  if (clean.length > 0) {
-    return `${baseUrl}${sep}token=${encodeURIComponent(clean)}&room=${encodeURIComponent(clean)}&role=client`
-  }
-  return `${baseUrl}${sep}role=client`
+  return clean ? baseUrl + '?token=' + encodeURIComponent(clean) : baseUrl
 }
 
 export function estimateSyncPositionMs(state: SyncRoomStateDto, nowMs: number, clockOffsetMs: number): number {
@@ -458,6 +418,7 @@ export class HarmonySyncClient {
       this.udp = sock
       sock.on('message', (info: socket.SocketMessageInfo) => {
         try {
+          if (!isPrivateLanHost(info.remoteInfo.address)) return
           const text = this.decoder.decodeToString(new Uint8Array(info.message))
           const parsed = JSON.parse(text) as Record<string, Object>
           if (strVal(parsed, 'magic') !== SYNC_MAGIC) return
@@ -471,6 +432,7 @@ export class HarmonySyncClient {
           if (!hostId || (this.selfHostId.length > 0 && hostId === this.selfHostId)) return
           const ip = strVal(parsed, 'ip') || info.remoteInfo.address
           const port = numVal(parsed, 'port') || SYNC_DEFAULT_PORT
+          if (!isPrivateLanHost(ip) || !Number.isInteger(port) || port < 1 || port > 65535) return
           const hostName = strVal(parsed, 'hostName') || ip
           const platform = strVal(parsed, 'platform') || 'desktop'
           const quickToken = normalizeSyncCode(strVal(parsed, 'quickToken'))
@@ -708,7 +670,7 @@ export class HarmonySyncClient {
       const nextUrl = strVal(msg, 'hostUrl')
       const nextToken = normalizeSyncCode(strVal(msg, 'quickToken'))
       const nextName = strVal(msg, 'hostName')
-      if (nextUrl.length > 0 && !isAllowedSyncRedirectUrl(nextUrl, '', this.activeUrl)) {
+      if (nextUrl.length > 0 && !isAllowedSyncRedirectUrl(nextUrl)) {
         diagnostics.record('sync', 'ignored untrusted redirect URL')
       } else if (nextUrl.length > 0 && this.callbacks && this.callbacks.onRedirect) {
         this.callbacks.onRedirect(nextUrl, nextToken, nextName)

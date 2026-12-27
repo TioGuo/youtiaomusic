@@ -508,7 +508,7 @@ struct SyncDeviceSheet: View {
         }
 
         Section {
-          DisclosureGroup("二维码配对 / 5G 远程中继 / 发现设置", isExpanded: $showAdvanced) {
+          DisclosureGroup("二维码配对 / 局域网设置", isExpanded: $showAdvanced) {
             Toggle("允许同 Wi-Fi 设备发现本机", isOn: Binding(
               get: { model.syncLocalHostReady },
               set: { if $0 { model.startSyncHost(silent: false) } else { model.stopSyncHost(silent: false) } }
@@ -537,7 +537,7 @@ struct SyncDeviceSheet: View {
                 }
               }
             }
-            TextField("手动地址 / wss://中继 / 粘贴配对口令", text: $model.syncTargetInput)
+            TextField("局域网 IP:端口 / 粘贴配对口令", text: $model.syncTargetInput)
               .textInputAutocapitalization(.never)
               .autocorrectionDisabled()
             HStack {

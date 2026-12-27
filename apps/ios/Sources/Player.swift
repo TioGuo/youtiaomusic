@@ -115,7 +115,6 @@ final class Player: ObservableObject {
   @Published var syncHostUrl = ""
   @Published var syncHostRoomCode = SyncProtocol.generateCode()
   @Published var syncHostShareLink = ""
-  @Published var syncHostRelayInput = ""
   @Published var syncHostAllowLanQuick = UserDefaults.standard.bool(forKey: "yt_syncAllowLanQuick") {
     didSet { UserDefaults.standard.set(syncHostAllowLanQuick, forKey: "yt_syncAllowLanQuick") }
   }
@@ -1430,7 +1429,6 @@ final class Player: ObservableObject {
     syncHost.start(
       hostName: label,
       roomCode: syncHostRoomCode,
-      relayUrl: syncHostRelayInput,
       allowLanQuickJoin: syncHostAllowLanQuick
     ) { [weak self] info in
       Task { @MainActor in
@@ -1574,7 +1572,7 @@ final class Player: ObservableObject {
   func connectSync(initialCmd: SyncCommandDto? = nil) {
     let raw = syncTargetInput.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !raw.isEmpty else {
-      syncError = "请输入局域网地址、中继地址或粘贴配对口令"
+      syncError = "请输入局域网地址或粘贴配对口令"
       return
     }
     syncError = ""
@@ -1593,7 +1591,7 @@ final class Player: ObservableObject {
       syncRole = syncHost.isRunning ? "host" : "off"
       syncActiveRemoteUrl = ""
       syncConnecting = false
-      syncError = "协同地址格式无效，请检查后重试"
+      syncError = "仅支持局域网直连，请检查地址或配对口令"
     }
   }
 

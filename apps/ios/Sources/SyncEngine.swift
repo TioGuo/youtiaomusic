@@ -84,7 +84,6 @@ struct SyncCommandDto {
 struct SyncHostStartInfo {
   let hostName: String
   let hostUrl: String
-  let relayUrl: String
   let roomCode: String
   let shareLink: String
   let port: Int
@@ -109,33 +108,27 @@ enum SyncProtocol {
       .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
     if clean.isEmpty { return false }
     if clean == "localhost" || clean == "::1" { return true }
-    let parts = clean.split(separator: ".")
+    let parts = clean.split(separator: ".", omittingEmptySubsequences: false)
     guard parts.count == 4 else { return false }
-    let nums = parts.compactMap { Int($0) }
+    let nums = parts.compactMap { part in Int(part).flatMap { String($0) == String(part) ? $0 : nil } }
     guard nums.count == 4, nums.allSatisfy({ $0 >= 0 && $0 <= 255 }) else { return false }
     return nums[0] == 10 || nums[0] == 127 || (nums[0] == 192 && nums[1] == 168) || (nums[0] == 172 && nums[1] >= 16 && nums[1] <= 31)
   }
 
-  private static func wsOrigin(_ rawUrl: String) -> (host: String, origin: String)? {
+  private static func lanOrigin(_ rawUrl: String) -> String? {
     guard let comps = URLComponents(string: rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)),
-          let scheme = comps.scheme?.lowercased(),
-          (scheme == "ws" || scheme == "wss"),
-          comps.user == nil, comps.password == nil,
-          let host = comps.host?.lowercased(), !host.isEmpty else { return nil }
-    let port = comps.port ?? (scheme == "wss" ? 443 : 80)
-    return (host, "\(scheme)://\(host):\(port)")
+          comps.scheme?.lowercased() == "ws",
+          comps.user == nil, comps.password == nil, comps.query == nil, comps.fragment == nil,
+          ["", "/", "/sync"].contains(comps.percentEncodedPath),
+          let host = comps.host?.lowercased(), isPrivateLanHost(host) else { return nil }
+    let port = comps.port ?? 80
+    guard (1...65535).contains(port) else { return nil }
+    return "ws://\(host == "::1" ? "[::1]" : host):\(port)"
   }
 
-  static func isAllowedRedirectUrl(_ rawUrl: String, expectedPeerHostUrl: String = "", extraTrustedUrl: String = "") -> Bool {
-    guard let parsed = wsOrigin(rawUrl) else { return false }
-    if !expectedPeerHostUrl.isEmpty {
-      guard let expected = wsOrigin(expectedPeerHostUrl), expected.origin == parsed.origin else { return false }
-    }
-    if isPrivateLanHost(parsed.host) { return true }
-    if !extraTrustedUrl.isEmpty, let trusted = wsOrigin(extraTrustedUrl), trusted.origin == parsed.origin {
-      return true
-    }
-    return false
+  static func isAllowedRedirectUrl(_ rawUrl: String, expectedPeerHostUrl: String = "") -> Bool {
+    guard let origin = lanOrigin(rawUrl) else { return false }
+    return expectedPeerHostUrl.isEmpty || lanOrigin(expectedPeerHostUrl) == origin
   }
 
   static func playModeWire(_ mode: PlayMode) -> String {
@@ -187,9 +180,8 @@ enum SyncProtocol {
 
     if target.lowercased().hasPrefix("http://") {
       target = "ws://" + target.dropFirst(7)
-    } else if target.lowercased().hasPrefix("https://") {
-      target = "wss://" + target.dropFirst(8)
-    } else if !target.lowercased().hasPrefix("ws://") && !target.lowercased().hasPrefix("wss://") {
+    } else if !target.lowercased().hasPrefix("ws://") {
+      guard !target.contains("://") else { return nil }
       if let slash = target.firstIndex(of: "/") {
         let hostPart = String(target[..<slash])
         let pathPart = String(target[slash...])
@@ -201,30 +193,21 @@ enum SyncProtocol {
 
     guard var comps = URLComponents(string: target) else { return nil }
     if let items = comps.queryItems {
-      var kept: [URLQueryItem] = []
       for item in items {
         if (item.name == "token" || item.name == "room"), let v = item.value, !v.isEmpty, token.isEmpty {
           token = normalizeCode(v)
-        } else if item.name != "token" && item.name != "room" && item.name != "role" {
-          kept.append(item)
         }
       }
-      comps.queryItems = kept.isEmpty ? nil : kept
+      comps.query = nil
     }
-    guard let cleanUrl = comps.string else { return nil }
-    return (cleanUrl, token)
+    guard let cleanUrl = comps.string, let origin = lanOrigin(cleanUrl) else { return nil }
+    return (origin + "/sync", token)
   }
 
-  static func buildConnectUrl(baseWsUrl: String, token: String, role: String = "client") -> URL? {
+  static func buildConnectUrl(baseWsUrl: String, token: String) -> URL? {
     guard var comps = URLComponents(string: baseWsUrl) else { return nil }
-    var items = comps.queryItems ?? []
     let clean = normalizeCode(token)
-    if !clean.isEmpty {
-      items.append(URLQueryItem(name: "token", value: clean))
-      items.append(URLQueryItem(name: "room", value: clean))
-    }
-    items.append(URLQueryItem(name: "role", value: role))
-    comps.queryItems = items
+    if !clean.isEmpty { comps.queryItems = [URLQueryItem(name: "token", value: clean)] }
     return comps.url
   }
 
@@ -473,7 +456,7 @@ enum SyncProtocol {
         var hostBuf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
         if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &hostBuf, socklen_t(hostBuf.count), nil, 0, NI_NUMERICHOST) == 0 {
           let ip = String(cString: hostBuf)
-          if !ip.hasPrefix("169.254.") {
+          if isPrivateLanHost(ip) {
             var score = name.hasPrefix("en") ? 15 : 0
             if ip.hasPrefix("192.168.") { score += 30 }
             else if ip.hasPrefix("10.") { score += 20 }
@@ -524,7 +507,6 @@ final class IOSSyncHost {
   private var running = false
   private var hostName = "iPhone"
   private var roomCode = SyncProtocol.generateCode()
-  private var relayUrl = ""
   private var allowLanQuick = false
   private var lanIp = "127.0.0.1"
   private var lanBroadcasts = ["255.255.255.255"]
@@ -539,7 +521,6 @@ final class IOSSyncHost {
   func start(
     hostName: String,
     roomCode: String,
-    relayUrl: String,
     allowLanQuickJoin: Bool,
     completion: @escaping (SyncHostStartInfo?) -> Void
   ) {
@@ -548,12 +529,12 @@ final class IOSSyncHost {
       self.hostName = String((hostName.isEmpty ? "iPhone" : hostName).prefix(32))
       let clean = SyncProtocol.normalizeCode(roomCode)
       self.roomCode = clean.isEmpty ? SyncProtocol.generateCode() : clean
-      self.relayUrl = relayUrl.trimmingCharacters(in: .whitespacesAndNewlines)
       self.allowLanQuick = allowLanQuickJoin
 
       let wsOpts = NWProtocolWebSocket.Options()
       wsOpts.autoReplyPing = true
       let params = NWParameters.tcp
+      params.acceptLocalOnly = true
       params.defaultProtocolStack.applicationProtocols.insert(wsOpts, at: 0)
 
       let created: NWListener
@@ -579,12 +560,10 @@ final class IOSSyncHost {
           self.lanBroadcasts = net.broadcasts
           self.startBeaconLocked()
           let hostUrl = "ws://\(self.lanIp):\(self.boundPort)/sync"
-          let shareBase = self.relayUrl.isEmpty ? hostUrl : (SyncProtocol.parseTarget(self.relayUrl, fallbackToken: self.roomCode)?.wsUrl ?? hostUrl)
-          let shareLink = SyncProtocol.formatShareLink(wsUrl: shareBase, token: self.roomCode, hostName: self.hostName)
+          let shareLink = SyncProtocol.formatShareLink(wsUrl: hostUrl, token: self.roomCode, hostName: self.hostName)
           let info = SyncHostStartInfo(
             hostName: self.hostName,
             hostUrl: hostUrl,
-            relayUrl: self.relayUrl,
             roomCode: self.roomCode,
             shareLink: shareLink,
             port: self.boundPort,
@@ -726,7 +705,7 @@ final class IOSSyncHost {
       guard let cmd = SyncProtocol.parseCommand(msg) else { return }
       if cmd.action == "followHost" {
         let nextUrl = cmd.hostUrl ?? ""
-        guard SyncProtocol.isAllowedRedirectUrl(nextUrl, expectedPeerHostUrl: entry.peer.hostUrl, extraTrustedUrl: relayUrl) else {
+        guard SyncProtocol.isAllowedRedirectUrl(nextUrl, expectedPeerHostUrl: entry.peer.hostUrl) else {
           return
         }
         let redirDict: [String: Any] = [
@@ -969,7 +948,8 @@ final class IOSSyncClient {
   }
 
   private func handleDiscoveryData(_ data: Data, srcIp: String) {
-    guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+    guard SyncProtocol.isPrivateLanHost(srcIp),
+          let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
           (obj["magic"] as? String) == syncMagic else { return }
     if (obj["kind"] as? String) == "probe" {
       if (obj["senderId"] as? String) != clientId { onProbe?() }
@@ -980,7 +960,8 @@ final class IOSSyncClient {
     let ipRaw = obj["ip"] as? String ?? ""
     let ip = (!ipRaw.isEmpty && ipRaw != "127.0.0.1") ? ipRaw : srcIp
     let port = (obj["port"] as? NSNumber)?.intValue ?? Int(syncDefaultPort)
-    let validPort = port > 0 ? port : Int(syncDefaultPort)
+    guard SyncProtocol.isPrivateLanHost(ip) else { return }
+    let validPort = (1...65535).contains(port) ? port : Int(syncDefaultPort)
     let host = SyncDiscoveredHostDto(
       hostId: hostId,
       hostName: (obj["hostName"] as? String)?.isEmpty == false ? (obj["hostName"] as? String ?? ip) : ip,
@@ -1140,7 +1121,7 @@ final class IOSSyncClient {
       let nextUrl = msg["hostUrl"] as? String ?? ""
       let nextToken = SyncProtocol.normalizeCode(msg["quickToken"] as? String ?? "")
       let nextName = msg["hostName"] as? String ?? ""
-      if !nextUrl.isEmpty && SyncProtocol.isAllowedRedirectUrl(nextUrl, extraTrustedUrl: activeUrl) {
+      if !nextUrl.isEmpty && SyncProtocol.isAllowedRedirectUrl(nextUrl) {
         DispatchQueue.main.async { self.onRedirect?(nextUrl, nextToken, nextName) }
       }
     case "pong":

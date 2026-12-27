@@ -24,7 +24,6 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.SSLSocketFactory
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import org.json.JSONArray
@@ -115,7 +114,6 @@ data class SyncParsedTarget(val wsUrl: String, val token: String)
 data class SyncHostStartInfo(
   val hostName: String,
   val hostUrl: String,
-  val relayUrl: String,
   val roomCode: String,
   val shareLink: String,
   val port: Int
@@ -136,39 +134,27 @@ object SyncProtocol {
     if (clean == "localhost" || clean == "::1") return true
     val parts = clean.split('.')
     if (parts.size != 4) return false
-    val nums = parts.map { it.toIntOrNull() ?: return false }
+    val nums = parts.map { part -> part.toIntOrNull()?.takeIf { it.toString() == part } ?: return false }
     if (nums.any { it !in 0..255 }) return false
     val a = nums[0]
     val b = nums[1]
     return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31)
   }
 
-  private fun wsOrigin(rawUrl: String): Pair<String, String>? {
-    val uri = runCatching { java.net.URI(rawUrl.trim()) }.getOrNull() ?: return null
-    val scheme = uri.scheme?.lowercase() ?: return null
-    if (scheme != "ws" && scheme != "wss") return null
-    if (!uri.userInfo.isNullOrEmpty()) return null
+  private fun lanOrigin(rawUrl: String): String? {
+    val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return null
+    if (!uri.scheme.equals("ws", ignoreCase = true) || uri.userInfo != null) return null
+    if (uri.rawQuery != null || uri.rawFragment != null || uri.rawPath !in listOf("", "/", "/sync")) return null
     val host = uri.host?.lowercase() ?: return null
-    val port = if (uri.port > 0) uri.port else if (scheme == "wss") 443 else 80
-    return host to "$scheme://$host:$port"
+    if (!isPrivateLanHost(host)) return null
+    val port = if (uri.port == -1) 80 else uri.port
+    if (port !in 1..65535) return null
+    return "ws://$host:$port"
   }
 
-  fun isAllowedRedirectUrl(
-    rawUrl: String,
-    expectedPeerHostUrl: String = "",
-    extraTrustedUrl: String = ""
-  ): Boolean {
-    val parsed = wsOrigin(rawUrl) ?: return false
-    if (expectedPeerHostUrl.isNotBlank()) {
-      val expected = wsOrigin(expectedPeerHostUrl) ?: return false
-      if (expected.second != parsed.second) return false
-    }
-    if (isPrivateLanHost(parsed.first)) return true
-    if (extraTrustedUrl.isNotBlank()) {
-      val trusted = wsOrigin(extraTrustedUrl)
-      if (trusted != null && trusted.second == parsed.second) return true
-    }
-    return false
+  fun isAllowedRedirectUrl(rawUrl: String, expectedPeerHostUrl: String = ""): Boolean {
+    val origin = lanOrigin(rawUrl) ?: return false
+    return expectedPeerHostUrl.isBlank() || lanOrigin(expectedPeerHostUrl) == origin
   }
 
   fun playModeWire(mode: PlayMode): String = when (mode) {
@@ -223,8 +209,8 @@ object SyncProtocol {
 
     target = when {
       target.startsWith("http://", ignoreCase = true) -> "ws://" + target.substring(7)
-      target.startsWith("https://", ignoreCase = true) -> "wss://" + target.substring(8)
-      target.startsWith("ws://", ignoreCase = true) || target.startsWith("wss://", ignoreCase = true) -> target
+      target.startsWith("ws://", ignoreCase = true) -> target
+      target.contains("://") -> return null
       else -> {
         val slash = target.indexOf('/')
         val hostPart = if (slash >= 0) target.substring(0, slash) else target
@@ -237,31 +223,23 @@ object SyncProtocol {
     val qPos = target.indexOf('?')
     if (qPos >= 0) {
       val base = target.substring(0, qPos)
-      val kept = mutableListOf<String>()
       target.substring(qPos + 1).split('&').forEach { part ->
         val eq = part.indexOf('=')
         val k = if (eq >= 0) part.substring(0, eq) else part
         val v = if (eq >= 0) runCatching { URLDecoder.decode(part.substring(eq + 1), "UTF-8") }.getOrDefault("") else ""
         if ((k == "token" || k == "room") && v.isNotBlank() && token.isEmpty()) {
           token = normalizeCode(v)
-        } else if (k != "token" && k != "room" && k != "role" && part.isNotEmpty()) {
-          kept.add(part)
         }
       }
-      target = if (kept.isEmpty()) base else "$base?${kept.joinToString("&")}"
+      target = base
     }
-    return SyncParsedTarget(target, token)
+    val origin = lanOrigin(target) ?: return null
+    return SyncParsedTarget("$origin/sync", token)
   }
 
-  fun buildConnectUrl(baseWsUrl: String, token: String, role: String = "client"): String {
-    val sep = if (baseWsUrl.contains('?')) '&' else '?'
+  fun buildConnectUrl(baseWsUrl: String, token: String): String {
     val clean = normalizeCode(token)
-    return if (clean.isNotEmpty()) {
-      val enc = URLEncoder.encode(clean, "UTF-8")
-      "$baseWsUrl${sep}token=$enc&room=$enc&role=$role"
-    } else {
-      "$baseWsUrl${sep}role=$role"
-    }
+    return if (clean.isEmpty()) baseWsUrl else "$baseWsUrl?token=" + URLEncoder.encode(clean, "UTF-8")
   }
 
   fun syncQueueStart(currentIndex: Int): Int = (currentIndex - 15).coerceAtLeast(0)
@@ -501,7 +479,7 @@ object SyncProtocol {
           val addr = ia.address
           if (addr is Inet4Address && !addr.isLoopbackAddress) {
             val ip = addr.hostAddress ?: continue
-            if (ip.startsWith("169.254.")) continue
+            if (!isPrivateLanHost(ip)) continue
             var score = virtualPenalty
             if (ip.startsWith("192.168.")) score += 30
             else if (ip.startsWith("10.")) score += 20
@@ -628,7 +606,6 @@ class AndroidSyncHost(
   private var beaconTask: ScheduledFuture<*>? = null
   @Volatile private var hostName = "Android 手机"
   @Volatile private var roomCode = SyncProtocol.generateCode()
-  @Volatile private var relayUrl = ""
   @Volatile private var allowLanQuick = false
   @Volatile private var lanIp = "127.0.0.1"
   @Volatile private var lanBroadcasts: List<String> = listOf("255.255.255.255")
@@ -642,14 +619,12 @@ class AndroidSyncHost(
   fun start(
     name: String,
     codeInput: String,
-    relayInput: String,
     allowLanQuickJoin: Boolean,
     preferredPort: Int = SYNC_DEFAULT_PORT
   ): SyncHostStartInfo {
     stop()
     hostName = name.ifBlank { "Android 手机" }.take(32)
     roomCode = SyncProtocol.normalizeCode(codeInput).ifEmpty { SyncProtocol.generateCode() }
-    relayUrl = relayInput.trim()
     allowLanQuick = allowLanQuickJoin
 
     val srv = runCatching {
@@ -674,14 +649,17 @@ class AndroidSyncHost(
     startBeacon()
 
     val hostUrl = "ws://$ip:$boundPort/sync"
-    val parsedRelay = relayUrl.takeIf { it.isNotEmpty() }?.let { SyncProtocol.parseTarget(it, roomCode) }
-    val shareLink = SyncProtocol.formatShareLink(parsedRelay?.wsUrl ?: hostUrl, roomCode, hostName)
-    return SyncHostStartInfo(hostName, hostUrl, relayUrl, roomCode, shareLink, boundPort)
+    val shareLink = SyncProtocol.formatShareLink(hostUrl, roomCode, hostName)
+    return SyncHostStartInfo(hostName, hostUrl, roomCode, shareLink, boundPort)
   }
 
   private fun acceptLoop(srv: ServerSocket) {
     while (running.get() && !srv.isClosed) {
       val sock = runCatching { srv.accept() }.getOrNull() ?: break
+      if (!SyncProtocol.isPrivateLanHost(sock.inetAddress.hostAddress.orEmpty())) {
+        sock.close()
+        continue
+      }
       ioPool.execute { handleSocket(sock) }
     }
   }
@@ -818,7 +796,7 @@ class AndroidSyncHost(
         if (parsed != null) {
           if (parsed.action == "followHost") {
             val nextUrl = parsed.hostUrl.orEmpty()
-            if (!SyncProtocol.isAllowedRedirectUrl(nextUrl, conn.peer.hostUrl, relayUrl)) {
+            if (!SyncProtocol.isAllowedRedirectUrl(nextUrl, conn.peer.hostUrl)) {
               return
             }
             val redir = JSONObject()
@@ -971,6 +949,7 @@ class AndroidSyncClient {
         while (!sock.isClosed) {
           val pkt = DatagramPacket(buf, buf.size)
           sock.receive(pkt)
+          if (!SyncProtocol.isPrivateLanHost(pkt.address.hostAddress.orEmpty())) continue
           val text = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
           val obj = runCatching { JSONObject(text) }.getOrNull() ?: continue
           if (obj.optString("magic", "") != SYNC_MAGIC) continue
@@ -981,7 +960,8 @@ class AndroidSyncClient {
           val hostId = obj.optString("hostId", "")
           if (hostId.isEmpty() || (selfHostId.isNotEmpty() && hostId == selfHostId)) continue
           val ip = obj.optString("ip", "").takeIf { it.isNotBlank() && it != "127.0.0.1" } ?: pkt.address.hostAddress ?: continue
-          val port = obj.optInt("port", SYNC_DEFAULT_PORT).takeIf { it > 0 } ?: SYNC_DEFAULT_PORT
+          if (!SyncProtocol.isPrivateLanHost(ip)) continue
+          val port = obj.optInt("port", SYNC_DEFAULT_PORT).takeIf { it in 1..65535 } ?: SYNC_DEFAULT_PORT
           val host = SyncDiscoveredHostDto(
             hostId = hostId,
             hostName = obj.optString("hostName", ip).ifBlank { ip },
@@ -1050,20 +1030,15 @@ class AndroidSyncClient {
 
   private fun openSocket() {
     if (intentionalClose.get() || activeUrl.isEmpty()) return
-    val fullUrl = SyncProtocol.buildConnectUrl(activeUrl, activeToken, "client")
+    val fullUrl = SyncProtocol.buildConnectUrl(activeUrl, activeToken)
     var sock: Socket? = null
     try {
       val uri = URI(fullUrl)
-      val tls = uri.scheme.equals("wss", ignoreCase = true)
       val host = uri.host ?: throw IllegalArgumentException("Missing host")
-      val port = if (uri.port > 0) uri.port else if (tls) 443 else 80
+      val port = if (uri.port > 0) uri.port else 80
       val path = (uri.rawPath?.ifEmpty { "/" } ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
 
-      sock = if (tls) {
-        SSLSocketFactory.getDefault().createSocket(host, port)
-      } else {
-        Socket().apply { connect(InetSocketAddress(host, port), 6000) }
-      }
+      sock = Socket().apply { connect(InetSocketAddress(host, port), 6000) }
       sock.tcpNoDelay = true
       activeSocket = sock
       val input = BufferedInputStream(sock.getInputStream())
@@ -1173,7 +1148,7 @@ class AndroidSyncClient {
       }
       "redirect" -> {
         val nextUrl = msg.optString("hostUrl", "")
-        if (nextUrl.isNotEmpty() && SyncProtocol.isAllowedRedirectUrl(nextUrl, extraTrustedUrl = activeUrl)) {
+        if (nextUrl.isNotEmpty() && SyncProtocol.isAllowedRedirectUrl(nextUrl)) {
           listener?.onRedirect(
             nextUrl,
             SyncProtocol.normalizeCode(msg.optString("quickToken", "")),

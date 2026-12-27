@@ -328,7 +328,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var syncHostUrl by mutableStateOf("")
   var syncHostRoomCode by mutableStateOf(SyncProtocol.generateCode())
   var syncHostShareLink by mutableStateOf("")
-  var syncHostRelayInput by mutableStateOf("")
   var syncHostAllowLanQuick by mutableStateOf(false)
   var syncPeers by mutableStateOf<List<SyncPeerDto>>(emptyList())
   var syncDiscovered by mutableStateOf<List<SyncDiscoveredHostDto>>(emptyList())
@@ -1451,7 +1450,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val label = account?.nickname?.let { "${it}的手机" } ?: (Build.MODEL ?: "Android 手机")
     viewModelScope.launch(Dispatchers.IO) {
       val info = runCatching {
-        syncHost.start(label, syncHostRoomCode, syncHostRelayInput, syncHostAllowLanQuick)
+        syncHost.start(label, syncHostRoomCode, syncHostAllowLanQuick)
       }.getOrNull()
       withContext(Dispatchers.Main) {
         if (info == null) {
@@ -1553,7 +1552,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   fun connectSync(initialCmd: SyncCommandDto? = null) {
     val raw = syncTargetInput.trim()
     if (raw.isEmpty()) {
-      syncError = "请输入局域网地址、中继地址或粘贴配对口令"
+      syncError = "请输入局域网地址或粘贴配对口令"
       return
     }
     syncError = ""
@@ -1613,7 +1612,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
       syncRole = if (syncHost.isRunning()) "host" else "off"
       syncActiveRemoteUrl = ""
       syncConnecting = false
-      syncError = "协同地址格式无效，请检查后重试"
+      syncError = "仅支持局域网直连，请检查地址或配对口令"
     }
   }
 

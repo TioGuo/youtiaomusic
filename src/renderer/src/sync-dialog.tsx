@@ -18,7 +18,7 @@ import {
   type SyncPlatform,
 } from '../../shared/sync'
 import { ModalDialog } from './modal-dialog'
-import { loadSavedRelayUrl, type SyncController } from './use-sync'
+import type { SyncController } from './use-sync'
 import { errorText } from './view-helpers'
 
 function platformLabel(platform?: SyncPlatform) {
@@ -34,7 +34,6 @@ export function SyncDialog({ sync, notify, close }: {
   close: () => void
 }) {
   const { status } = sync
-  const [relayUrl, setRelayUrl] = useState(loadSavedRelayUrl)
   const [roomCode, setRoomCode] = useState(() => status.roomCode || generateSyncRoomCode())
   const [allowLanQuickJoin, setAllowLanQuickJoin] = useState(status.allowLanQuickJoin)
   useEffect(() => {
@@ -95,7 +94,7 @@ export function SyncDialog({ sync, notify, close }: {
     setBusy(true)
     try {
       if (enable) {
-        const next = await sync.startHost({ roomCode, relayUrl, allowLanQuickJoin })
+        const next = await sync.startHost({ roomCode, allowLanQuickJoin })
         setRoomCode(next.roomCode)
       } else {
         await sync.stop(false)
@@ -109,13 +108,13 @@ export function SyncDialog({ sync, notify, close }: {
 
   async function onManualJoin() {
     if (!joinTarget.trim()) {
-      notify('请输入局域网地址、中继地址或粘贴配对口令')
+      notify('请输入局域网地址或粘贴配对口令')
       return
     }
     setBusy(true)
     try {
-      await sync.join({ target: joinTarget, roomCode: joinCode, listenTogether: false })
-      close()
+      const next = await sync.join({ target: joinTarget, roomCode: joinCode, listenTogether: false })
+      if (!next.error) close()
     } catch (reason) {
       notify(errorText(reason))
     } finally {
@@ -303,7 +302,7 @@ export function SyncDialog({ sync, notify, close }: {
         <section className="settings-group">
           <button type="button" className="sync-disclosure" aria-expanded={showAdvanced}
             onClick={() => setShowAdvanced(v => !v)}>
-            <span>二维码配对 / 5G 远程中继 / 发现设置</span>
+            <span>二维码配对 / 局域网设置</span>
             <ChevronDown size={15} className={showAdvanced ? 'is-open' : ''} />
           </button>
 
@@ -333,7 +332,7 @@ export function SyncDialog({ sync, notify, close }: {
                   onClick={() => {
                     const nextVal = !allowLanQuickJoin
                     setAllowLanQuickJoin(nextVal)
-                    if (status.localHostReady) void sync.startHost({ roomCode, relayUrl, allowLanQuickJoin: nextVal })
+                    if (status.localHostReady) void sync.startHost({ roomCode, allowLanQuickJoin: nextVal })
                   }}>
                   <span />
                 </button>
@@ -356,13 +355,7 @@ export function SyncDialog({ sync, notify, close }: {
               )}
 
               <label className="sync-field">
-                <span>自定义 5G 远程中继（可选）</span>
-                <input value={relayUrl} placeholder="wss://sync.example.com/relay"
-                  onChange={e => setRelayUrl(e.currentTarget.value)} />
-              </label>
-
-              <label className="sync-field">
-                <span>手动连接地址 / 配对口令</span>
+                <span>局域网地址 / 配对口令</span>
                 <input value={joinTarget} placeholder="192.168.1.x:41826 或粘贴 youtiaosync://..."
                   onChange={e => setJoinTarget(e.currentTarget.value)} />
               </label>

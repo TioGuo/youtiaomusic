@@ -776,7 +776,7 @@ internal fun SyncDeviceDialog(model: MusicModel, accent: Color, dockTint: Color)
             .clickable { showAdvanced = !showAdvanced }.padding(horizontal = 12.dp, vertical = 10.dp),
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text("二维码配对 / 5G 远程中继 / 发现设置", color = appColors().textMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+          Text("二维码配对 / 局域网设置", color = appColors().textMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
           Icon(if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = appColors().textMuted, modifier = Modifier.size(18.dp))
         }
 
@@ -827,7 +827,7 @@ internal fun SyncDeviceDialog(model: MusicModel, accent: Color, dockTint: Color)
               value = model.syncTargetInput,
               onValueChange = { model.syncTargetInput = it },
               singleLine = true,
-              label = { Text("手动地址 / wss://中继 / 粘贴口令", fontSize = 12.sp) },
+              label = { Text("局域网 IP:端口 / 粘贴口令", fontSize = 12.sp) },
               modifier = Modifier.fillMaxWidth()
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

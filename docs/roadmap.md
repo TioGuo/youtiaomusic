@@ -21,7 +21,7 @@
 
 ## v0.2.x 多端协同播放
 
-- [x] 全端（桌面端 / 鸿蒙 / Android / iOS）Spotify Connect 风格多端协同闭环：启动自动局域网待命与子网探测、WebSocket 握手互换主机地址（免疫单向 UDP 拦截）、播放栏/播放页一键呼出统一设备列表、点击任意设备秒切主设备并通过 `followHost` / `redirect` 自动同步所有已连设备跟随切换、支持音质与心动模式实时同步、多端「一起听（Cristian 时钟校准与漂移补偿）」、二维码配对与可选 5G 自定义中继（`scripts/sync-relay.mjs`）。
+- [x] 全端（桌面端 / 鸿蒙 / Android / iOS）Spotify Connect 风格多端协同闭环：启动自动局域网待命与子网探测、WebSocket 握手互换主机地址（免疫单向 UDP 拦截）、播放栏/播放页一键呼出统一设备列表、点击任意设备秒切主设备并通过 `followHost` / `redirect` 自动同步所有已连设备跟随切换、支持音质与心动模式实时同步、多端「一起听（Cristian 时钟校准与漂移补偿）」、二维码配对，仅支持局域网直连。
 
 ## 后续待办 · AutoMix 听感优化
 

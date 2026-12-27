@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import test from 'node:test'
 import { SyncManager } from '../src/main/sync-server.ts'
 import {
+  buildSyncConnectUrl,
   computeDriftAction,
   estimateRoomPositionMs,
   formatSyncShareLink,
@@ -64,18 +64,27 @@ test('sync helpers estimate live position, drift action, clock offset, and share
   assert.deepEqual(parseSyncTarget(link), {
     wsUrl: 'ws://192.168.1.9:41826/sync',
     token: '482913',
-    relay: false,
   })
   assert.deepEqual(parseSyncTarget('192.168.1.9', '123 456'), {
     wsUrl: 'ws://192.168.1.9:41826/sync',
     token: '123456',
-    relay: false,
   })
-  assert.deepEqual(parseSyncTarget('wss://relay.example.com/relay', '999888'), {
-    wsUrl: 'wss://relay.example.com/relay',
-    token: '999888',
-    relay: true,
-  })
+  const target = parseSyncTarget('ws://10.0.0.9:41826/sync?token=123456&role=host&other=value')
+  assert.deepEqual(target, { wsUrl: 'ws://10.0.0.9:41826/sync', token: '123456' })
+  assert.equal(buildSyncConnectUrl(target.wsUrl, target.token), 'ws://10.0.0.9:41826/sync?token=123456')
+})
+
+test('manual joins, pairing links and host transfers only accept LAN sync endpoints', () => {
+  for (const url of [
+    'ws://203.0.113.3:41826/sync', 'ws://172.32.0.1/sync', 'ws://192.168.1.1.example/sync',
+    'wss://example.com/relay', 'ws://10.0.0.1/relay', 'wss://192.168.1.2/sync',
+    'ws://user@192.168.1.2/sync', 'ws://10.0.0.2:0/sync', 'ws://10.0.0.1@outside.example/sync',
+  ]) {
+    assert.equal(parseSyncTarget(url), null, url)
+    assert.equal(parseSyncTarget(formatSyncShareLink(url, '123456', 'PC')), null, url)
+    assert.equal(isAllowedSyncRedirectUrl(url), false, url)
+  }
+  assert.equal(parseSyncTarget('203.0.113.1:41826'), null)
 })
 
 test('SyncManager host and client exchange room state, listenTogether mode, and commands over WebSocket', async () => {
@@ -97,6 +106,7 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
     assert.equal(started.roomCode, '654321')
     assert.equal(started.allowLanQuickJoin, false)
     assert.ok(started.shareQr.startsWith('data:image/png;base64,'))
+    assert.deepEqual(parseSyncTarget(started.shareLink), { wsUrl: started.localHostUrl, token: started.roomCode })
     const port = Number(new URL(started.hostUrl).port)
     assert.ok(port > 0)
 
@@ -140,6 +150,9 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
     assert.equal(hs.peers[0].name, 'Mate-80')
     assert.equal(hs.peers[0].listenTogether, true)
 
+    const rejected = client.joinRoom({ target: 'ws://203.0.113.1:41826/sync' })
+    assert.match(rejected.error, /局域网/)
+    assert.equal(rejected.hostUrl, cs.hostUrl)
     assert.equal(client.sendCommand({ action: 'seek', positionMs: 64_000 }), true)
     assert.equal(client.sendCommand({ action: 'next' }), true)
     assert.equal(client.sendCommand({ action: 'setLike', trackId: '42', liked: false, syncedToCloud: true }), true)
@@ -203,7 +216,7 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
   }
 })
 
-test('isAllowedSyncRedirectUrl enforces private LAN or trusted origins and peer matching', () => {
+test('isAllowedSyncRedirectUrl requires a LAN address and matches the expected peer', () => {
   assert.equal(isAllowedSyncRedirectUrl('ws://192.168.1.25:41826/sync'), true)
   assert.equal(isAllowedSyncRedirectUrl('ws://10.0.0.8:41826/sync'), true)
   assert.equal(isAllowedSyncRedirectUrl('ws://172.20.1.5:41826/sync'), true)
@@ -212,10 +225,6 @@ test('isAllowedSyncRedirectUrl enforces private LAN or trusted origins and peer 
   assert.equal(isAllowedSyncRedirectUrl('wss://attacker.example/sync'), false)
   assert.equal(isAllowedSyncRedirectUrl('http://192.168.1.25:41826/sync'), false)
   assert.equal(isAllowedSyncRedirectUrl('ws://user:pass@192.168.1.25:41826/sync'), false)
-  assert.equal(
-    isAllowedSyncRedirectUrl('wss://relay.example.com/relay', { trustedUrls: ['wss://relay.example.com/relay'] }),
-    true,
-  )
   assert.equal(
     isAllowedSyncRedirectUrl('ws://192.168.1.25:41826/sync', { expectedPeerHostUrl: 'ws://192.168.1.99:41826/sync' }),
     false,
@@ -275,60 +284,5 @@ test('SyncManager reassembles fragmented WebSocket frames and drops untrusted fo
     assert.equal(receivedCommands[0].positionMs, 12_345)
   } finally {
     host.dispose()
-  }
-})
-
-test('sync-relay blocks unauthorized host takeover while allowing legitimate hostSecret', async () => {
-  const port = 43000 + Math.floor(Math.random() * 5000)
-  const proc = spawn(process.execPath, ['scripts/sync-relay.mjs'], {
-    env: { ...process.env, PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('relay start timeout')), 5000)
-      proc.stdout.on('data', chunk => {
-        if (chunk.toString('utf8').includes('listening')) {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
-      proc.once('exit', code => {
-        clearTimeout(timer)
-        reject(new Error(`relay exited early: ${code}`))
-      })
-    })
-
-    const wsUpgrade = (path: string) =>
-      new Promise<{ status: number; socket: net.Socket }>((resolve, reject) => {
-        const s = net.createConnection({ host: '127.0.0.1', port })
-        s.once('connect', () => {
-          s.write(
-            `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
-          )
-        })
-        s.once('data', chunk => {
-          const line = chunk.toString('utf8').split('\r\n')[0] || ''
-          const status = Number(line.split(' ')[1] || 0)
-          resolve({ status, socket: s })
-        })
-        s.once('error', reject)
-      })
-
-    const host1 = await wsUpgrade('/relay?room=987654&role=host&hostSecret=secretA')
-    assert.equal(host1.status, 101)
-
-    // Hijacker with wrong/missing secret must be rejected with 403
-    const hijack = await wsUpgrade('/relay?room=987654&role=host&hostSecret=wrong')
-    assert.equal(hijack.status, 403)
-    hijack.socket.destroy()
-
-    // Legitimate host with matching secret can reclaim
-    const hostReconnect = await wsUpgrade('/relay?room=987654&role=host&hostSecret=secretA')
-    assert.equal(hostReconnect.status, 101)
-    hostReconnect.socket.destroy()
-    host1.socket.destroy()
-  } finally {
-    proc.kill()
   }
 })

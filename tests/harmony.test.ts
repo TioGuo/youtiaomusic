@@ -26,12 +26,24 @@ test('Harmony diagnostics bound the history and keep error details private in Hi
 })
 
 const syncSource = arkSource('SyncClient')
-const HarmonySyncHost = Function('util', 'diagnostics',
+const lan = Function(stripTypeScriptTypes(syncSource) +
+  '\nreturn { isPrivateLanHost, parseSyncTargetUrl, isAllowedSyncRedirectUrl, buildSyncWsUrl }')()
+const HarmonySyncHost = Function('util', 'diagnostics', 'isPrivateLanHost',
   stripTypeScriptTypes(arkSource('SyncHost')) + '\nreturn HarmonySyncHost')({
     TextEncoder: class { encodeInto(text: string) { return Buffer.from(text) } },
     TextDecoder: { create: () => ({ decodeToString: (data: Uint8Array) => Buffer.from(data).toString() }) },
     Base64Helper: class { encodeToStringSync(data: Uint8Array) { return Buffer.from(data).toString('base64') } },
-  }, { record() {} })
+  }, { record() {} }, lan.isPrivateLanHost)
+
+test('Harmony accepts LAN pairing and rejects external hosts and obsolete links', () => {
+  const target = lan.parseSyncTargetUrl('192.168.1.5', '123456')
+  assert.equal(lan.buildSyncWsUrl(target.wsUrl, target.token), 'ws://192.168.1.5:41826/sync?token=123456')
+  for (const url of ['ws://203.0.113.8/sync', 'wss://example.org/sync', 'ws://10.0.0.1/relay']) {
+    assert.equal(lan.parseSyncTargetUrl(url, ''), null)
+    assert.equal(lan.parseSyncTargetUrl('youtiaosync://join?url=' + encodeURIComponent(url), ''), null)
+    assert.equal(lan.isAllowedSyncRedirectUrl(url), false)
+  }
+})
 
 test('Harmony host removes disconnected peers once, even when close follows a send failure', async () => {
   for (const reason of ['closeFrame', 'sendFailure', 'error']) {
@@ -41,7 +53,7 @@ test('Harmony host removes disconnected peers once, even when close follows a se
     host.callbacks = { onPeersChange: (peers: unknown[]) => counts.push(peers.length) }
     const conn = Object.assign(new EventEmitter(), { clientId: 1, send: async () => {}, close: async () => {} })
     host.handleIncomingTcp(conn)
-    conn.emit('message', { message: Buffer.from('GET /sync HTTP/1.1\r\nSec-WebSocket-Key: test\r\n\r\n') })
+    conn.emit('message', { remoteInfo: { address: '192.168.1.5' }, message: Buffer.from('GET /sync HTTP/1.1\r\nSec-WebSocket-Key: test\r\n\r\n') })
     await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(counts, [1])
     if (reason === 'closeFrame') conn.emit('message', { message: Uint8Array.of(0x88, 0) })

@@ -32,6 +32,18 @@ class SyncEngineTest {
   }
 
   @Test
+  fun onlyLanTargetsCanJoinOrTakeOverPlayback() {
+    for (url in listOf("ws://203.0.113.1/sync", "ws://example.org/sync", "ws://10.0.0.1/relay",
+      "wss://192.168.1.2/sync", "ws://user@192.168.1.2/sync", "ws://10.0.0.1:65536/sync")) {
+      assertEquals(null, SyncProtocol.parseTarget(url))
+      assertEquals(null, SyncProtocol.parseTarget(SyncProtocol.formatShareLink(url, "123456", "PC")))
+      assertTrue(!SyncProtocol.isAllowedRedirectUrl(url))
+    }
+    val target = SyncProtocol.parseTarget("10.1.2.3:41826", "123456")!!
+    assertEquals("ws://10.1.2.3:41826/sync?token=123456", SyncProtocol.buildConnectUrl(target.wsUrl, target.token))
+  }
+
+  @Test
   fun parseAndFormatShareLinksAndEstimatePosition() {
     val link = SyncProtocol.formatShareLink("ws://192.168.1.9:41826/sync", "482913", "Studio-PC")
     val parsed = SyncProtocol.parseTarget(link)
@@ -73,7 +85,7 @@ class SyncEngineTest {
     )
     val client = AndroidSyncClient()
     try {
-      val info = host.start("Android-Host", "654321", "", true, preferredPort = 0)
+      val info = host.start("Android-Host", "654321", true, preferredPort = 0)
       assertTrue(info.port > 0)
       val stateLatch = CountDownLatch(1)
       val lastState = AtomicReference<SyncRoomStateDto?>()

@@ -11,6 +11,7 @@ import {
   formatSyncShareLink,
   generateSyncRoomCode,
   isAllowedSyncRedirectUrl,
+  isPrivateLanHost,
   normalizeSyncRoomCode,
   parseSyncTarget,
   SYNC_DEFAULT_PORT,
@@ -206,7 +207,7 @@ function pickLanIpv4(): { ip: string; broadcasts: string[] } {
     for (const entry of entries) {
       if (entry.family !== 'IPv4' || entry.internal) continue
       const ip = entry.address
-      if (ip.startsWith('169.254.') || ip.startsWith('198.18.')) continue
+      if (!isPrivateLanHost(ip)) continue
       let score = virtualPenalty
       if (ip.startsWith('192.168.')) score += 30
       else if (ip.startsWith('10.')) score += 20
@@ -226,7 +227,6 @@ function pickLanIpv4(): { ip: string; broadcasts: string[] } {
 
 export class SyncManager {
   private readonly hostId = randomBytes(6).toString('hex')
-  private readonly relayHostSecret = randomBytes(16).toString('hex')
   private readonly onStatus: (status: SyncStatus) => void
   private readonly onCommand: (cmd: SyncCommand, fromPeer: SyncPeer) => void
   private status: SyncStatus = emptySyncStatus()
@@ -239,8 +239,6 @@ export class SyncManager {
   private discoverySocket: dgram.Socket | null = null
   private discoveryPruneTimer: NodeJS.Timeout | null = null
   private discovered = new Map<string, SyncDiscoveredHost>()
-  private relayWs: WebSocket | null = null
-  private relayReconnectTimer: NodeJS.Timeout | null = null
   private clientWs: WebSocket | null = null
   private clientPingTimer: NodeJS.Timeout | null = null
   private clientReconnectTimer: NodeJS.Timeout | null = null
@@ -249,14 +247,12 @@ export class SyncManager {
   private localHostInfo: {
     hostName: string
     hostUrl: string
-    relayUrl: string
     roomCode: string
     shareLink: string
     shareQr: string
     allowLanQuickJoin: boolean
   } | null = null
   private hasClockSample = false
-  private relayPeers = new Map<string, SyncPeer>()
 
   constructor(
     onStatus: (status: SyncStatus) => void,
@@ -276,10 +272,9 @@ export class SyncManager {
 
   private emitStatus() {
     const lanPeers = Array.from(this.clients.values()).map(c => c.peer)
-    const relayPeerList = Array.from(this.relayPeers.values())
     this.status = {
       ...this.status,
-      peers: this.status.role === 'host' ? [...lanPeers, ...relayPeerList] : this.status.peers,
+      peers: this.status.role === 'host' ? lanPeers : this.status.peers,
       discovered: Array.from(this.discovered.values())
         .filter(h => h.hostId !== this.hostId)
         .sort((a, b) => b.lastSeenMs - a.lastSeenMs),
@@ -310,6 +305,7 @@ export class SyncManager {
         if (this.discoverySocket === sock) this.discoverySocket = null
       })
       sock.on('message', (msg, rinfo) => {
+        if (!isPrivateLanHost(rinfo.address)) return
         try {
           const data = JSON.parse(msg.toString('utf8')) as Record<string, unknown>
           if (data.magic !== SYNC_MAGIC) return
@@ -321,6 +317,7 @@ export class SyncManager {
           if (!hostId || hostId === this.hostId) return
           const hostPort = typeof data.port === 'number' && data.port > 0 ? data.port : SYNC_DEFAULT_PORT
           const hostIp = typeof data.ip === 'string' && data.ip && data.ip !== '127.0.0.1' ? data.ip : rinfo.address
+          if (!isPrivateLanHost(hostIp) || !Number.isInteger(hostPort) || hostPort > 65535) return
           const hostName = typeof data.hostName === 'string' && data.hostName ? data.hostName : hostIp
           const platform: SyncPlatform =
             data.platform === 'harmony' || data.platform === 'android' || data.platform === 'ios' || data.platform === 'desktop'
@@ -378,7 +375,6 @@ export class SyncManager {
     this.stopHostOnly()
     const hostName = (options.hostName || os.hostname() || '桌面端').slice(0, 32)
     const roomCode = normalizeSyncRoomCode(options.roomCode || '') || generateSyncRoomCode()
-    const relayUrl = (options.relayUrl || '').trim()
     const allowLanQuickJoin = options.allowLanQuickJoin === true
     const requestedPort = options.port ?? SYNC_DEFAULT_PORT
 
@@ -387,6 +383,9 @@ export class SyncManager {
       res.end(JSON.stringify({ service: 'youtiaomusic-sync', hostName }))
     })
 
+    server.on('connection', socket => {
+      if (!isPrivateLanHost(socket.remoteAddress ?? '')) socket.destroy()
+    })
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       this.handleUpgrade(req, socket, head, roomCode)
     })
@@ -414,13 +413,11 @@ export class SyncManager {
     this.server = server
     const lan = pickLanIpv4()
     const hostUrl = `ws://${lan.ip}:${boundPort}/sync`
-    const shareBase = relayUrl ? (parseSyncTarget(relayUrl, roomCode)?.wsUrl ?? hostUrl) : hostUrl
-    const shareLink = formatSyncShareLink(shareBase, roomCode, hostName)
+    const shareLink = formatSyncShareLink(hostUrl, roomCode, hostName)
     const shareQr = await buildQrDataUrl(shareLink)
     this.localHostInfo = {
       hostName,
       hostUrl,
-      relayUrl,
       roomCode,
       shareLink,
       shareQr,
@@ -436,7 +433,6 @@ export class SyncManager {
         hostUrl,
         localHostUrl: hostUrl,
         localHostId: this.hostId,
-        relayUrl,
         roomCode,
         shareLink,
         shareQr,
@@ -455,9 +451,6 @@ export class SyncManager {
       }
     }
     this.startBeacon(lan.ip, boundPort, hostName, lan.broadcasts, allowLanQuickJoin ? roomCode : '')
-    if (relayUrl) {
-      this.connectHostRelay(relayUrl, roomCode, hostName)
-    }
     this.emitStatus()
     return this.getStatus()
   }
@@ -582,12 +575,10 @@ export class SyncManager {
     } else if (type === 'cmd' && typeof msg.action === 'string') {
       const cmd = msg as unknown as SyncCommand
       if (cmd.action === 'followHost') {
-        const trustedUrls = this.localHostInfo?.relayUrl ? [this.localHostInfo.relayUrl] : []
         if (
           typeof cmd.hostUrl !== 'string'
           || !isAllowedSyncRedirectUrl(cmd.hostUrl, {
             expectedPeerHostUrl: client.peer.hostUrl,
-            trustedUrls,
           })
         ) {
           return
@@ -618,10 +609,9 @@ export class SyncManager {
   private broadcastPeers() {
     const payload = JSON.stringify({
       type: 'peers',
-      peers: [...Array.from(this.clients.values()).map(c => c.peer), ...Array.from(this.relayPeers.values())],
+      peers: Array.from(this.clients.values()).map(c => c.peer),
     })
     for (const client of this.clients.values()) sendWsText(client, payload)
-    this.sendViaRelay(payload)
   }
 
   private startBeacon(ip: string, port: number, hostName: string, broadcasts: string[], quickToken: string) {
@@ -657,91 +647,6 @@ export class SyncManager {
     }
   }
 
-  private connectHostRelay(relayUrl: string, roomCode: string, hostName: string) {
-    const parsed = parseSyncTarget(relayUrl, roomCode)
-    if (!parsed) return
-    const url = buildSyncConnectUrl(parsed.wsUrl, roomCode, 'host', this.relayHostSecret)
-    try {
-      const ws = new WebSocket(url)
-      this.relayWs = ws
-      ws.addEventListener('open', () => {
-        ws.send(JSON.stringify({ type: 'hostHello', hostId: this.hostId, hostName, serverNowMs: Date.now() }))
-        if (this.hostState) {
-          ws.send(JSON.stringify({ type: 'state', serverNowMs: Date.now(), state: this.hostState }))
-        }
-      })
-      ws.addEventListener('message', event => {
-        const raw = typeof event.data === 'string' ? event.data : ''
-        if (!raw) return
-        try {
-          const msg = JSON.parse(raw) as Record<string, unknown>
-          if (msg.type === 'hello') {
-            const pid = typeof msg.clientId === 'string' ? msg.clientId : 'relay-peer'
-            const platform: SyncPlatform = msg.platform === 'desktop' || msg.platform === 'android' || msg.platform === 'ios' ? msg.platform : 'harmony'
-            this.relayPeers.set(pid, {
-              id: pid,
-              name: typeof msg.name === 'string' ? msg.name : '远程设备',
-              platform,
-              listenTogether: msg.listenTogether === true,
-              rttMs: 0,
-            })
-            this.sendViaRelay(JSON.stringify({
-              type: 'welcome',
-              hostId: this.hostId,
-              hostName: this.status.hostName,
-              serverNowMs: Date.now(),
-              state: this.hostState,
-              peers: [...Array.from(this.clients.values()).map(c => c.peer), ...Array.from(this.relayPeers.values())],
-            }))
-            this.emitStatus()
-          } else if (msg.type === 'peerLeft' && typeof msg.clientId === 'string') {
-            if (this.relayPeers.delete(msg.clientId)) this.emitStatus()
-          } else if (msg.type === 'ping') {
-            this.sendViaRelay(JSON.stringify({ type: 'pong', clientSentMs: msg.clientSentMs, serverNowMs: Date.now() }))
-          } else if (msg.type === 'cmd' && typeof msg.action === 'string') {
-            const peer: SyncPeer = { id: 'relay', name: '远程设备', platform: 'harmony', listenTogether: false, rttMs: 0 }
-            const cmd = msg as unknown as SyncCommand
-            if (cmd.action === 'followHost') {
-              const trustedUrls = this.localHostInfo?.relayUrl ? [this.localHostInfo.relayUrl] : []
-              if (typeof cmd.hostUrl !== 'string' || !isAllowedSyncRedirectUrl(cmd.hostUrl, { trustedUrls })) {
-                return
-              }
-            }
-            if (
-              this.status.role === 'client' &&
-              (cmd.action === 'becomeHost' || cmd.action === 'playTracks' || cmd.action === 'play' || cmd.action === 'playIndex')
-            ) {
-              this.stopClientOnly()
-              this.emitStatus()
-            }
-            this.onCommand(cmd, peer)
-          }
-        } catch (err) {
-          diagnostics.record('sync', 'relay message parse failed', err)
-        }
-      })
-      ws.addEventListener('close', () => {
-        if (this.relayWs !== ws) return
-        this.relayWs = null
-        this.relayPeers.clear()
-        if (this.status.role === 'host' && this.status.relayUrl) {
-          this.relayReconnectTimer = setTimeout(() => {
-            if (this.status.role === 'host') this.connectHostRelay(relayUrl, roomCode, hostName)
-          }, 4000)
-        }
-      })
-      ws.addEventListener('error', () => { /* handled by close */ })
-    } catch (err) {
-      diagnostics.record('sync', 'host relay connect failed', err)
-    }
-  }
-
-  private sendViaRelay(text: string) {
-    if (this.relayWs && this.relayWs.readyState === WebSocket.OPEN) {
-      try { this.relayWs.send(text) } catch { /* ignore */ }
-    }
-  }
-
   publishHostState(state: SyncRoomState) {
     this.hostState = {
       ...state,
@@ -755,17 +660,16 @@ export class SyncManager {
       state: this.hostState,
     })
     for (const client of this.clients.values()) sendWsText(client, payload)
-    this.sendViaRelay(payload)
   }
 
   joinRoom(options: SyncJoinOptions): SyncStatus {
-    this.stopClientOnly()
     const parsed = parseSyncTarget(options.target, options.roomCode || '')
     if (!parsed) {
       this.status = { ...this.status, error: '协同地址格式无效，请输入局域网 IP 或配对口令' }
       this.emitStatus()
       return this.getStatus()
     }
+    this.stopClientOnly()
     const clientName = (options.clientName || os.hostname() || '桌面端').slice(0, 32)
     this.clientJoinOpts = {
       wsUrl: parsed.wsUrl,
@@ -813,7 +717,7 @@ export class SyncManager {
   private openClientSocket() {
     const opts = this.clientJoinOpts
     if (!opts || this.status.role !== 'client') return
-    const connectUrl = buildSyncConnectUrl(opts.wsUrl, opts.token, 'client')
+    const connectUrl = buildSyncConnectUrl(opts.wsUrl, opts.token)
     let ws: WebSocket
     try {
       ws = new WebSocket(connectUrl)
@@ -880,7 +784,7 @@ export class SyncManager {
           const nextToken = typeof msg.quickToken === 'string' ? normalizeSyncRoomCode(msg.quickToken) : ''
           if (
             nextUrl !== this.localHostInfo?.hostUrl
-            && isAllowedSyncRedirectUrl(nextUrl, { trustedUrls: [opts.wsUrl] })
+            && isAllowedSyncRedirectUrl(nextUrl)
           ) {
             this.joinRoom({
               target: nextUrl,
@@ -980,7 +884,6 @@ export class SyncManager {
         hostUrl: hostMeta.hostUrl,
         localHostUrl: hostMeta.hostUrl,
         localHostId: this.hostId,
-        relayUrl: hostMeta.relayUrl,
         roomCode: hostMeta.roomCode,
         shareLink: hostMeta.shareLink,
         shareQr: hostMeta.shareQr,
@@ -996,9 +899,6 @@ export class SyncManager {
     if (this.beaconTimer) { clearInterval(this.beaconTimer); this.beaconTimer = null }
     this.sendBeaconFn = null
     if (this.beaconSocket) { try { this.beaconSocket.close() } catch { /* ignore */ } this.beaconSocket = null }
-    if (this.relayReconnectTimer) { clearTimeout(this.relayReconnectTimer); this.relayReconnectTimer = null }
-    if (this.relayWs) { try { this.relayWs.close() } catch { /* ignore */ } this.relayWs = null }
-    this.relayPeers.clear()
     for (const client of this.clients.values()) closeWsClient(client, 1000)
     this.clients.clear()
     if (this.server) {

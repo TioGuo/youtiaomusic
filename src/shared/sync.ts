@@ -105,7 +105,6 @@ export interface SyncStatus {
   hostUrl: string
   localHostUrl: string
   localHostId: string
-  relayUrl: string
   roomCode: string
   shareLink: string
   shareQr: string
@@ -123,7 +122,6 @@ export interface SyncHostStartOptions {
   hostName?: string
   port?: number
   roomCode?: string
-  relayUrl?: string
   allowLanQuickJoin?: boolean
 }
 
@@ -196,7 +194,7 @@ export function isPrivateLanHost(hostname: string): boolean {
 
 export function isAllowedSyncRedirectUrl(
   rawUrl: string,
-  options?: { expectedPeerHostUrl?: string; trustedUrls?: string[] },
+  options?: { expectedPeerHostUrl?: string },
 ): boolean {
   let parsed: URL
   try {
@@ -204,9 +202,9 @@ export function isAllowedSyncRedirectUrl(
   } catch {
     return false
   }
-  if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return false
-  if (parsed.username || parsed.password) return false
-  if (!parsed.hostname) return false
+  if (parsed.protocol !== 'ws:' || !isPrivateLanHost(parsed.hostname)) return false
+  if (parsed.username || parsed.password || parsed.hash || parsed.search || parsed.port === '0') return false
+  if (parsed.pathname !== '/sync' && parsed.pathname !== '/') return false
 
   const expectedPeer = options?.expectedPeerHostUrl?.trim()
   if (expectedPeer) {
@@ -218,15 +216,7 @@ export function isAllowedSyncRedirectUrl(
     }
   }
 
-  if (isPrivateLanHost(parsed.hostname)) return true
-  for (const trusted of options?.trustedUrls ?? []) {
-    if (!trusted) continue
-    try {
-      const trustedParsed = new URL(trusted)
-      if (trustedParsed.origin === parsed.origin) return true
-    } catch { /* ignore invalid trusted url */ }
-  }
-  return false
+  return true
 }
 
 export function estimateRoomPositionMs(
@@ -285,7 +275,7 @@ export function formatSyncShareLink(wsUrl: string, token: string, hostName: stri
 export function parseSyncTarget(
   rawInput: string,
   fallbackToken = '',
-): { wsUrl: string; token: string; relay: boolean } | null {
+): { wsUrl: string; token: string } | null {
   const trimmed = rawInput.trim()
   if (!trimmed) return null
   let token = normalizeSyncRoomCode(fallbackToken)
@@ -304,54 +294,32 @@ export function parseSyncTarget(
     }
   }
 
-  if (!/^wss?:\/\//i.test(urlStr)) {
-    if (/^https?:\/\//i.test(urlStr)) {
-      urlStr = urlStr.replace(/^http/i, 'ws')
-    } else {
-      const hasPort = /:\d+(?:\/|$)/.test(urlStr)
-      const hasPath = urlStr.includes('/')
-      if (!hasPort && !hasPath) {
-        urlStr = `ws://${urlStr}:${SYNC_DEFAULT_PORT}/sync`
-      } else if (!hasPath) {
-        urlStr = `ws://${urlStr}/sync`
-      } else {
-        urlStr = `ws://${urlStr}`
-      }
-    }
+  if (/^http:\/\//i.test(urlStr)) urlStr = urlStr.replace(/^http/i, 'ws')
+  if (!/^ws:\/\//i.test(urlStr)) {
+    if (urlStr.includes('://')) return null
+    const [host] = urlStr.split(/[/?#]/)
+    const port = host.includes(':') ? '' : ':' + SYNC_DEFAULT_PORT
+    urlStr = 'ws://' + host + port + urlStr.slice(host.length)
   }
 
   try {
     const parsed = new URL(urlStr)
-    if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return null
     const existingToken = normalizeSyncRoomCode(parsed.searchParams.get('token') ?? parsed.searchParams.get('room') ?? '')
     if (existingToken && !token) token = existingToken
-    parsed.searchParams.delete('token')
-    parsed.searchParams.delete('room')
-    parsed.searchParams.delete('role')
-    const relay = parsed.protocol === 'wss:' || parsed.pathname.includes('relay')
-    return { wsUrl: parsed.toString(), token, relay }
+    parsed.search = ''
+    if (!isAllowedSyncRedirectUrl(parsed.href)) return null
+    parsed.pathname = '/sync'
+    return { wsUrl: parsed.href, token }
   } catch {
     return null
   }
 }
 
-export function buildSyncConnectUrl(
-  baseWsUrl: string,
-  token: string,
-  role: 'host' | 'client' = 'client',
-  hostSecret?: string,
-): string {
+export function buildSyncConnectUrl(baseWsUrl: string, token: string): string {
   const parsed = new URL(baseWsUrl)
   const cleanToken = normalizeSyncRoomCode(token)
-  if (cleanToken) {
-    parsed.searchParams.set('token', cleanToken)
-    parsed.searchParams.set('room', cleanToken)
-  }
-  parsed.searchParams.set('role', role)
-  if (role === 'host' && hostSecret) {
-    parsed.searchParams.set('hostSecret', hostSecret)
-  }
-  return parsed.toString()
+  if (cleanToken) parsed.searchParams.set('token', cleanToken)
+  return parsed.href
 }
 
 export function emptySyncStatus(): SyncStatus {
@@ -364,7 +332,6 @@ export function emptySyncStatus(): SyncStatus {
     hostUrl: '',
     localHostUrl: '',
     localHostId: '',
-    relayUrl: '',
     roomCode: '',
     shareLink: '',
     shareQr: '',

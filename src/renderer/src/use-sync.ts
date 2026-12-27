@@ -20,7 +20,6 @@ import {
 import type { Player } from './player'
 import { queueOrder, queueSections, type PlaybackMode, type Queue } from './player-logic'
 
-const RELAY_STORAGE_KEY = 'youtiao-sync-relay-url'
 
 function readPlayerPosMs(p: Player): number {
   const lyricMs = p.readLyricTime()
@@ -56,22 +55,6 @@ function syncToTrack(track: SyncTrack): Track {
     cover: track.cover,
     durationMs: track.durationMs,
   }
-}
-
-export function loadSavedRelayUrl(): string {
-  try {
-    return localStorage.getItem(RELAY_STORAGE_KEY) || ''
-  } catch {
-    return ''
-  }
-}
-
-function saveRelayUrl(url: string) {
-  try {
-    const clean = url.trim()
-    if (clean) localStorage.setItem(RELAY_STORAGE_KEY, clean)
-    else localStorage.removeItem(RELAY_STORAGE_KEY)
-  } catch { /* ignore */ }
 }
 
 export interface SyncLikeBridge {
@@ -412,7 +395,6 @@ export function useSync(player: Player, notify: (message: string) => void, likes
   }, [status.role, status.connected, status.listenTogether, status.remoteState, status.clockOffsetMs, player.selected?.id, player.duration, player.status])
 
   const startHost = useCallback(async (options?: SyncHostStartOptions) => {
-    if (options?.relayUrl !== undefined) saveRelayUrl(options.relayUrl)
     const next = await window.music.syncStartHost(options)
     setStatus(next)
     void window.music.syncPublishState(buildHostSnapshot()).catch(() => {})
