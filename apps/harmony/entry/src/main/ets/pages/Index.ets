@@ -395,6 +395,7 @@ struct Index {
       this.autoMix = prefs.autoMix
       this.fadeSeconds = prefs.fadeSeconds
       this.themeMode = prefs.themeMode
+      this.syncHostAllowLanQuick = prefs.syncAllowLanQuick
       this.syncSystemBarTheme()
       this.recentTracks = prefs.recentTracks
       this.likedSongs = prefs.localLikedSongs
@@ -3984,6 +3985,7 @@ struct Index {
           },
           onToggleLanQuick: (enabled: boolean) => {
             this.syncHostAllowLanQuick = enabled
+            this.store.saveBool('syncAllowLanQuick', enabled).catch(() => {})
             if (this.syncLocalHostReady) this.startSyncHost(true).catch(() => {})
           },
           onRelayChange: (val: string) => { this.syncHostRelayInput = val },

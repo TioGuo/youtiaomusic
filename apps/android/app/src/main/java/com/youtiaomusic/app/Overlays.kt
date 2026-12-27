@@ -795,10 +795,7 @@ internal fun SyncDeviceDialog(model: MusicModel, accent: Color, dockTint: Color)
               }
               Switch(
                 checked = model.syncHostAllowLanQuick,
-                onCheckedChange = {
-                  model.syncHostAllowLanQuick = it
-                  if (model.syncLocalHostReady) model.startSyncHost(true)
-                }
+                onCheckedChange = { model.setSyncAllowLanQuick(it) }
               )
             }
             if (model.syncLocalHostReady && qrImage != null) {

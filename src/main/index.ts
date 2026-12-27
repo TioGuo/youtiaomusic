@@ -24,6 +24,7 @@ const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : und
 let isQuitting = false
 let tray: Tray | null = null
 let backgroundPlayback = true
+let allowLanQuickJoin = false
 
 function desktopPrefsPath() {
   return join(app.getPath('userData'), 'desktop-prefs.json')
@@ -33,16 +34,22 @@ function loadDesktopPrefs() {
   try {
     const file = desktopPrefsPath()
     if (!existsSync(file)) return
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { backgroundPlayback?: unknown }
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
+      backgroundPlayback?: unknown
+      allowLanQuickJoin?: unknown
+    }
     if (typeof parsed.backgroundPlayback === 'boolean') {
       backgroundPlayback = parsed.backgroundPlayback
+    }
+    if (typeof parsed.allowLanQuickJoin === 'boolean') {
+      allowLanQuickJoin = parsed.allowLanQuickJoin
     }
   } catch { /* ignore */ }
 }
 
 function saveDesktopPrefs() {
   try {
-    writeFileSync(desktopPrefsPath(), JSON.stringify({ backgroundPlayback }), 'utf8')
+    writeFileSync(desktopPrefsPath(), JSON.stringify({ backgroundPlayback, allowLanQuickJoin }), 'utf8')
   } catch { /* ignore */ }
 }
 
@@ -489,7 +496,11 @@ const endpoints: MusicApi = {
     return syncManager.getStatus()
   },
   async syncStartHost(options) {
-    return syncManager.startHost(options)
+    if (typeof options?.allowLanQuickJoin === 'boolean') {
+      allowLanQuickJoin = options.allowLanQuickJoin
+      saveDesktopPrefs()
+    }
+    return syncManager.startHost({ ...options, allowLanQuickJoin })
   },
   async syncJoin(options) {
     return syncManager.joinRoom(options)
@@ -658,7 +669,7 @@ if (!app.requestSingleInstanceLock()) {
     openWindow()
     if (backgroundPlayback) void ensureTray()
     syncManager.startDiscovery()
-    void syncManager.startHost({ allowLanQuickJoin: false }).catch(() => {})
+    void syncManager.startHost({ allowLanQuickJoin }).catch(() => {})
     // 错开首屏会话校验与推荐请求，避免冷启动大索引下载挤占代理连接。
     setTimeout(() => void community.refresh(lyricFiles), 5_000).unref()
     app.on('activate', () => {

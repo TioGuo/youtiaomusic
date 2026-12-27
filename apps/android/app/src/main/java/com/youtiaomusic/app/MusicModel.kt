@@ -328,6 +328,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     showRomanization = prefs.showRomanization
     fadeSeconds = prefs.fadeSeconds
     themeMode = prefs.themeMode
+    syncHostAllowLanQuick = prefs.syncAllowLanQuick
     recentTracks = prefs.recentTracks
     likedSongs = prefs.localLikedSongs
     likedIds = prefs.localLikedSongs.map { it.id }.toSet()
@@ -1388,6 +1389,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
         }
       }
     }
+  }
+
+  fun setSyncAllowLanQuick(enabled: Boolean) {
+    syncHostAllowLanQuick = enabled
+    store.saveSyncAllowLanQuick(enabled)
+    if (syncLocalHostReady) startSyncHost(true)
   }
 
   fun startSyncHost(silent: Boolean = false) {

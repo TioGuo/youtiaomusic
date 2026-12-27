@@ -30,7 +30,8 @@ data class UserPrefs(
   val lastQueue: List<Song> = emptyList(),
   val lastQueueIndex: Int = -1,
   val fadeSeconds: Int = 2,
-  val themeMode: String = "system"
+  val themeMode: String = "system",
+  val syncAllowLanQuick: Boolean = false
 )
 
 class LocalStore(private val context: Context) {
@@ -104,7 +105,8 @@ class LocalStore(private val context: Context) {
     val themeMode = prefs.getString("themeMode", "system").orEmpty().let {
       if (it == "light" || it == "dark" || it == "system") it else "system"
     }
-    return UserPrefs(cookie, playQuality, downloadQuality, lyricSource, showTranslation, showRomanization, recent, liked, downloads, lastQueue, lastIdx, fadeSec, themeMode)
+    val syncAllowLanQuick = prefs.getBoolean("syncAllowLanQuick", false)
+    return UserPrefs(cookie, playQuality, downloadQuality, lyricSource, showTranslation, showRomanization, recent, liked, downloads, lastQueue, lastIdx, fadeSec, themeMode, syncAllowLanQuick)
   }
 
   fun saveCookie(value: String) {
@@ -116,6 +118,7 @@ class LocalStore(private val context: Context) {
     prefs.edit().putString("cookie_enc", encrypted).remove("cookie").apply()
   }
   fun savePlayQuality(q: AudioQuality) { prefs.edit().putString("playQuality", q.apiLevel).apply() }
+  fun saveSyncAllowLanQuick(enabled: Boolean) { prefs.edit().putBoolean("syncAllowLanQuick", enabled).apply() }
   fun saveDownloadQuality(q: AudioQuality) { prefs.edit().putString("downloadQuality", q.apiLevel).apply() }
   fun saveLyricSource(s: LyricSourcePref) { prefs.edit().putString("lyricSource", s.key).apply() }
   fun saveShowTranslation(v: Boolean) { prefs.edit().putBoolean("showTranslation", v).apply() }

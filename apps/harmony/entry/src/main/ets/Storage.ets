@@ -30,6 +30,7 @@ export interface UserPrefs {
   autoMix: boolean
   fadeSeconds: number
   themeMode: ThemeMode
+  syncAllowLanQuick: boolean
 }
 
 const PREFS_NAME = 'youtiaomusic_store'
@@ -112,7 +113,8 @@ export function defaultUserPrefs(): UserPrefs {
     lastQueueIndex: -1,
     autoMix: false,
     fadeSeconds: 2,
-    themeMode: 'system'
+    themeMode: 'system',
+    syncAllowLanQuick: false
   }
 }
 
@@ -202,7 +204,8 @@ export class LocalStore {
         lastQueueIndex: lastQueueIndex,
         autoMix: (await this.pref.get('autoMix', '0')) === '1',
         fadeSeconds: fadeSeconds,
-        themeMode: themeMode
+        themeMode: themeMode,
+        syncAllowLanQuick: (await this.pref.get('syncAllowLanQuick', false)) as boolean
       }
     } catch (err) {
       diagnostics.record('storage', 'init preferences failed', err)

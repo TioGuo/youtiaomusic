@@ -116,7 +116,9 @@ final class Player: ObservableObject {
   @Published var syncHostRoomCode = SyncProtocol.generateCode()
   @Published var syncHostShareLink = ""
   @Published var syncHostRelayInput = ""
-  @Published var syncHostAllowLanQuick = false
+  @Published var syncHostAllowLanQuick = UserDefaults.standard.bool(forKey: "yt_syncAllowLanQuick") {
+    didSet { UserDefaults.standard.set(syncHostAllowLanQuick, forKey: "yt_syncAllowLanQuick") }
+  }
   @Published var syncPeers: [SyncPeerDto] = []
   @Published var syncDiscovered: [SyncDiscoveredHostDto] = []
   @Published var syncTargetInput = ""

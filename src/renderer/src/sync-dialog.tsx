@@ -37,6 +37,9 @@ export function SyncDialog({ sync, notify, close }: {
   const [relayUrl, setRelayUrl] = useState(loadSavedRelayUrl)
   const [roomCode, setRoomCode] = useState(() => status.roomCode || generateSyncRoomCode())
   const [allowLanQuickJoin, setAllowLanQuickJoin] = useState(status.allowLanQuickJoin)
+  useEffect(() => {
+    setAllowLanQuickJoin(status.allowLanQuickJoin)
+  }, [status.allowLanQuickJoin])
   const [joinTarget, setJoinTarget] = useState('')
   const [joinCode, setJoinCode] = useState('')
   const [showAdvanced, setShowAdvanced] = useState(false)
