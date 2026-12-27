@@ -157,4 +157,4 @@ v0.2.0 的六端内部构建不走单独发布 Windows 的流程。查看[验收
 
 AutoMix 使用 [Beat This!](https://github.com/CPJKU/beat_this)、[Ultimate Vocal Remover MDX-Net](https://github.com/Anjok07/ultimatevocalremovergui) 和 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 进行拍点分析与可选人声分离，通过 [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 保音调变速。详见[许可说明](src/renderer/public/automix-licenses.txt)。
 
-感谢 [网易云音乐 API Enhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) 提供接口封装，[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) 社区贡献逐字歌词，以及 [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) 提供音频标签读写支持。
+感谢 [NeteaseCloudMusicApi (MFC-Creations)](https://github.com/MFC-Creations/NeteaseCloudMusicApi) 提供接口封装，[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) 社区贡献逐字歌词，以及 [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) 提供音频标签读写支持。
