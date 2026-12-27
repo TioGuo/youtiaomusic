@@ -22,3 +22,5 @@ apps/**/*.keystore
 
 apps/**/fingerprint.html
 apps/harmony/entry/.cxx/
+apps/harmony/entry/libs/arm64-v8a/libonnxruntime.so
+apps/harmony/entry/src/main/cpp/onnxruntime/

@@ -71,6 +71,19 @@ export async function audioScript(controller: webview.WebviewController, data: A
   return await audioCall(controller, data, command + '(' + rate + ')', active)
 }
 
+export async function audioEval(controller: webview.WebviewController, callExpr: string,
+  active: () => boolean): Promise<string> {
+  if (!active()) throw new Error('已取消')
+  await controller.runJavaScript('answer = ""')
+  await controller.runJavaScript(callExpr)
+  for (let i = 0; i < 200 && active(); i++) {
+    await wait(80)
+    const value = await controller.runJavaScript('answer')
+    if (value && value !== 'null' && value !== '""') return value.replace(/^"|"$/g, '')
+  }
+  throw new Error('处理超时')
+}
+
 export async function recognitionInput(context: common.UIAbilityContext, source: string,
   active: () => boolean): Promise<ArrayBuffer> {
   if (source === '本地文件') {

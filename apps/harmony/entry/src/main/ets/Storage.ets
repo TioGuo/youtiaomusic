@@ -128,6 +128,14 @@ export class LocalStore {
   private filesDir: string = ''
   private cacheDir: string = ''
 
+  getFilesDir(): string {
+    return this.filesDir
+  }
+
+  getCacheDir(): string {
+    return this.cacheDir
+  }
+
   async init(context: common.UIAbilityContext): Promise<UserPrefs> {
     this.filesDir = context.filesDir
     this.cacheDir = context.cacheDir

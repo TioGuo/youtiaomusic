@@ -1,4 +1,16 @@
 cmake_minimum_required(VERSION 3.16)
 project(MusicCapture)
-add_library(capture SHARED capture.cpp)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_library(capture SHARED capture.cpp stem_mix.cpp)
 target_link_libraries(capture PUBLIC libace_napi.z.so libnative_avscreen_capture.so libnative_media_core.so)
+
+set(ORT_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/${OHOS_ARCH}/libonnxruntime.so")
+set(ORT_INC "${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime/include")
+if (EXISTS "${ORT_LIB}" AND EXISTS "${ORT_INC}/onnxruntime_cxx_api.h")
+  message(STATUS "YoutiaoMusic: enabling native HarmonyOS ONNX Runtime Stem support (${OHOS_ARCH})")
+  target_compile_definitions(capture PRIVATE HAS_ONNXRUNTIME=1)
+  target_include_directories(capture PRIVATE "${ORT_INC}")
+  target_link_libraries(capture PUBLIC "${ORT_LIB}")
+endif()

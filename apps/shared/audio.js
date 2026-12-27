@@ -122,6 +122,7 @@ function beats(rate) {
 }
 
 let outgoingAudio = null
+let outgoingRawBytes = null
 
 async function samplesAtRate(targetRate) {
   const bytes = new Uint8Array(chunks.reduce((n, chunk) => n + chunk.length, 0))
@@ -146,16 +147,92 @@ async function samplesAtRate(targetRate) {
 
 function storeOutgoing(windowStartSec, trackDurationSec) {
   answer = ''
-  samplesAtRate(22050).then(samples => {
+  const bytes = new Uint8Array(chunks.reduce((n, chunk) => n + chunk.length, 0))
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.length
+  }
+  chunks = []
+  outgoingRawBytes = bytes
+  const copy = bytes.slice()
+  const context = new OfflineAudioContext(1, 1, 22050)
+  context.decodeAudioData(copy.buffer).then(audio => {
+    const channels = audio.numberOfChannels || 1
+    let mono
+    if (channels <= 1) {
+      mono = audio.getChannelData(0)
+    } else {
+      mono = new Float32Array(audio.length)
+      for (let c = 0; c < channels; c++) {
+        const data = audio.getChannelData(c)
+        for (let i = 0; i < mono.length; i++) mono[i] += data[i]
+      }
+      for (let i = 0; i < mono.length; i++) mono[i] /= channels
+    }
     outgoingAudio = {
-      samples,
+      samples: mono,
       windowStartSec: Math.max(0, Number(windowStartSec) || 0),
       trackDurationSec: Math.max(30, Number(trackDurationSec) || 180),
+      decodedDurationSec: audio.duration || (mono.length / 22050),
     }
     answer = 'ok'
   }).catch(() => {
     outgoingAudio = null
+    outgoingRawBytes = null
     answer = 'error'
+  })
+}
+
+function bytesToBase64(bytes) {
+  let out = ''
+  const step = 24576 // exact multiple of 3 so btoa chunks concatenate cleanly
+  for (let i = 0; i < bytes.length; i += step) {
+    const sub = bytes.subarray(i, Math.min(bytes.length, i + step))
+    let bin = ''
+    for (let j = 0; j < sub.length; j++) bin += String.fromCharCode(sub[j])
+    out += btoa(bin)
+  }
+  return out
+}
+
+function extractOutgoingPcm44k(sliceStartSec, sliceDurSec) {
+  answer = ''
+  const raw = outgoingRawBytes
+  outgoingRawBytes = null
+  if (!raw || raw.byteLength === 0) {
+    answer = 'none'
+    return
+  }
+  const targetRate = 44100
+  const decoder = new OfflineAudioContext(2, 1, targetRate)
+  decoder.decodeAudioData(raw.slice().buffer).then(async decoded => {
+    const start = Math.max(0, Number(sliceStartSec) || 0)
+    const avail = Math.max(0, decoded.duration - start)
+    const dur = Math.min(12.5, Math.max(0, Number(sliceDurSec) || 0), avail)
+    if (dur < 1.5) {
+      answer = 'none'
+      return
+    }
+    const frames = Math.max(1, Math.floor(dur * targetRate))
+    const resampler = new OfflineAudioContext(2, frames, targetRate)
+    const src = resampler.createBufferSource()
+    src.buffer = decoded
+    src.connect(resampler.destination)
+    src.start(0, start, dur)
+    const rendered = await resampler.startRendering()
+    const left = rendered.getChannelData(0)
+    const right = rendered.getChannelData(rendered.numberOfChannels > 1 ? 1 : 0)
+    const pcm = new Int16Array(frames * 2)
+    for (let i = 0; i < frames; i++) {
+      const l = Math.max(-1, Math.min(1, left[i]))
+      const r = Math.max(-1, Math.min(1, right[i]))
+      pcm[i * 2] = l < 0 ? Math.round(l * 32768) : Math.round(l * 32767)
+      pcm[i * 2 + 1] = r < 0 ? Math.round(r * 32768) : Math.round(r * 32767)
+    }
+    answer = bytesToBase64(new Uint8Array(pcm.buffer))
+  }).catch(() => {
+    answer = 'none'
   })
 }
 

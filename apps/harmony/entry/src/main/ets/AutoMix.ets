@@ -1,13 +1,16 @@
 import { fileIo } from '@kit.CoreFileKit'
 import { media } from '@kit.MediaKit'
 import { http } from '@kit.NetworkKit'
+import { util } from '@kit.ArkTS'
 import { webview } from '@kit.ArkWeb'
+import capture from 'libcapture.so'
 import { AudioQuality } from './Catalog'
-import { audioCall, audioScript } from './Recognition'
+import { audioCall, audioEval, audioScript } from './Recognition'
 
 export interface MobileMixPlan {
   kind: 'beatmatch' | 'bridge' | 'crossfade'
   outStartMs: number
+  outWindowStartMs: number
   inStartMs: number
   durationMs: number
   outPlaybackRate: number
@@ -55,6 +58,10 @@ export class MixDeck {
   inSeekApplied: boolean = false
   lastAppliedRate: number = 1
   startAtOutMs: number = 0
+  stemPlayer?: media.AVPlayer
+  stemFd: number = -1
+  stemWavPath: string = ''
+  stemActive: boolean = false
 
   constructor(index: number, id: number, player: media.AVPlayer, quality: AudioQuality) {
     this.index = index
@@ -228,6 +235,7 @@ export async function planMobileMix(
     return {
       kind: kind,
       outStartMs: Math.max(0, Math.round(outStartSec * 1000)),
+      outWindowStartMs: Math.max(0, Math.round(outSeg.windowStartSec * 1000)),
       inStartMs: Math.max(0, Math.round(inStartSec * 1000)),
       durationMs: Math.max(1500, Math.round(durationSec * 1000)),
       outPlaybackRate: Number.isFinite(outPlaybackRate) ? Math.max(0.88, Math.min(1.12, outPlaybackRate)) : 1,
@@ -247,4 +255,41 @@ export async function beatGrid(controller: webview.WebviewController, path: stri
   if (!seg || !active()) return []
   const result = await audioScript(controller, seg.bytes, 0, 'beats', active)
   return result.split(',').map((s: string) => Number(s))
+}
+
+export function isNativeStemAvailable(): boolean {
+  try {
+    return capture.stemAvailable()
+  } catch {
+    return false
+  }
+}
+
+export async function separateHarmonyStemWav(
+  controller: webview.WebviewController,
+  plan: MobileMixPlan,
+  modelPath: string,
+  outWavPath: string,
+  active: () => boolean
+): Promise<string | null> {
+  if (!modelPath || !outWavPath || !isNativeStemAvailable() || !active()) return null
+  try {
+    const localStartSec = Math.max(0, (plan.outStartMs - plan.outWindowStartMs) / 1000)
+    const sliceDurSec = Math.min(12.5, Math.max(1.5, plan.durationMs / 1000 + 0.4))
+    const b64 = await audioEval(
+      controller,
+      `extractOutgoingPcm44k(${localStartSec.toFixed(3)}, ${sliceDurSec.toFixed(3)})`,
+      active
+    )
+    if (!active() || !b64 || b64 === 'none') return null
+    const decoded = new util.Base64Helper().decodeSync(b64)
+    if (!active() || decoded.byteLength < 44100 * 4) return null
+    const pcmBuf = decoded.buffer.slice(decoded.byteOffset, decoded.byteOffset + decoded.byteLength) as ArrayBuffer
+    const vocalFadeSec = Math.min(Math.max(1.2, (plan.durationMs / 1000) * 0.42), 3.2)
+    const statsJson = await capture.separateStemWav(modelPath, pcmBuf, vocalFadeSec, outWavPath)
+    if (!active()) return null
+    return statsJson
+  } catch {
+    return null
+  }
 }

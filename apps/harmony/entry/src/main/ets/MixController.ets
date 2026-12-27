@@ -1,7 +1,8 @@
 import { audio } from '@kit.AudioKit'
+import { fileIo } from '@kit.CoreFileKit'
 import { media } from '@kit.MediaKit'
 import { webview } from '@kit.ArkWeb'
-import { beatGrid, computeBridgeRate, computeMixGains, MixDeck, MobileMixPlan, planMobileMix } from './AutoMix'
+import { beatGrid, computeBridgeRate, computeMixGains, MixDeck, MobileMixPlan, planMobileMix, separateHarmonyStemWav } from './AutoMix'
 import { AudioQuality, DownloadedItem, resolveStream, Song } from './Catalog'
 import { diagnostics } from './Diagnostics'
 import { LocalStore } from './Storage'
@@ -21,6 +22,7 @@ export interface MixHostBridge {
   getPlayMode: () => PlayMode
   getMixWeb: () => webview.WebviewController
   getMixSource: () => string
+  getStemModelPath?: () => string
   getStore: () => LocalStore
   findDownload: (songId: number) => DownloadedItem | null
   nextIndex: (step: number, automatic: boolean) => number
@@ -95,6 +97,7 @@ export class MixController {
     const next = this.deck
     this.deck = undefined
     if (next) {
+      this.releaseStemDeck(next)
       const store = this.host.getStore()
       next.player.release().catch((err: Object) => {
         diagnostics.record('automix', 'release mix deck failed', err)
@@ -109,6 +112,83 @@ export class MixController {
         diagnostics.record('automix', 'restore player volume failed', err)
       }
     }
+  }
+
+  private releaseStemDeck(next: MixDeck): void {
+    const sp = next.stemPlayer
+    const sfd = next.stemFd
+    const swav = next.stemWavPath
+    next.stemPlayer = undefined
+    next.stemFd = -1
+    next.stemWavPath = ''
+    next.stemActive = false
+    const store = this.host.getStore()
+    if (sp) {
+      sp.release().catch(() => {}).finally(() => {
+        store.closeFd(sfd)
+        if (swav) {
+          try { if (fileIo.accessSync(swav)) fileIo.unlinkSync(swav) } catch {}
+        }
+      })
+    } else {
+      store.closeFd(sfd)
+      if (swav) {
+        try { if (fileIo.accessSync(swav)) fileIo.unlinkSync(swav) } catch {}
+      }
+    }
+  }
+
+  private async prepareStemTrack(
+    next: MixDeck,
+    plan: MobileMixPlan,
+    modelPath: string,
+    baseLabel: string,
+    active: () => boolean
+  ): Promise<void> {
+    const store = this.host.getStore()
+    const cacheDir = store.getCacheDir() || store.getFilesDir()
+    if (!cacheDir) return
+    const wavPath = `${cacheDir}/stem_out_${this.mixId}.wav`
+    const statsJson = await separateHarmonyStemWav(this.host.getMixWeb(), plan, modelPath, wavPath, active)
+    if (!statsJson || !active() || this.deck !== next || next.window > 0) {
+      try { if (fileIo.accessSync(wavPath)) fileIo.unlinkSync(wavPath) } catch {}
+      return
+    }
+    diagnostics.record('automix', `Harmony Stem ready: ${statsJson}`)
+    const opened = store.openLocalFdUrl(wavPath)
+    if (!opened) {
+      try { if (fileIo.accessSync(wavPath)) fileIo.unlinkSync(wavPath) } catch {}
+      return
+    }
+    const sp = await media.createAVPlayer()
+    if (!active() || this.deck !== next || next.window > 0) {
+      sp.release().catch(() => {}).finally(() => {
+        store.closeFd(opened.fd)
+        try { if (fileIo.accessSync(wavPath)) fileIo.unlinkSync(wavPath) } catch {}
+      })
+      return
+    }
+    next.stemPlayer = sp
+    next.stemFd = opened.fd
+    next.stemWavPath = wavPath
+    sp.on('error', () => {
+      if (this.deck === next) this.releaseStemDeck(next)
+    })
+    sp.on('stateChange', (state: media.AVPlayerState) => {
+      if (!active() || this.deck !== next) return
+      if (state === 'initialized') {
+        sp.audioRendererInfo = { usage: audio.StreamUsage.STREAM_USAGE_MUSIC, rendererFlags: 0 }
+        sp.prepare().catch(() => {
+          if (this.deck === next) this.releaseStemDeck(next)
+        })
+      } else if (state === 'prepared') {
+        sp.setVolume(0)
+        if (next.window === 0) {
+          this.host.onStateUpdate('ready', 100, `已就位 · Stem 人声分离 + ${baseLabel}`, false)
+        }
+      }
+    })
+    sp.url = opened.url
   }
 
   async prepare(): Promise<void> {
@@ -216,6 +296,13 @@ export class MixController {
           diagnostics.record('automix', 'pre-seek mix deck failed', err)
         }
       }
+      const stemModelPath = this.host.getStemModelPath ? this.host.getStemModelPath() : ''
+      if (stemModelPath && plan.kind !== 'crossfade' && next.window === 0) {
+        const shortLabel = plan.kind === 'beatmatch' ? `保音调对拍${bpmLabel}` : `桥接变速${bpmLabel}`
+        this.prepareStemTrack(next, plan, stemModelPath, shortLabel, active).catch((err: Object) => {
+          diagnostics.record('automix', 'prepareStemTrack failed', err)
+        })
+      }
       return
     }
     this.host.onStateUpdate('preparing', 86, '正在尝试基础节拍对齐…', false)
@@ -275,6 +362,15 @@ export class MixController {
           diagnostics.record('automix', 'set mix deck speed failed', err)
         }
       }
+      if (next.stemPlayer && next.stemPlayer.state === 'prepared') {
+        next.stemActive = true
+        try { next.stemPlayer.setVolume(1) } catch {}
+        try { next.stemPlayer.setSpeed(this.host.speedToEnum(playbackSpeed)) } catch {}
+        next.stemPlayer.play().catch(() => {
+          next.stemActive = false
+        })
+        try { current.setVolume(0) } catch {}
+      }
       p.play().catch((err: Object) => {
         diagnostics.record('automix', 'start mix deck play failed', err)
         if (this.deck === next) this.cancel()
@@ -287,7 +383,7 @@ export class MixController {
       : Math.max(0, Math.min(1, 1 - left / Math.max(next.window, 1)))
     const phase = progress * Math.PI / 2
     if (progress > 0) {
-      this.host.onStateUpdate('mixing', 100, '正在 AutoMix 混音衔接…', true)
+      this.host.onStateUpdate('mixing', 100, next.stemActive ? '正在 Stem 人声分离混音…' : '正在 AutoMix 混音衔接…', true)
     }
     if (plan && Math.abs(plan.outPlaybackRate - 1) > 0.004) {
       const targetRate = computeBridgeRate(plan.outPlaybackRate, progress)
@@ -298,7 +394,13 @@ export class MixController {
     }
     const gains = computeMixGains(plan ? plan.loudnessRatio : 1, progress)
     try {
-      current.setVolume(Math.max(0, Math.min(1, gains.outGain * Math.cos(phase))))
+      const outVol = Math.max(0, Math.min(1, gains.outGain * Math.cos(phase)))
+      if (next.stemActive && next.stemPlayer) {
+        current.setVolume(0)
+        next.stemPlayer.setVolume(outVol)
+      } else {
+        current.setVolume(outVol)
+      }
       p.setVolume(Math.max(0, Math.min(1, gains.inGain * Math.sin(phase))))
     } catch (err) {
       diagnostics.record('automix', 'apply mix gains failed', err)
@@ -313,6 +415,7 @@ export class MixController {
 
   private promote(next: MixDeck): void {
     this.deck = undefined
+    this.releaseStemDeck(next)
     next.player.off('error')
     next.player.off('stateChange')
     this.host.onPromote(next.index, next.player.currentTime, next)

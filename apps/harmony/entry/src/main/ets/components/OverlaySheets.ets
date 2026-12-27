@@ -12,6 +12,7 @@ import {
   Song
 } from '../Catalog'
 import { ThemeMode } from '../Storage'
+import { StemModelState } from '../StemModelStore'
 import { SyncDiscoveredHostDto, SyncPeerDto, SyncRoomStateDto } from '../SyncClient'
 import { DARK_THEME_COLORS, ThemeColors } from '../ThemeTokens'
 import {
@@ -292,6 +293,10 @@ export struct SettingsSheet {
   @Prop mixState: string = 'idle'
   @Prop mixProgress: number = 0
   @Prop mixStatusText: string = ''
+  @Prop stemNativeAvailable: boolean = false
+  @Prop stemModelState: StemModelState = 'missing'
+  @Prop stemModelReceived: number = 0
+  @Prop stemModelTotal: number = 29704436
   @Prop fadeWindow: number = 2
   @Prop playbackSpeed: number = 1.0
   @Prop sleepMode: string = 'off'
@@ -317,6 +322,8 @@ export struct SettingsSheet {
   onToggleRomanization: () => void = () => {}
   onToggleAutoMix: (enabled: boolean) => void = () => {}
   onToggleAutoSmartOrder: (enabled: boolean) => void = () => {}
+  onDownloadStemModel: () => void = () => {}
+  onDeleteStemModel: () => void = () => {}
   onSetFadeSeconds: (sec: number) => void = () => {}
   onSetPlaybackSpeed: (rate: number) => void = () => {}
   onSetSleepTimer: (key: string) => void = () => {}
@@ -567,6 +574,83 @@ export struct SettingsSheet {
                 .borderRadius(14)
                 .backgroundColor(this.colors.surfaceCard)
                 .border({ width: 0.7, color: this.colors.borderSubtle })
+
+                if (this.stemNativeAvailable) {
+                  Column({ space: 8 }) {
+                    Row({ space: 8 }) {
+                      SymbolGlyph(
+                        this.stemModelState === 'ready'
+                          ? $r('sys.symbol.checkmark_circle_fill_1')
+                          : $r('sys.symbol.waveform')
+                      )
+                        .fontSize(14)
+                        .fontColor([this.stemModelState === 'ready' ? this.colors.statusSuccess : this.accent])
+                      Column({ space: 2 }) {
+                        Text('Stem 人声分离模型（可选）')
+                          .fontSize(12)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(this.colors.textPrimary)
+                        Text(
+                          this.stemModelState === 'downloading'
+                            ? `下载中 ${Math.round((this.stemModelReceived / Math.max(1, this.stemModelTotal)) * 100)}% · ${(this.stemModelReceived / 1048576).toFixed(1)} / ${(this.stemModelTotal / 1048576).toFixed(1)} MB`
+                            : this.stemModelState === 'verifying'
+                              ? '正在校验 SHA-256…'
+                              : this.stemModelState === 'ready'
+                                ? `已下载 · ${(this.stemModelTotal / 1048576).toFixed(1)} MB · 切歌前自动分离人声`
+                                : this.stemModelState === 'failed'
+                                  ? '下载或校验失败，可点右侧重试'
+                                  : `约 ${(this.stemModelTotal / 1048576).toFixed(1)} MB · 本机 ARM64 加速推理`
+                        )
+                          .fontSize(11)
+                          .fontColor(this.stemModelState === 'ready' ? this.colors.statusSuccess : this.colors.textMuted)
+                          .maxLines(2)
+                      }
+                      .layoutWeight(1)
+                      .alignItems(HorizontalAlign.Start)
+
+                      if (this.stemModelState === 'missing' || this.stemModelState === 'failed') {
+                        Text(this.stemModelState === 'failed' ? '重试' : '下载')
+                          .fontSize(12)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(this.colors.onAccent)
+                          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                          .borderRadius(12)
+                          .backgroundColor(this.accent)
+                          .onClick(() => { this.onDownloadStemModel() })
+                      } else if (this.stemModelState === 'ready') {
+                        Text('删除')
+                          .fontSize(12)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(this.colors.statusDanger)
+                          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                          .borderRadius(12)
+                          .backgroundColor(this.colors.statusDangerBg)
+                          .onClick(() => { this.onDeleteStemModel() })
+                      }
+                    }
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
+
+                    if (this.stemModelState === 'downloading' || this.stemModelState === 'verifying') {
+                      Progress({
+                        value: this.stemModelState === 'verifying'
+                          ? 100
+                          : Math.max(2, Math.min(99, Math.round((this.stemModelReceived / Math.max(1, this.stemModelTotal)) * 100))),
+                        total: 100,
+                        type: ProgressType.Linear
+                      })
+                        .width('100%')
+                        .height(4)
+                        .color(this.accent)
+                        .backgroundColor(this.colors.surfaceElevated)
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                  .borderRadius(14)
+                  .backgroundColor(this.colors.surfaceCard)
+                  .border({ width: 0.7, color: this.colors.borderSubtle })
+                }
               }
 
               Text('平滑淡入淡出').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody).width('100%')

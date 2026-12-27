@@ -11,6 +11,7 @@
   },
   "scripts": {
     "mobile:audio": "node scripts/mobile-audio.mjs",
+    "harmony:ort": "node scripts/harmony-ort.mjs",
     "dev": "electron-vite dev",
     "lint": "biome lint",
     "typecheck": "tsc --noEmit",

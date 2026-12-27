@@ -1,4 +1,5 @@
-import { MixDeck, MobileMixPlan } from '../AutoMix'
+import { isNativeStemAvailable, MixDeck, MobileMixPlan } from '../AutoMix'
+import { StemModelState, StemModelStatus, StemModelStore } from '../StemModelStore'
 import { diagnostics } from '../Diagnostics'
 import { MixController } from '../MixController'
 import {
@@ -277,6 +278,11 @@ struct Index {
   @State private mixProgress: number = 0
   @State private mixStatusText: string = ''
   @State private mixing: boolean = false
+  @State private stemNativeAvailable: boolean = isNativeStemAvailable()
+  @State private stemModelState: StemModelState = 'missing'
+  @State private stemModelReceived: number = 0
+  @State private stemModelTotal: number = 29704436
+  private stemModelStore: StemModelStore = new StemModelStore()
   private mixWeb: webview.WebviewController = new webview.WebviewController()
   private mixSource: string = ''
   private mixCtrl: MixController = new MixController({
@@ -293,6 +299,7 @@ struct Index {
     getPlayMode: () => this.playMode,
     getMixWeb: () => this.mixWeb,
     getMixSource: () => this.mixSource,
+    getStemModelPath: () => this.stemModelStore.readyModelPath(),
     getStore: () => this.store,
     findDownload: (songId: number) => this.findDownload(songId),
     nextIndex: (step: number, automatic: boolean) => this.nextIndex(step, automatic),
@@ -394,6 +401,12 @@ struct Index {
     const context = AppStorage.get<common.UIAbilityContext>('abilityContext')
     if (context) {
       const prefs = await this.store.init(context)
+      this.stemModelStore.setFilesDir(this.store.getFilesDir())
+      this.stemModelStore.refreshStatus((st: StemModelStatus) => {
+        this.stemModelState = st.state
+        this.stemModelReceived = st.received
+        this.stemModelTotal = st.total
+      }).catch(() => {})
       this.playQuality = prefs.playQuality
       this.actualQuality = prefs.playQuality
       this.downloadQuality = prefs.downloadQuality
@@ -3048,7 +3061,7 @@ struct Index {
       this.seekValue = time
     }
     if (this.autoMix && !this.mixCtrl.hasAttempted() && this.playing && this.queue.length > 1 && this.duration >= 30000 &&
-      this.duration - time < 26000 && this.duration - time > this.fadeWindow() * 1000 + 500 &&
+      this.duration - time < 34000 && this.duration - time > this.fadeWindow() * 1000 + 500 &&
       this.sleepMode !== 'track' && this.playMode !== 'repeat' && !this.isTrialStream) {
       this.mixCtrl.prepare().catch((err: Object) => diagnostics.record('automix', 'prepareMix failed', err))
     }
@@ -3773,6 +3786,10 @@ struct Index {
       mixState: this.mixState,
       mixProgress: this.mixProgress,
       mixStatusText: this.mixStatusText,
+      stemNativeAvailable: this.stemNativeAvailable,
+      stemModelState: this.stemModelState,
+      stemModelReceived: this.stemModelReceived,
+      stemModelTotal: this.stemModelTotal,
       fadeWindow: this.fadeWindow(),
       playbackSpeed: this.playbackSpeed,
       sleepMode: this.sleepMode,
@@ -3804,6 +3821,25 @@ struct Index {
       },
       onToggleAutoSmartOrder: (enabled: boolean) => {
         this.toggleAutoSmartOrder(enabled)
+      },
+      onDownloadStemModel: () => {
+        this.stemModelStore.download((st: StemModelStatus) => {
+          this.stemModelState = st.state
+          this.stemModelReceived = st.received
+          this.stemModelTotal = st.total
+        }).then((ok: boolean) => {
+          this.showBanner(ok ? 'Stem 人声分离模型已就绪' : 'Stem 模型下载失败，请稍后重试')
+        }).catch(() => {
+          this.showBanner('Stem 模型下载失败，请稍后重试')
+        })
+      },
+      onDeleteStemModel: () => {
+        this.stemModelStore.deleteModel((st: StemModelStatus) => {
+          this.stemModelState = st.state
+          this.stemModelReceived = st.received
+          this.stemModelTotal = st.total
+        })
+        this.showBanner('已删除 Stem 人声分离模型')
       },
       onSetFadeSeconds: (sec: number) => { this.setFadeSeconds(sec) },
       onSetPlaybackSpeed: (rate: number) => { this.setPlaybackSpeed(rate) },

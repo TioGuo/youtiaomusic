@@ -1,6 +1,7 @@
 #include <napi/native_api.h>
 #include <multimedia/player_framework/native_avscreen_capture.h>
 #include <multimedia/player_framework/native_avbuffer.h>
+#include "stem_mix.h"
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -101,9 +102,11 @@ napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor methods[] = {
     {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"poll", nullptr, Poll, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr}
+    {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"stemAvailable", nullptr, StemAvailable, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"separateStemWav", nullptr, SeparateStemWav, nullptr, nullptr, nullptr, napi_default, nullptr}
   };
-  napi_define_properties(env, exports, 3, methods);
+  napi_define_properties(env, exports, 5, methods);
   return exports;
 }
 napi_module module = {1, 0, nullptr, Init, "capture", nullptr, {0}};
