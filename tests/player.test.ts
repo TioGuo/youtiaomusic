@@ -143,6 +143,12 @@ test('word fills follow playback time and both duet voices remain active during 
   assert.deepEqual(activeLyricRows(lines, 900), [-1, -1])
   assert.deepEqual(activeLyricRows(lines, 1400), [1, 0])
   assert.deepEqual(activeLyricRows(lines, 1500), [1, -1])
+  const bgLines = [
+    { timeMs: 1000, endMs: 1800, text: 'main', words },
+    { timeMs: 1400, endMs: 2200, text: 'bg', isBackground: true, words },
+  ]
+  assert.deepEqual(activeLyricRows(bgLines, 1600), [1, 0])
+  assert.deepEqual(activeLyricRows(bgLines, 1900), [1, -1])
   assert.deepEqual([900, 1250, 1500, 2000].map(time => lyricWordProgress(time, 1000, 1500)), [0, .5, 1, 1])
 })
 

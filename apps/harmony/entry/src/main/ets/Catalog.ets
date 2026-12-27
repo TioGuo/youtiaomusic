@@ -125,6 +125,7 @@ export interface LyricLine {
   romanization: string
   agent: 'v1' | 'v2'
   words: LyricWord[]
+  isBackground?: boolean
 }
 
 export interface ParsedLyrics {
@@ -1236,7 +1237,81 @@ function stripTags(raw: string): string {
   return decodeXmlEntities(raw.replace(/<[^>]+>/g, ''))
 }
 
-function parseTtmlLyrics(xml: string): LyricLine[] {
+interface TtmlSpanNode {
+  attrs: string
+  body: string
+  trailingSpace: string
+}
+
+function extractTopLevelSpans(xml: string): TtmlSpanNode[] {
+  const result: TtmlSpanNode[] = []
+  const tagPattern = /<(\/?)(?:\w+:)?span\b([^>]*)>/gi
+  let depth = 0
+  let openAttrs = ''
+  let bodyStart = -1
+  let match: RegExpExecArray | null = tagPattern.exec(xml)
+  while (match !== null) {
+    const isClose = match[1] === '/'
+    const attrs = match[2] ?? ''
+    const isSelfClosing = !isClose && /\/\s*$/.test(attrs)
+    if (!isClose) {
+      if (depth === 0 && !isSelfClosing) {
+        openAttrs = attrs
+        bodyStart = tagPattern.lastIndex
+      }
+      if (!isSelfClosing) depth++
+    } else if (depth > 0) {
+      depth--
+      if (depth === 0 && bodyStart >= 0) {
+        const body = xml.slice(bodyStart, match.index)
+        const after = xml.slice(tagPattern.lastIndex)
+        const trailingSpace = /^\s+/.test(after) ? ' ' : ''
+        result.push({ attrs: openAttrs, body: body, trailingSpace: trailingSpace })
+        bodyStart = -1
+      }
+    }
+    match = tagPattern.exec(xml)
+  }
+  return result
+}
+
+interface TtmlSpanContent {
+  words: LyricWord[]
+  translation: string
+  romanization: string
+  bgSpans: TtmlSpanNode[]
+}
+
+function parseTtmlSpanContent(inner: string): TtmlSpanContent {
+  let translation = ''
+  let romanization = ''
+  const words: LyricWord[] = []
+  const bgSpans: TtmlSpanNode[] = []
+  const spans = extractTopLevelSpans(inner)
+  for (let i = 0; i < spans.length; i++) {
+    const sp = spans[i]
+    const role = attrValue(sp.attrs, 'role').toLowerCase()
+    if (role === 'x-translation') {
+      translation = stripTags(sp.body).trim()
+    } else if (role === 'x-roman') {
+      romanization = stripTags(sp.body).trim()
+    } else if (role === 'x-bg') {
+      bgSpans.push(sp)
+    } else {
+      const wBegin = attrValue(sp.attrs, 'begin')
+      const wEnd = attrValue(sp.attrs, 'end')
+      const wText = stripTags(sp.body) + sp.trailingSpace
+      if (wBegin && wText.trim().length > 0) {
+        const ws = parseTtmlTimestamp(wBegin)
+        const we = wEnd ? parseTtmlTimestamp(wEnd) : ws + 300
+        words.push({ startMs: ws, endMs: Math.max(we, ws + 60), text: wText })
+      }
+    }
+  }
+  return { words: words, translation: translation, romanization: romanization, bgSpans: bgSpans }
+}
+
+export function parseTtmlLyrics(xml: string): LyricLine[] {
   const lines: LyricLine[] = []
   const pPattern = /<(?:\w+:)?p\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?p>/gi
   let pMatch: RegExpExecArray | null = pPattern.exec(xml)
@@ -1251,60 +1326,73 @@ function parseTtmlLyrics(xml: string): LyricLine[] {
       const agentRaw = attrValue(attrs, 'agent').toLowerCase()
       const agent: 'v1' | 'v2' = (agentRaw === 'v2' || agentRaw.endsWith('2')) ? 'v2' : 'v1'
 
-      let translation = ''
-      let romanization = ''
-      const words: LyricWord[] = []
-
-      const spanPattern = /<(?:\w+:)?span\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?span>(\s*)/gi
-      let spanMatch: RegExpExecArray | null = spanPattern.exec(inner)
-      while (spanMatch !== null) {
-        const sAttrs = spanMatch[1]
-        const sBody = spanMatch[2]
-        const trailingSpace = spanMatch[3] && spanMatch[3].length > 0 ? ' ' : ''
-        const role = attrValue(sAttrs, 'role').toLowerCase()
-        if (role === 'x-translation') {
-          translation = stripTags(sBody).trim()
-        } else if (role === 'x-roman') {
-          romanization = stripTags(sBody).trim()
-        } else if (role !== 'x-bg') {
-          const wBegin = attrValue(sAttrs, 'begin')
-          const wEnd = attrValue(sAttrs, 'end')
-          const wText = stripTags(sBody) + trailingSpace
-          if (wBegin && wText.trim().length > 0) {
-            const ws = parseTtmlTimestamp(wBegin)
-            const we = wEnd ? parseTtmlTimestamp(wEnd) : ws + 300
-            words.push({ startMs: ws, endMs: Math.max(we, ws + 60), text: wText })
-          }
-        }
-        spanMatch = spanPattern.exec(inner)
-      }
-
+      const parsed = parseTtmlSpanContent(inner)
       let lineText = ''
-      if (words.length > 0) {
-        for (let i = 0; i < words.length; i++) {
-          lineText += words[i].text
+      if (parsed.words.length > 0) {
+        for (let i = 0; i < parsed.words.length; i++) {
+          lineText += parsed.words[i].text
         }
         lineText = lineText.trim()
-      } else {
+      } else if (parsed.bgSpans.length === 0) {
         const withoutExtras = inner.replace(/<(?:\w+:)?span\b[^>]*role\s*=\s*["']x-(?:translation|roman|bg)["'][^>]*>[\s\S]*?<\/(?:\w+:)?span>/gi, '')
         lineText = stripTags(withoutExtras).trim()
       }
 
       if (lineText) {
+        const lastMainWordEnd = parsed.words.length > 0 ? parsed.words[parsed.words.length - 1].endMs : endMs
+        const mainEnd = parsed.bgSpans.length > 0 && parsed.words.length > 0 ? lastMainWordEnd : endMs
         lines.push({
           timeMs: startMs,
-          endMs: Math.max(endMs, startMs + 500),
+          endMs: Math.max(mainEnd, startMs + 500),
           text: lineText,
-          translation: translation,
-          romanization: romanization,
+          translation: parsed.translation,
+          romanization: parsed.romanization,
           agent: agent,
-          words: words
+          words: parsed.words
         })
+      }
+
+      for (let b = 0; b < parsed.bgSpans.length; b++) {
+        const bg = parsed.bgSpans[b]
+        const bgBeginRaw = attrValue(bg.attrs, 'begin')
+        const bgEndRaw = attrValue(bg.attrs, 'end')
+        const bgInner = parseTtmlSpanContent(bg.body)
+        let bgText = ''
+        if (bgInner.words.length > 0) {
+          for (let j = 0; j < bgInner.words.length; j++) {
+            bgText += bgInner.words[j].text
+          }
+          bgText = bgText.trim()
+        } else {
+          const cleaned = bg.body.replace(/<(?:\w+:)?span\b[^>]*role\s*=\s*["']x-(?:translation|roman)["'][^>]*>[\s\S]*?<\/(?:\w+:)?span>/gi, '')
+          bgText = stripTags(cleaned).trim()
+        }
+        if (bgText) {
+          const bgStart = bgBeginRaw
+            ? parseTtmlTimestamp(bgBeginRaw)
+            : (bgInner.words.length > 0 ? bgInner.words[0].startMs : startMs)
+          const bgEnd = bgEndRaw
+            ? parseTtmlTimestamp(bgEndRaw)
+            : (bgInner.words.length > 0 ? bgInner.words[bgInner.words.length - 1].endMs : endMs)
+          lines.push({
+            timeMs: bgStart,
+            endMs: Math.max(bgEnd, bgStart + 400),
+            text: bgText,
+            translation: bgInner.translation,
+            romanization: bgInner.romanization,
+            agent: agent,
+            words: bgInner.words,
+            isBackground: true
+          })
+        }
       }
     }
     pMatch = pPattern.exec(xml)
   }
-  lines.sort((a: LyricLine, b: LyricLine) => a.timeMs - b.timeMs)
+  lines.sort((a: LyricLine, b: LyricLine) => {
+    if (a.timeMs !== b.timeMs) return a.timeMs - b.timeMs
+    return (a.isBackground ? 1 : 0) - (b.isBackground ? 1 : 0)
+  })
   return lines
 }
 

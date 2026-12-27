@@ -149,7 +149,8 @@ data class LyricLine(
   val translation: String = "",
   val romanization: String = "",
   val agent: String = "v1",
-  val words: List<LyricWord> = emptyList()
+  val words: List<LyricWord> = emptyList(),
+  val isBackground: Boolean = false
 )
 
 data class ParsedLyrics(
@@ -814,10 +815,72 @@ object Catalog {
 
   private fun stripTags(raw: String): String = decodeEntities(raw.replace(Regex("<[^>]+>"), ""))
 
+  private data class TtmlSpanNode(val attrs: String, val body: String, val trailingSpace: String)
+  private data class TtmlSpanContent(
+    val words: List<LyricWord>,
+    val translation: String,
+    val romanization: String,
+    val bgSpans: List<TtmlSpanNode>
+  )
+
+  private fun extractTopLevelSpans(xml: String): List<TtmlSpanNode> {
+    val result = mutableListOf<TtmlSpanNode>()
+    val tagRegex = Regex("""<(/?)(?:\w+:)?span\b([^>]*)>""", RegexOption.IGNORE_CASE)
+    var depth = 0
+    var openAttrs = ""
+    var bodyStart = -1
+    for (m in tagRegex.findAll(xml)) {
+      val isClose = m.groupValues[1] == "/"
+      val attrs = m.groupValues[2]
+      val isSelfClosing = !isClose && attrs.trimEnd().endsWith("/")
+      if (!isClose) {
+        if (depth == 0 && !isSelfClosing) {
+          openAttrs = attrs
+          bodyStart = m.range.last + 1
+        }
+        if (!isSelfClosing) depth++
+      } else if (depth > 0) {
+        depth--
+        if (depth == 0 && bodyStart >= 0) {
+          val body = xml.substring(bodyStart, m.range.first)
+          val nextPos = m.range.last + 1
+          val trailingSpace = if (nextPos < xml.length && xml[nextPos].isWhitespace()) " " else ""
+          result.add(TtmlSpanNode(openAttrs, body, trailingSpace))
+          bodyStart = -1
+        }
+      }
+    }
+    return result
+  }
+
+  private fun parseTtmlSpanContent(inner: String): TtmlSpanContent {
+    var translation = ""
+    var romanization = ""
+    val words = mutableListOf<LyricWord>()
+    val bgSpans = mutableListOf<TtmlSpanNode>()
+    for (sp in extractTopLevelSpans(inner)) {
+      when (attrValue(sp.attrs, "role").lowercase()) {
+        "x-translation" -> translation = stripTags(sp.body).trim()
+        "x-roman" -> romanization = stripTags(sp.body).trim()
+        "x-bg" -> bgSpans.add(sp)
+        else -> {
+          val wBegin = attrValue(sp.attrs, "begin")
+          val wText = stripTags(sp.body) + sp.trailingSpace
+          if (wBegin.isNotEmpty() && wText.trim().isNotEmpty()) {
+            val ws = parseTtmlTimestamp(wBegin)
+            val wEnd = attrValue(sp.attrs, "end")
+            val we = if (wEnd.isNotEmpty()) parseTtmlTimestamp(wEnd) else ws + 300L
+            words.add(LyricWord(ws, maxOf(we, ws + 60L), wText))
+          }
+        }
+      }
+    }
+    return TtmlSpanContent(words, translation, romanization, bgSpans)
+  }
+
   internal fun parseTtmlLyrics(xml: String): List<LyricLine> {
     val lines = mutableListOf<LyricLine>()
     val pRegex = Regex("""<(?:\w+:)?p\b([^>]*)>([\s\S]*?)</(?:\w+:)?p>""", RegexOption.IGNORE_CASE)
-    val spanRegex = Regex("""<(?:\w+:)?span\b([^>]*)>([\s\S]*?)</(?:\w+:)?span>""", RegexOption.IGNORE_CASE)
     for (pMatch in pRegex.findAll(xml)) {
       val attrs = pMatch.groupValues[1]
       val inner = pMatch.groupValues[2]
@@ -829,54 +892,46 @@ object Catalog {
       val agentRaw = attrValue(attrs, "agent").lowercase()
       val agent = if (agentRaw == "v2" || agentRaw.endsWith("2")) "v2" else "v1"
 
-      var translation = ""
-      var romanization = ""
-      val words = mutableListOf<LyricWord>()
-      var lastWordEndIdx = -1
-      for (sMatch in spanRegex.findAll(inner)) {
-        val sAttrs = sMatch.groupValues[1]
-        val sBody = sMatch.groupValues[2]
-        val role = attrValue(sAttrs, "role").lowercase()
-        when (role) {
-          "x-translation" -> translation = stripTags(sBody).trim()
-          "x-roman" -> romanization = stripTags(sBody).trim()
-          "x-bg" -> Unit
-          else -> {
-            val wBegin = attrValue(sAttrs, "begin")
-            val wText = stripTags(sBody)
-            if (wBegin.isNotEmpty() && wText.isNotEmpty()) {
-              if (lastWordEndIdx >= 0 && sMatch.range.first > lastWordEndIdx) {
-                val between = inner.substring(lastWordEndIdx, sMatch.range.first)
-                if (between.any { it.isWhitespace() } && words.isNotEmpty() && !words.last().text.endsWith(" ")) {
-                  val prev = words.last()
-                  words[words.lastIndex] = prev.copy(text = prev.text + " ")
-                }
-              }
-              val ws = parseTtmlTimestamp(wBegin)
-              val wEnd = attrValue(sAttrs, "end")
-              val we = if (wEnd.isNotEmpty()) parseTtmlTimestamp(wEnd) else ws + 300L
-              words.add(LyricWord(ws, maxOf(we, ws + 60L), wText))
-              lastWordEndIdx = sMatch.range.last + 1
-            }
-          }
-        }
-      }
-
-      val lineText = if (words.isNotEmpty()) {
-        words.joinToString("") { it.text }.trim()
-      } else {
+      val parsed = parseTtmlSpanContent(inner)
+      val lineText = if (parsed.words.isNotEmpty()) {
+        parsed.words.joinToString("") { it.text }.trim()
+      } else if (parsed.bgSpans.isEmpty()) {
         stripTags(
           inner.replace(
             Regex("""<(?:\w+:)?span\b[^>]*role\s*=\s*["']x-(?:translation|roman|bg)["'][^>]*>[\s\S]*?</(?:\w+:)?span>""", RegexOption.IGNORE_CASE),
             ""
           )
         ).trim()
+      } else {
+        ""
       }
       if (lineText.isNotEmpty()) {
-        lines.add(LyricLine(startMs, maxOf(endMs, startMs + 500L), lineText, translation, romanization, agent, words))
+        val mainEnd = if (parsed.bgSpans.isNotEmpty() && parsed.words.isNotEmpty()) parsed.words.last().endMs else endMs
+        lines.add(LyricLine(startMs, maxOf(mainEnd, startMs + 500L), lineText, parsed.translation, parsed.romanization, agent, parsed.words))
+      }
+
+      for (bg in parsed.bgSpans) {
+        val bgBeginRaw = attrValue(bg.attrs, "begin")
+        val bgEndRaw = attrValue(bg.attrs, "end")
+        val bgInner = parseTtmlSpanContent(bg.body)
+        val bgText = if (bgInner.words.isNotEmpty()) {
+          bgInner.words.joinToString("") { it.text }.trim()
+        } else {
+          stripTags(
+            bg.body.replace(
+              Regex("""<(?:\w+:)?span\b[^>]*role\s*=\s*["']x-(?:translation|roman)["'][^>]*>[\s\S]*?</(?:\w+:)?span>""", RegexOption.IGNORE_CASE),
+              ""
+            )
+          ).trim()
+        }
+        if (bgText.isNotEmpty()) {
+          val bgStart = if (bgBeginRaw.isNotEmpty()) parseTtmlTimestamp(bgBeginRaw) else bgInner.words.firstOrNull()?.startMs ?: startMs
+          val bgEnd = if (bgEndRaw.isNotEmpty()) parseTtmlTimestamp(bgEndRaw) else bgInner.words.lastOrNull()?.endMs ?: endMs
+          lines.add(LyricLine(bgStart, maxOf(bgEnd, bgStart + 400L), bgText, bgInner.translation, bgInner.romanization, agent, bgInner.words, isBackground = true))
+        }
       }
     }
-    return lines.sortedBy { it.timeMs }
+    return lines.sortedWith(compareBy<LyricLine> { it.timeMs }.thenBy { if (it.isBackground) 1 else 0 })
   }
 
   internal fun parseTimedLrc(raw: String): List<Pair<Long, String>> {

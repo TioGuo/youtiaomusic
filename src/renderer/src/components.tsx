@@ -468,7 +468,11 @@ function Lyrics({ player, lyrics, translation, romanization }: {
       {lines.map((line, index) => {
         const postInterlude = lyricInterludeRange(lines, index)
         return <button key={index} ref={index === active ? activeRef : undefined}
-          className={((index === active || index === harmony ? 'active ' : '') + (line.isDuet ? 'duet' : '')).trim()}
+          className={[
+            index === active || index === harmony ? 'active' : '',
+            line.isDuet ? 'duet' : '',
+            line.isBackground ? 'background' : '',
+          ].filter(Boolean).join(' ')}
           aria-current={index === active ? 'true' : undefined}
           onClick={() => {
             player.seek(line.timeMs / 1000 - offset)

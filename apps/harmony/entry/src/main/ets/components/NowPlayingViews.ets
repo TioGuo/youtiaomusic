@@ -169,10 +169,10 @@ export struct LyricRowView {
         }) {
           ForEach(this.line.words, (word: LyricWord) => {
             Text(word.text)
-              .fontSize(this.isLandscapePhone ? 20 : 23)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.colors.textPrimary)
-              .lineHeight(this.isLandscapePhone ? 32 : 36)
+              .fontSize(this.line.isBackground ? (this.isLandscapePhone ? 15 : 17) : (this.isLandscapePhone ? 20 : 23))
+              .fontWeight(this.line.isBackground ? FontWeight.Medium : FontWeight.Bold)
+              .fontColor(this.line.isBackground ? this.colors.textSecondary : this.colors.textPrimary)
+              .lineHeight(this.line.isBackground ? (this.isLandscapePhone ? 22 : 25) : (this.isLandscapePhone ? 32 : 36))
               .padding({ top: 3, bottom: 2 })
               .opacity(0.36 + 0.64 * this.wp(word))
               .translate({
@@ -201,11 +201,13 @@ export struct LyricRowView {
         .clip(false)
       } else {
         Text(this.line.text)
-          .fontSize(this.isLandscapePhone ? 20 : 23)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.index === this.activeIndex ? this.colors.textPrimary : this.colors.textLyricInactive)
-          .lineHeight(this.isLandscapePhone ? 32 : 36)
-          .padding({ top: 3, bottom: 2 })
+          .fontSize(this.line.isBackground ? (this.isLandscapePhone ? 15 : 17) : (this.isLandscapePhone ? 20 : 23))
+          .fontWeight(this.line.isBackground ? FontWeight.Medium : FontWeight.Bold)
+          .fontColor(this.index === this.activeIndex
+            ? (this.line.isBackground ? this.colors.textSecondary : this.colors.textPrimary)
+            : this.colors.textLyricInactive)
+          .lineHeight(this.line.isBackground ? (this.isLandscapePhone ? 22 : 25) : (this.isLandscapePhone ? 32 : 36))
+          .padding({ top: this.line.isBackground ? 1 : 3, bottom: 2 })
           .width('100%')
           .textAlign(this.line.agent === 'v2' ? TextAlign.End : TextAlign.Start)
           .textShadow(
@@ -245,7 +247,12 @@ export struct LyricRowView {
       }
     }
     .width('100%')
-    .padding({ left: this.isLandscapePhone ? 18 : 26, right: this.isLandscapePhone ? 18 : 26, top: 10, bottom: 8 })
+    .padding({
+      left: this.isLandscapePhone ? 18 : 26,
+      right: this.isLandscapePhone ? 18 : 26,
+      top: this.line.isBackground ? 2 : 10,
+      bottom: this.line.isBackground ? 6 : 8
+    })
     .clip(false)
     .opacity(
       this.index === this.activeIndex

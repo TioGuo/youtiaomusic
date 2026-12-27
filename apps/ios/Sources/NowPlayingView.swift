@@ -150,12 +150,12 @@ struct NowPlayingStage: View {
                   }
                   if isCurrent && !line.words.isEmpty {
                     wordHighlightedText(line.words, elapsedMs: elapsedMs)
-                      .font((compact ? Font.title3 : Font.title2).bold())
+                      .font(line.isBackground ? .subheadline.weight(.medium) : (compact ? Font.title3 : Font.title2).bold())
                       .multilineTextAlignment(right ? .trailing : .leading)
                   } else {
                     Text(line.text)
-                      .font((compact ? Font.title3 : Font.title2).bold())
-                      .foregroundStyle(Color.adaptiveInk)
+                      .font(line.isBackground ? .subheadline.weight(.medium) : (compact ? Font.title3 : Font.title2).bold())
+                      .foregroundStyle(line.isBackground ? AppTheme.textSecondary : Color.adaptiveInk)
                       .multilineTextAlignment(right ? .trailing : .leading)
                   }
                   if model.showRomanization && !line.romanization.isEmpty {

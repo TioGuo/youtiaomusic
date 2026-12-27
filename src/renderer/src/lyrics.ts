@@ -62,7 +62,7 @@ function timedRange(element: Element): WordTiming | undefined {
   if (endMs !== null && Number.isFinite(endMs) && endMs > startMs) return { startMs, endMs }
 }
 
-function wordsOf(line: Element) {
+function wordsOf(line: Element, skipBackground = true) {
   const words: LyricWord[] = []
   function append(input: string, timing?: WordTiming) {
     const previous = words.at(-1)
@@ -72,7 +72,7 @@ function wordsOf(line: Element) {
     if (previous && previous.timing === timing) previous.text += text
     else words.push({ text, timing })
   }
-  function walk(node: Node, inherited?: WordTiming) {
+  function walk(node: Node, inherited?: WordTiming, root = false) {
     if (node instanceof Text) {
       if (!/^\s*\n\s*$/.test(node.data)) append(node.data, inherited)
       return
@@ -81,12 +81,11 @@ function wordsOf(line: Element) {
     const kind = role(node)
     const ruby = node.getAttributeNS('http://www.w3.org/ns/ttml#styling', 'ruby')
     if ((kind && auxiliaryRoles.includes(kind)) || ruby === 'text' || ruby === 'textContainer') return
-    if (kind === 'x-bg') append(' ')
+    if (skipBackground && !root && kind === 'x-bg') return
     const timing = node.localName === 'span' ? timedRange(node) ?? inherited : inherited
     for (const child of node.childNodes) walk(child, timing)
-    if (kind === 'x-bg') append(' ')
   }
-  walk(line)
+  walk(line, undefined, true)
   const last = words.at(-1)
   if (last) last.text = last.text.trimEnd()
   return words.some(word => word.timing) ? words.filter(word => word.text) : undefined
@@ -140,25 +139,55 @@ function parseCommunityLyrics(xml: string): LyricLine[] {
     .filter(agent => agent.getAttribute('type') === 'group')
     .map(agent => agent.getAttribute('xml:id')))
 
-  // AMLL 兼容行内附加歌词以及由 itunes:key 关联的头部轨道。
+  // AMLL 兼容行内附加歌词、背景人声（x-bg）以及由 itunes:key 关联的头部轨道。
   const lines = [...body.getElementsByTagNameNS('*', 'p')].flatMap(line => {
     const timeMs = ttmlTime(line.getAttribute('begin'))
-    const words = wordsOf(line)
-    const text = words?.map(word => word.text).join('') ?? textOf(line)
-    if (timeMs === null || !Number.isFinite(timeMs) || !text) return []
-    const key = line.getAttributeNS('http://music.apple.com/lyric-ttml-internal', 'key') ?? line.getAttribute('itunes:key') ?? ''
+    if (timeMs === null || !Number.isFinite(timeMs)) return []
     const spans = [...line.getElementsByTagNameNS('*', 'span')]
-    const backgrounds = spans.filter(span => role(span) === 'x-bg')
+    const backgrounds = spans.filter(span => role(span) === 'x-bg'
+      && !spans.some(other => other !== span && role(other) === 'x-bg' && other.contains(span)))
+    const key = line.getAttributeNS('http://music.apple.com/lyric-ttml-internal', 'key') ?? line.getAttribute('itunes:key') ?? ''
+    const agents = lineAgents(line)
     const inline = (kind: string) => preferredText(spans.filter(span => role(span) === kind
       && !backgrounds.some(background => background.contains(span))))
-    return [{
-      timeMs, text, words,
-      endMs: timedRange(line)?.endMs ?? words?.findLast(word => word.timing)?.timing?.endMs,
-      agents: lineAgents(line),
-      translation: inline('x-translation') ?? translations.get(key)?.text,
-      romanization: inline('x-roman') ?? romanizations.get(key)?.text,
-    }]
-  }).sort((a, b) => a.timeMs - b.timeMs)
+
+    const rows: (LyricLine & { agents: string[] })[] = []
+    const words = wordsOf(line, true)
+    const text = words?.map(word => word.text).join('') ?? textOf(line, true)
+    const lastMainWordEnd = words?.findLast(word => word.timing)?.timing?.endMs
+    const lineEndMs = timedRange(line)?.endMs
+    if (text) {
+      rows.push({
+        timeMs, text, words,
+        endMs: backgrounds.length && lastMainWordEnd ? lastMainWordEnd : (lineEndMs ?? lastMainWordEnd),
+        agents,
+        translation: inline('x-translation') ?? translations.get(key)?.text,
+        romanization: inline('x-roman') ?? romanizations.get(key)?.text,
+      })
+    }
+
+    for (const bg of backgrounds) {
+      const bgWords = wordsOf(bg, false)
+      const bgText = bgWords?.map(word => word.text).join('') ?? textOf(bg, false)
+      if (!bgText) continue
+      const bgRange = timedRange(bg)
+      const bgStart = bgRange?.startMs ?? ttmlTime(bg.getAttribute('begin'))
+        ?? bgWords?.find(word => word.timing)?.timing?.startMs ?? timeMs
+      const bgEnd = bgRange?.endMs ?? bgWords?.findLast(word => word.timing)?.timing?.endMs ?? lineEndMs
+      const bgSpans = [...bg.getElementsByTagNameNS('*', 'span')]
+      rows.push({
+        timeMs: bgStart,
+        text: bgText,
+        words: bgWords,
+        endMs: bgEnd,
+        agents,
+        isBackground: true,
+        translation: preferredText(bgSpans.filter(span => role(span) === 'x-translation')),
+        romanization: preferredText(bgSpans.filter(span => role(span) === 'x-roman')),
+      })
+    }
+    return rows
+  }).sort((a, b) => a.timeMs - b.timeMs || Number(!!a.isBackground) - Number(!!b.isBackground))
 
   // v1 是常见的主声部；自定义 ID 则以第一个独唱声部为主。
   const voices = lines.flatMap(line => line.agents.length === 1 && !groups.has(line.agents[0]) ? line.agents : [])

@@ -217,6 +217,7 @@ export interface LyricLine {
   translation?: string
   romanization?: string
   isDuet?: boolean
+  isBackground?: boolean
 }
 
 export function parseLyrics(source: string): LyricLine[] {
@@ -270,9 +271,10 @@ export function activeLyric(lines: LyricLine[], timeMs: number): number {
 export function activeLyricRows(lines: LyricLine[], timeMs: number): [number, number] {
   const primary = activeLyric(lines, timeMs)
   const line = lines[primary]
-  if (line?.isDuet === undefined) return [primary, -1]
-  // 两个声部重叠时，上一声部仍按照自己的时间轴继续高亮。
-  const harmony = lines.findLastIndex((entry, index) => index < primary && entry.isDuet !== line.isDuet
+  if (!line) return [primary, -1]
+  // 两个声部或背景人声重叠时，上一声部仍按照自己的时间轴继续高亮。
+  const harmony = lines.findLastIndex((entry, index) => index < primary
+    && (entry.isBackground !== line.isBackground || (line.isDuet !== undefined && entry.isDuet !== line.isDuet))
     && !!entry.words && (entry.endMs ?? 0) > timeMs)
   return [primary, harmony]
 }

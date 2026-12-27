@@ -210,10 +210,10 @@ internal fun SyncedLyricList(
                 val popScale = 1f + 0.045f * sinP
                 Text(
                   text = w.text,
-                  color = appColors().textPrimary.copy(alpha = wordAlpha),
-                  fontSize = if (compact) 21.sp else 24.sp,
-                  fontWeight = FontWeight.Bold,
-                  lineHeight = if (compact) 30.sp else 35.sp,
+                  color = (if (line.isBackground) appColors().textSecondary else appColors().textPrimary).copy(alpha = wordAlpha),
+                  fontSize = if (line.isBackground) (if (compact) 15.sp else 17.sp) else (if (compact) 21.sp else 24.sp),
+                  fontWeight = if (line.isBackground) FontWeight.Medium else FontWeight.Bold,
+                  lineHeight = if (line.isBackground) (if (compact) 22.sp else 25.sp) else (if (compact) 30.sp else 35.sp),
                   modifier = Modifier.graphicsLayer {
                     translationY = liftPx
                     scaleX = popScale
@@ -225,10 +225,10 @@ internal fun SyncedLyricList(
           } else {
             Text(
               line.text,
-              color = appColors().textPrimary,
-              fontSize = if (compact) 21.sp else 24.sp,
-              fontWeight = FontWeight.Bold,
-              lineHeight = if (compact) 30.sp else 35.sp,
+              color = if (line.isBackground) appColors().textSecondary else appColors().textPrimary,
+              fontSize = if (line.isBackground) (if (compact) 15.sp else 17.sp) else (if (compact) 21.sp else 24.sp),
+              fontWeight = if (line.isBackground) FontWeight.Medium else FontWeight.Bold,
+              lineHeight = if (line.isBackground) (if (compact) 22.sp else 25.sp) else (if (compact) 30.sp else 35.sp),
               textAlign = align,
               modifier = Modifier.fillMaxWidth()
             )

@@ -216,6 +216,7 @@ struct LyricLine: Codable, Identifiable, Equatable {
   var romanization: String
   let agent: String
   let words: [LyricWord]
+  var isBackground: Bool = false
 }
 
 struct ParsedLyrics: Codable {
@@ -953,6 +954,81 @@ enum Catalog {
     decodeEntities(raw.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression))
   }
 
+  private struct TtmlSpanNode {
+    let attrs: String
+    let body: String
+    let trailingSpace: String
+  }
+
+  private struct TtmlSpanContent {
+    let words: [LyricWord]
+    let translation: String
+    let romanization: String
+    let bgSpans: [TtmlSpanNode]
+  }
+
+  private static func extractTopLevelSpans(_ xml: String) -> [TtmlSpanNode] {
+    var result: [TtmlSpanNode] = []
+    let ns = xml as NSString
+    let matches = regexMatches(#"<(\/?)(?:\w+:)?span\b([^>]*)>"#, in: xml)
+    var depth = 0
+    var openAttrs = ""
+    var bodyStart = -1
+    for m in matches {
+      let isClose = group(m, 1, in: xml) == "/"
+      let attrs = group(m, 2, in: xml)
+      let isSelfClosing = !isClose && attrs.trimmingCharacters(in: .whitespaces).hasSuffix("/")
+      if !isClose {
+        if depth == 0 && !isSelfClosing {
+          openAttrs = attrs
+          bodyStart = m.range.location + m.range.length
+        }
+        if !isSelfClosing { depth += 1 }
+      } else if depth > 0 {
+        depth -= 1
+        if depth == 0 && bodyStart >= 0 {
+          let body = ns.substring(with: NSRange(location: bodyStart, length: max(0, m.range.location - bodyStart)))
+          let nextLoc = m.range.location + m.range.length
+          var trailingSpace = ""
+          if nextLoc < ns.length {
+            let ch = ns.substring(with: NSRange(location: nextLoc, length: 1))
+            if ch.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { trailingSpace = " " }
+          }
+          result.append(TtmlSpanNode(attrs: openAttrs, body: body, trailingSpace: trailingSpace))
+          bodyStart = -1
+        }
+      }
+    }
+    return result
+  }
+
+  private static func parseTtmlSpanContent(_ inner: String) -> TtmlSpanContent {
+    var translation = ""
+    var romanization = ""
+    var words: [LyricWord] = []
+    var bgSpans: [TtmlSpanNode] = []
+    for sp in extractTopLevelSpans(inner) {
+      let role = attrValue(sp.attrs, "role").lowercased()
+      if role == "x-translation" {
+        translation = stripTags(sp.body).trimmingCharacters(in: .whitespacesAndNewlines)
+      } else if role == "x-roman" {
+        romanization = stripTags(sp.body).trimmingCharacters(in: .whitespacesAndNewlines)
+      } else if role == "x-bg" {
+        bgSpans.append(sp)
+      } else {
+        let wBegin = attrValue(sp.attrs, "begin")
+        let wText = stripTags(sp.body) + sp.trailingSpace
+        if !wBegin.isEmpty && !wText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          let ws = parseTtmlTimestamp(wBegin)
+          let wEnd = attrValue(sp.attrs, "end")
+          let we = wEnd.isEmpty ? ws + 300 : parseTtmlTimestamp(wEnd)
+          words.append(LyricWord(startMs: ws, endMs: max(we, ws + 60), text: wText))
+        }
+      }
+    }
+    return TtmlSpanContent(words: words, translation: translation, romanization: romanization, bgSpans: bgSpans)
+  }
+
   private static func parseTtmlLyrics(_ xml: String) -> [LyricLine] {
     var lines: [LyricLine] = []
     let pMatches = regexMatches(#"<(?:\w+:)?p\b([^>]*)>(.*?)</(?:\w+:)?p>"#, in: xml)
@@ -967,63 +1043,70 @@ enum Catalog {
       let agentRaw = attrValue(attrs, "agent").lowercased()
       let agent = (agentRaw == "v2" || agentRaw.hasSuffix("2")) ? "v2" : "v1"
 
-      var translation = ""
-      var romanization = ""
-      var words: [LyricWord] = []
-      var lastWordEndLoc: Int = -1
-
-      for sm in regexMatches(#"<(?:\w+:)?span\b([^>]*)>(.*?)</(?:\w+:)?span>"#, in: inner) {
-        let sAttrs = group(sm, 1, in: inner)
-        let sBody = group(sm, 2, in: inner)
-        let role = attrValue(sAttrs, "role").lowercased()
-        if role == "x-translation" {
-          translation = stripTags(sBody).trimmingCharacters(in: .whitespacesAndNewlines)
-        } else if role == "x-roman" {
-          romanization = stripTags(sBody).trimmingCharacters(in: .whitespacesAndNewlines)
-        } else if role != "x-bg" {
-          let wBegin = attrValue(sAttrs, "begin")
-          let wText = stripTags(sBody)
-          if !wBegin.isEmpty && !wText.isEmpty {
-            if lastWordEndLoc >= 0 && sm.range.location > lastWordEndLoc,
-               let gapRange = Range(NSRange(location: lastWordEndLoc, length: sm.range.location - lastWordEndLoc), in: inner),
-               inner[gapRange].rangeOfCharacter(from: .whitespacesAndNewlines) != nil,
-               let last = words.last, !last.text.hasSuffix(" ") {
-              words[words.count - 1] = LyricWord(startMs: last.startMs, endMs: last.endMs, text: last.text + " ")
-            }
-            let ws = parseTtmlTimestamp(wBegin)
-            let wEnd = attrValue(sAttrs, "end")
-            let we = wEnd.isEmpty ? ws + 300 : parseTtmlTimestamp(wEnd)
-            words.append(LyricWord(startMs: ws, endMs: max(we, ws + 60), text: wText))
-            lastWordEndLoc = sm.range.location + sm.range.length
-          }
-        }
-      }
-
+      let parsed = parseTtmlSpanContent(inner)
       let lineText: String
-      if !words.isEmpty {
-        lineText = words.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-      } else {
+      if !parsed.words.isEmpty {
+        lineText = parsed.words.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+      } else if parsed.bgSpans.isEmpty {
         let stripped = inner.replacingOccurrences(
           of: #"<(?:\w+:)?span\b[^>]*role\s*=\s*["']x-(?:translation|roman|bg)["'][^>]*>[\s\S]*?</(?:\w+:)?span>"#,
           with: "",
           options: [.regularExpression, .caseInsensitive]
         )
         lineText = stripTags(stripped).trimmingCharacters(in: .whitespacesAndNewlines)
+      } else {
+        lineText = ""
       }
       if !lineText.isEmpty {
+        let mainEnd = (!parsed.bgSpans.isEmpty && !parsed.words.isEmpty) ? (parsed.words.last?.endMs ?? endMs) : endMs
         lines.append(LyricLine(
           id: "t-\(idx)-\(startMs)",
           timeMs: startMs,
-          endMs: max(endMs, startMs + 500),
+          endMs: max(mainEnd, startMs + 500),
           text: lineText,
-          translation: translation,
-          romanization: romanization,
+          translation: parsed.translation,
+          romanization: parsed.romanization,
           agent: agent,
-          words: words
+          words: parsed.words
         ))
       }
+
+      for (bIdx, bg) in parsed.bgSpans.enumerated() {
+        let bgBeginRaw = attrValue(bg.attrs, "begin")
+        let bgEndRaw = attrValue(bg.attrs, "end")
+        let bgInner = parseTtmlSpanContent(bg.body)
+        let bgText: String
+        if !bgInner.words.isEmpty {
+          bgText = bgInner.words.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+          let stripped = bg.body.replacingOccurrences(
+            of: #"<(?:\w+:)?span\b[^>]*role\s*=\s*["']x-(?:translation|roman)["'][^>]*>[\s\S]*?</(?:\w+:)?span>"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+          )
+          bgText = stripTags(stripped).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !bgText.isEmpty {
+          let bgStart = !bgBeginRaw.isEmpty ? parseTtmlTimestamp(bgBeginRaw) : (bgInner.words.first?.startMs ?? startMs)
+          let bgEnd = !bgEndRaw.isEmpty ? parseTtmlTimestamp(bgEndRaw) : (bgInner.words.last?.endMs ?? endMs)
+          lines.append(LyricLine(
+            id: "bg-\(idx)-\(bIdx)-\(bgStart)",
+            timeMs: bgStart,
+            endMs: max(bgEnd, bgStart + 400),
+            text: bgText,
+            translation: bgInner.translation,
+            romanization: bgInner.romanization,
+            agent: agent,
+            words: bgInner.words,
+            isBackground: true
+          ))
+        }
+      }
     }
-    return lines.sorted { $0.timeMs < $1.timeMs }
+    return lines.sorted { a, b in
+      if a.timeMs != b.timeMs { return a.timeMs < b.timeMs }
+      return (!a.isBackground && b.isBackground)
+    }
   }
 
   private static func parseTimedLrc(_ raw: String) -> [(Int64, String)] {
