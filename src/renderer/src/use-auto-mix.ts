@@ -21,17 +21,21 @@ interface Options {
   nextDuration: number
   fade: number
   accountId?: string
+  onFeaturesRecorded?: () => void
   advance: (stream: Stream, position: number) => boolean
 }
 
 export function useAutoMix({
-  enabled, audio, current, next, currentTrackId, nextTrackId, duration, nextDuration, fade, accountId, advance,
+  enabled, audio, current, next, currentTrackId, nextTrackId, duration, nextDuration, fade, accountId,
+  onFeaturesRecorded, advance,
 }: Options) {
   const [message, setMessage] = useState('')
   const [mixing, setMixing] = useState(false)
   const engine = useRef<MixEngine | null>(null)
   const onAdvance = useRef(advance)
   onAdvance.current = advance
+  const onFeatures = useRef(onFeaturesRecorded)
+  onFeatures.current = onFeaturesRecorded
 
   useEffect(() => {
     if (!enabled) {
@@ -70,6 +74,7 @@ export function useAutoMix({
       if (signal.aborted) return
       recordMixFeature(currentTrackId, mix.outFeature)
       recordMixFeature(nextTrackId, mix.inFeature)
+      onFeatures.current?.()
       const basePrefix = mix.ai ? 'Beat This!' : '本地分析'
       setMessage(`${basePrefix} · ${labels[mix.plan.kind]}`)
       timer = setInterval(() => {

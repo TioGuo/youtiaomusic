@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { orderQueueForAutoMix } from '../../shared/automix'
 import { diagnostics } from '../../shared/diagnostics'
 import type { AudioQuality, Stream, Track } from '../../shared/music'
 import { useMediaSession, type PlayerStatus } from './media-session'
@@ -12,9 +11,12 @@ import { errorText } from './view-helpers'
 import {
   adjacentTrack, appendQueue, createLatestRequest, effectivePlaybackMode, emptyQueue, endFadeFactor,
   extendQueue, moveQueue, pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, removeUpcoming,
-  reorderUpcomingQueue, replaceQueue, replayQueue, shuffleItems, startTrackIndex, type PlaybackMode, type Queue,
+  reorderUpcomingQueue, replaceQueue, replayQueue, shuffleItems, smartReorderUpcoming, startTrackIndex,
+  type PlaybackMode, type Queue,
 } from './player-logic'
-import { readMode, readQuality, saveAutoMix, saveMode, saveQuality, streamBounds } from './player-prefs'
+import {
+  readAutoSmartOrder, readMode, readQuality, saveAutoMix, saveAutoSmartOrder, saveMode, saveQuality, streamBounds,
+} from './player-prefs'
 
 export function usePlayer(accountId?: string) {
   const [audio] = useState(() => {
@@ -42,6 +44,11 @@ export function usePlayer(accountId?: string) {
   const [position, setPosition] = useState(0)
   const [duration, setDuration] = useState(0)
   const [autoMix, setAutoMixState] = useState(readAutoMix)
+  const autoMixRef = useRef(autoMix)
+  autoMixRef.current = autoMix
+  const [autoSmartOrder, setAutoSmartOrderState] = useState(readAutoSmartOrder)
+  const autoSmartOrderRef = useRef(autoSmartOrder)
+  autoSmartOrderRef.current = autoSmartOrder
   const [quality, setQuality] = useState(readQuality)
   const requestedQuality = useRef(quality)
   const [actualQuality, setActualQuality] = useState<AudioQuality | null>(null)
@@ -97,12 +104,37 @@ export function usePlayer(accountId?: string) {
     setQueue(next)
   }
 
+  function applySmartReorder(active: Queue, preserveImmediateNext = false): number {
+    if (isHeartbeat.current || currentMode.current === 'repeat' || active.index < 0) return 0
+    const { earlier: prevIndices, upcoming: harmonized, knownCount, changed } = smartReorderUpcoming(
+      active,
+      ordered(active),
+      getMixFeature,
+      preserveImmediateNext,
+    )
+    if (changed) {
+      if (currentMode.current === 'shuffle') {
+        const nextKeys = [...prevIndices, active.index, ...harmonized]
+          .map(idx => active.entries[idx]?.key)
+          .filter((key): key is number => key !== undefined)
+        shuffle.current = nextKeys
+        setQueue({ ...active })
+      } else {
+        updateQueue(reorderUpcomingQueue(active, harmonized))
+      }
+    }
+    return knownCount
+  }
+
   function changeMode(next: PlaybackMode) {
     if (isHeartbeat.current || next === currentMode.current) return
     currentMode.current = next
     shuffle.current = next === 'shuffle' ? reconcileShuffle(currentQueue.current, []) : []
     setMode(next)
     saveMode(next)
+    if (autoSmartOrderRef.current && next !== 'repeat') {
+      applySmartReorder(currentQueue.current, autoMixRef.current)
+    }
   }
 
   const currentEffectiveMode = () => effectivePlaybackMode(currentMode.current, isHeartbeat.current)
@@ -217,6 +249,7 @@ export function usePlayer(accountId?: string) {
     const entry = next.entries[index]
     if (!entry) return
     updateQueue(next)
+    if (autoSmartOrderRef.current) applySmartReorder(currentQueue.current, false)
     void load(entry.track)
   }
 
@@ -378,6 +411,7 @@ export function usePlayer(accountId?: string) {
         if (!isCurrent()) return
         pendingTracks.current = pendingTracks.current.slice(100)
         updateQueue(extendQueue(currentQueue.current, tracks))
+        if (autoSmartOrderRef.current) applySmartReorder(currentQueue.current, autoMixRef.current)
       }
     } catch (reason) {
       diagnostics.record('queue', 'append page failed', reason)
@@ -416,6 +450,9 @@ export function usePlayer(accountId?: string) {
     next: autoNext && autoNext.id !== selected?.id ? nextStream : null,
     nextDuration: (autoNext?.durationMs ?? 0) / 1000,
     fade: fade.fadeSeconds,
+    onFeaturesRecorded() {
+      if (autoSmartOrderRef.current) applySmartReorder(currentQueue.current, true)
+    },
     advance(stream, seconds) {
       const active = currentQueue.current
       const index = adjacentTrack(active, currentEffectiveMode(), ordered(active), 1, true)
@@ -490,8 +527,17 @@ export function usePlayer(accountId?: string) {
     muted: fade.muted,
     autoMix,
     setAutoMix(value: boolean) {
+      autoMixRef.current = value
       setAutoMixState(value)
       saveAutoMix(value)
+    },
+    autoSmartOrder,
+    setAutoSmartOrder(value: boolean) {
+      autoSmartOrderRef.current = value
+      setAutoSmartOrderState(value)
+      saveAutoSmartOrder(value)
+      if (!value) return 0
+      return applySmartReorder(currentQueue.current, Boolean(engine.current?.active))
     },
     mixing,
     mixMessage,
@@ -525,6 +571,7 @@ export function usePlayer(accountId?: string) {
       setQueueError('')
       setHeartbeatMode(false)
       updateQueue(replaceQueue(currentQueue.current, tracks, startIndex))
+      if (autoSmartOrderRef.current) applySmartReorder(currentQueue.current, false)
       void load(tracks[startIndex], resumeAt)
       if (pendingTracks.current.length) void completePlaylist()
     },
@@ -534,30 +581,7 @@ export function usePlayer(accountId?: string) {
       updateQueue(removeUpcoming(active, key, ordered(active)))
     },
     smartReorderQueue() {
-      const active = currentQueue.current
-      if (isHeartbeat.current || active.index < 0) return 0
-      const currentOrder = ordered(active)
-      const { earlier: prevIndices, upcoming: nextIndices } = queueSections(currentOrder, active.index)
-      if (nextIndices.length < 2) return 0
-      const currentEntry = active.entries[active.index]
-      const currentFeature = currentEntry ? getMixFeature(currentEntry.track.id) : undefined
-      const knownCount = nextIndices.filter(idx => !!getMixFeature(active.entries[idx]?.track.id ?? '')).length
-      if (knownCount < 2) return 0
-      const harmonized = orderQueueForAutoMix(
-        nextIndices,
-        currentFeature,
-        idx => getMixFeature(active.entries[idx]?.track.id ?? ''),
-      )
-      if (currentMode.current === 'shuffle') {
-        const nextKeys = [...prevIndices, active.index, ...harmonized]
-          .map(idx => active.entries[idx]?.key)
-          .filter((key): key is number => key !== undefined)
-        shuffle.current = nextKeys
-        setQueue({ ...active })
-      } else {
-        updateQueue(reorderUpcomingQueue(active, harmonized))
-      }
-      return knownCount
+      return applySmartReorder(currentQueue.current, Boolean(engine.current?.active))
     },
     select,
   }

@@ -592,9 +592,14 @@ function QueuePopover({ player, open, onOpenChange }: {
     const id = setTimeout(() => setRenderBody(false), 280)
     return () => clearTimeout(id)
   }, [open])
-  function onSmartSort() {
-    const count = player.smartReorderQueue?.() ?? 0
-    setSortHint(count >= 2 ? `已按 BPM/调性优化 ${count} 首` : '节拍缓存不足 2 首，听歌后自动积累')
+  function onToggleSmartSort() {
+    const next = !player.autoSmartOrder
+    const count = player.setAutoSmartOrder(next)
+    if (next) {
+      setSortHint(count >= 2 ? `已开启自动顺滑 · 已优化 ${count} 首` : '已开启自动顺滑 · 听歌积累节拍后自动重排')
+    } else {
+      setSortHint('已关闭自动顺滑排歌')
+    }
   }
   return (
     <section id="playback-queue" className="queue-popover" popover="auto" role="dialog" aria-labelledby="queue-title"
@@ -603,10 +608,13 @@ function QueuePopover({ player, open, onOpenChange }: {
       <header className="queue-header">
         <h2 id="queue-title">{player.heartbeat ? '心动模式' : '播放队列'}</h2>
         <div className="queue-header-actions">
-          {!player.heartbeat && player.upcoming.length >= 2 && (
-            <button type="button" className="queue-smart-sort" title="按已分析的 BPM 与 Camelot 调性顺滑重排待播歌曲"
-              onClick={onSmartSort}>
-              <AudioLines size={13} aria-hidden="true" />顺滑排歌
+          {!player.heartbeat && (player.upcoming.length >= 2 || player.autoSmartOrder) && (
+            <button type="button"
+              className={'queue-smart-sort' + (player.autoSmartOrder ? ' is-active' : '')}
+              aria-pressed={player.autoSmartOrder}
+              title={player.autoSmartOrder ? '自动顺滑排歌已开启（点击关闭）' : '开启自动顺滑排歌：按已分析的 BPM 与 Camelot 调性自动重排待播歌曲'}
+              onClick={onToggleSmartSort}>
+              <AudioLines size={13} aria-hidden="true" />{player.autoSmartOrder ? '自动顺滑' : '顺滑排歌'}
             </button>
           )}
           <button className="icon-button" title="关闭播放队列" aria-label="关闭播放队列"

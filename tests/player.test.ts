@@ -5,7 +5,7 @@ import {
   activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, clampFadeSeconds, createLatestRequest,
   easeFade, effectivePlaybackMode, emptyQueue, endFadeFactor, extendQueue, lyricWordProgress, moveQueue, parseLyrics,
   pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, reorderUpcomingQueue,
-  replaceQueue, replayQueue, shuffleItems, startTrackIndex,
+  replaceQueue, replayQueue, shuffleItems, smartReorderUpcoming, startTrackIndex,
 } from '../src/renderer/src/player-logic.ts'
 
 function song(id: string): Track {
@@ -33,6 +33,32 @@ test('smart queue reorder preserves history and current track while reordering o
   const partial = reorderUpcomingQueue(queue, [4, 2])
   assert.deepEqual(partial.entries.map(entry => entry.track.id), ['1', '2', '5', '3', '4'])
   assert.equal(reorderUpcomingQueue(queue, [0, 1]), queue)
+})
+
+test('automatic smart reorder locks immediate next track when preserving active AutoMix', () => {
+  const queue = replaceQueue(emptyQueue, [song('a'), song('b'), song('c'), song('d'), song('e')], 0)
+  const order = queueOrder(queue, null)
+  const features = new Map([
+    ['a', { bpm: 120, camelotNumber: 8, camelotMode: 'B' as const }],
+    ['b', { bpm: 145, camelotNumber: 2, camelotMode: 'A' as const }],
+    ['c', { bpm: 122, camelotNumber: 8, camelotMode: 'B' as const }],
+    ['d', { bpm: 144, camelotNumber: 2, camelotMode: 'A' as const }],
+    ['e', { bpm: 121, camelotNumber: 9, camelotMode: 'B' as const }],
+  ])
+  const full = smartReorderUpcoming(queue, order, id => features.get(id), false)
+  assert.equal(full.changed, true)
+  assert.equal(full.knownCount, 4)
+  assert.equal(queue.entries[full.upcoming[0]].track.id, 'c')
+  assert.equal(queue.entries[full.upcoming[1]].track.id, 'e')
+
+  const preserved = smartReorderUpcoming(queue, order, id => features.get(id), true)
+  assert.equal(preserved.changed, true)
+  assert.equal(queue.entries[preserved.upcoming[0]].track.id, 'b')
+  assert.equal(queue.entries[preserved.upcoming[1]].track.id, 'd')
+
+  const alreadySorted = reorderUpcomingQueue(queue, full.upcoming)
+  const repeat = smartReorderUpcoming(alreadySorted, queueOrder(alreadySorted, null), id => features.get(id), false)
+  assert.equal(repeat.changed, false)
 })
 
 test('recent plays are unique, newest first and bounded', () => {

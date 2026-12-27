@@ -68,6 +68,14 @@ export function saveAutoMix(enabled: boolean) {
   try { localStorage.setItem('youtiao-auto-mix', String(enabled)) } catch { /* Session only. */ }
 }
 
+export function readAutoSmartOrder(): boolean {
+  try { return localStorage.getItem('youtiao-auto-smart-order') === 'true' } catch { return false }
+}
+
+export function saveAutoSmartOrder(enabled: boolean) {
+  try { localStorage.setItem('youtiao-auto-smart-order', String(enabled)) } catch { /* Session only. */ }
+}
+
 export function streamBounds(audio: HTMLAudioElement, stream: Stream | null, fallback: number) {
   const duration = Number.isFinite(audio.duration) ? audio.duration : fallback
   if (!stream?.trial) return { start: 0, end: Math.max(0, duration) }

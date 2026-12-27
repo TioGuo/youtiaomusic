@@ -194,6 +194,17 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
               <span />
             </button>
           </div>
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong>自动顺滑排歌</strong>
+              <span>播放歌单、切歌或完成节拍分析后，按 BPM 与调性自动重排待播队列</span>
+            </div>
+            <button type="button" role="switch" className={'settings-switch' + (player.autoSmartOrder ? ' is-on' : '')}
+              aria-label="自动顺滑排歌" aria-checked={player.autoSmartOrder}
+              onClick={() => player.setAutoSmartOrder(!player.autoSmartOrder)}>
+              <span />
+            </button>
+          </div>
           <BeatModelDownload />
           <div className="settings-row">
             <div className="settings-copy">

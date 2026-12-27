@@ -233,6 +233,10 @@
     cursor: pointer;
   }
   .queue-smart-sort:hover { filter: brightness(1.1); }
+  .queue-smart-sort.is-active {
+    background: var(--accent);
+    color: var(--on-accent, #fff);
+  }
   .queue-sort-hint {
     margin: 0;
     padding: 6px 13px;

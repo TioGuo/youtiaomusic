@@ -1,3 +1,4 @@
+import { orderQueueForAutoMix, type TrackMixFeature } from '../../shared/automix.ts'
 import type { Track } from '../../shared/music'
 
 export interface QueueEntry {
@@ -209,6 +210,36 @@ export function reorderUpcomingQueue(queue: Queue, orderedUpcoming: readonly num
     if (!seen.has(originalIdx)) reordered.push(rest[i])
   }
   return { ...queue, entries: [...head, ...reordered] }
+}
+
+export function smartReorderUpcoming(
+  queue: Queue,
+  order: number[],
+  featureOf: (trackId: string) => TrackMixFeature | undefined,
+  preserveImmediateNext = false,
+): { earlier: number[]; upcoming: number[]; knownCount: number; changed: boolean } {
+  const { earlier, upcoming } = queueSections(order, queue.index)
+  if (queue.index < 0 || upcoming.length < 2) {
+    return { earlier, upcoming, knownCount: 0, changed: false }
+  }
+  const trackFeature = (idx: number) => featureOf(queue.entries[idx]?.track.id ?? '')
+  const knownCount = upcoming.filter(idx => !!trackFeature(idx)).length
+  if (knownCount < 2) {
+    return { earlier, upcoming, knownCount, changed: false }
+  }
+  let nextUpcoming: number[]
+  if (preserveImmediateNext) {
+    const [pinned, ...rest] = upcoming
+    if (rest.length < 2) return { earlier, upcoming, knownCount, changed: false }
+    const anchor = trackFeature(pinned)
+    const harmonizedRest = orderQueueForAutoMix(rest, anchor, trackFeature)
+    nextUpcoming = [pinned, ...harmonizedRest]
+  } else {
+    const anchor = trackFeature(queue.index)
+    nextUpcoming = orderQueueForAutoMix(upcoming, anchor, trackFeature)
+  }
+  const changed = nextUpcoming.some((idx, i) => idx !== upcoming[i])
+  return { earlier, upcoming: nextUpcoming, knownCount, changed }
 }
 
 export function createLatestRequest() {
