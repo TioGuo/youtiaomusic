@@ -3,7 +3,7 @@ import type { Stream } from '../../shared/music'
 import { MixEngine } from './mix-engine'
 import { prepareMix } from './mix-preparation'
 
-const labels = { beatmatch: '保音调对拍', bridge: '原速重拍衔接', crossfade: '等功率交叉淡化' }
+const labels = { beatmatch: '保音调对拍', bridge: '回声扫频衔接', crossfade: '等功率交叉淡化' }
 
 export function readAutoMix() {
   try { return localStorage.getItem('youtiao-auto-mix') === 'true' } catch { return false }

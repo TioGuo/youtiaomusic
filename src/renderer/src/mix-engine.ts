@@ -1,6 +1,27 @@
 import { mixLoudnessGains, type AutoMixPlan } from '../../shared/automix.ts'
 import type { PreparedMix } from './mix-preparation'
 
+function attachVocalDuck(
+  context: AudioContext,
+  input: AudioNode,
+  plan: AutoMixPlan,
+  start: number,
+): AudioNode {
+  if (!plan.vocalDuck) return input
+  const dip = context.createBiquadFilter()
+  dip.type = 'peaking'
+  dip.frequency.value = 1800
+  if (dip.Q) dip.Q.value = 1.0
+  const swap = start + plan.bassSwapProgress * plan.durationSec
+  const begin = start + plan.durationSec * 0.12
+  dip.gain.value = 0
+  dip.gain.setValueAtTime(0, begin)
+  dip.gain.linearRampToValueAtTime(-6, Math.max(begin + 0.1, swap))
+  dip.gain.setValueAtTime(-6, start + plan.durationSec)
+  input.connect(dip)
+  return dip
+}
+
 function deck(context: AudioContext, buffer: AudioBuffer, plan: AutoMixPlan, start: number, incoming: boolean) {
   const source = context.createBufferSource()
   source.buffer = buffer
@@ -12,8 +33,70 @@ function deck(context: AudioContext, buffer: AudioBuffer, plan: AutoMixPlan, sta
   })
   gain.gain.value = incoming ? 0 : 1
   gain.gain.setValueCurveAtTime(curve, start, plan.durationSec)
+  const extraCleanup: (() => void)[] = []
+
   if (plan.kind === 'crossfade') {
-    source.connect(gain)
+    const stage = incoming ? source : attachVocalDuck(context, source, plan, start)
+    stage.connect(gain)
+  } else if (plan.kind === 'bridge') {
+    const swap = start + plan.bassSwapProgress * plan.durationSec
+    const end = start + plan.durationSec
+    if (!incoming) {
+      // DJ High-Pass Sweep lifts out competing drums & bass across mismatched tempos.
+      const hpf = context.createBiquadFilter()
+      hpf.type = 'highpass'
+      hpf.frequency.value = 40
+      if (hpf.Q) hpf.Q.value = 0.85
+      hpf.frequency.setValueAtTime(40, start)
+      if (typeof hpf.frequency.exponentialRampToValueAtTime === 'function') {
+        hpf.frequency.exponentialRampToValueAtTime(220, Math.max(start + 0.1, swap))
+        hpf.frequency.exponentialRampToValueAtTime(2200, Math.max(swap + 0.1, end))
+      } else {
+        hpf.frequency.linearRampToValueAtTime(220, Math.max(start + 0.1, swap))
+        hpf.frequency.linearRampToValueAtTime(2200, Math.max(swap + 0.1, end))
+      }
+      source.connect(hpf)
+      const stage = attachVocalDuck(context, hpf, plan, start)
+      stage.connect(gain)
+
+      // Subtle beat-synced 1/8-note Echo-Out tail carries outgoing energy over the downbeat.
+      if (typeof context.createDelay === 'function') {
+        const beatSec = 60 / Math.max(60, Math.min(200, plan.bpmOut || 120))
+        const echoTime = Math.max(0.15, Math.min(0.45, beatSec * 0.5))
+        const delay = context.createDelay(1)
+        delay.delayTime.value = echoTime
+        const damp = context.createBiquadFilter()
+        damp.type = 'lowpass'
+        damp.frequency.value = 2400
+        const feedback = context.createGain()
+        feedback.gain.value = 0.32
+        const send = context.createGain()
+        send.gain.value = 0
+        send.gain.setValueAtTime(0, start)
+        send.gain.linearRampToValueAtTime(0.32, Math.max(start + 0.1, swap))
+        send.gain.linearRampToValueAtTime(0, Math.max(swap + 0.1, end - 0.15))
+        const wet = context.createGain()
+        wet.gain.value = 1
+        wet.gain.setValueAtTime(1, Math.max(start, end - 0.25))
+        wet.gain.linearRampToValueAtTime(0, end)
+
+        stage.connect(send).connect(delay).connect(damp).connect(wet).connect(gain)
+        damp.connect(feedback).connect(delay)
+        extraCleanup.push(() => {
+          feedback.disconnect()
+          delay.disconnect()
+          wet.disconnect()
+        })
+      }
+    } else {
+      const shelf = context.createBiquadFilter()
+      shelf.type = 'lowshelf'
+      shelf.frequency.value = 150
+      shelf.gain.value = -24
+      shelf.gain.setValueAtTime(-24, Math.max(start, swap - 0.12))
+      shelf.gain.linearRampToValueAtTime(0, swap + 0.08)
+      source.connect(shelf).connect(gain)
+    }
   } else {
     const shelf = context.createBiquadFilter()
     shelf.type = 'lowshelf'
@@ -23,9 +106,11 @@ function deck(context: AudioContext, buffer: AudioBuffer, plan: AutoMixPlan, sta
     shelf.gain.setValueAtTime(shelf.gain.value, swap - 0.08)
     shelf.gain.linearRampToValueAtTime(-3, swap)
     shelf.gain.linearRampToValueAtTime(incoming ? 0 : -30, swap + 0.08)
-    source.connect(shelf).connect(gain)
+    source.connect(shelf)
+    const stage = incoming ? shelf : attachVocalDuck(context, shelf, plan, start)
+    stage.connect(gain)
   }
-  return { source, gain }
+  return { source, gain, cleanup: () => { for (const fn of extraCleanup) fn() } }
 }
 
 function limiter(context: AudioContext) {
@@ -77,11 +162,14 @@ export class MixEngine {
   schedule(mix: PreparedMix, advance: (seconds: number) => boolean, onOverlap?: (mixing: boolean) => void) {
     const { audio, context, media } = this
     const { plan } = mix
-    const delay = plan.outStartSec - audio.currentTime
+    const ramp = Math.max(0, mix.rampSec ?? 0)
+    const takeoverOutSec = plan.outStartSec - ramp
+    const delay = takeoverOutSec - audio.currentTime
     if (this.active || delay < 0.25 || delay > 1.5 || audio.paused || audio.seeking
       || context.state !== 'running' || audio.readyState < 3) return false
 
-    const start = context.currentTime + delay
+    const takeover = context.currentTime + delay
+    const start = takeover + ramp
     const end = start + plan.durationSec
     const outgoing = deck(context, mix.outgoing, plan, start, false)
     const incoming = deck(context, mix.incoming, plan, start, true)
@@ -91,13 +179,13 @@ export class MixEngine {
     outgoing.gain.connect(takeOver).connect(blend.input)
     incoming.gain.connect(release).connect(blend.input)
     blend.shape.connect(this.output)
-    // Ease from the normal stream to the buffered tail just before the shared downbeat.
+    // Ease from the normal stream to the buffered tail at 1.0x speed before any tempo ramp.
     takeOver.gain.value = 0
-    takeOver.gain.setValueAtTime(0, start - 0.12)
-    takeOver.gain.linearRampToValueAtTime(1, start - 0.02)
-    media.gain.setValueAtTime(1, start - 0.12)
-    media.gain.linearRampToValueAtTime(0, start - 0.02)
-    outgoing.source.start(start - 0.15, mix.offset - 0.15, plan.durationSec + 0.15)
+    takeOver.gain.setValueAtTime(0, takeover - 0.12)
+    takeOver.gain.linearRampToValueAtTime(1, takeover - 0.02)
+    media.gain.setValueAtTime(1, takeover - 0.12)
+    media.gain.linearRampToValueAtTime(0, takeover - 0.02)
+    outgoing.source.start(takeover - 0.15, mix.offset - ramp - 0.15, ramp + plan.durationSec + 0.15)
     incoming.source.start(start, plan.inStartSec)
 
     let releasing = false
@@ -111,8 +199,12 @@ export class MixEngine {
     const position = () => plan.inStartSec + context.currentTime - start
     const timer = setInterval(() => {
       const now = context.currentTime
+      if (now < takeover) {
+        if (audio.paused || audio.seeking || Math.abs(takeoverOutSec - audio.currentTime - (takeover - now)) > 0.12) this.cancel()
+        return
+      }
       if (now < start) {
-        if (audio.paused || audio.seeking || Math.abs(plan.outStartSec - audio.currentTime - (start - now)) > 0.12) this.cancel()
+        if (audio.paused || audio.seeking) this.cancel()
         return
       }
       if (!this.clock) {
@@ -151,6 +243,8 @@ export class MixEngine {
       incoming.source.onended = null
       incoming.source.stop()
       outgoing.source.stop()
+      outgoing.cleanup()
+      incoming.cleanup()
       blend.shape.disconnect()
       media.gain.cancelScheduledValues(0)
       media.gain.value = 1

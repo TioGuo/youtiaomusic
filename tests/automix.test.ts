@@ -137,3 +137,62 @@ test('mixLoudnessGains matches louder track down at start and restores smoothly'
   assert.equal(louderOut.outGain, 0.5)
   assert.equal(louderOut.inGain, 1)
 })
+
+test('vocal detection avoids long vocal-on-vocal overlaps and enables mid ducking', () => {
+  const sr = AUTOMIX_SAMPLE_RATE
+  const addVocals = (base: Float32Array, fromSec: number, toSec: number) => {
+    const out = Float32Array.from(base)
+    const from = Math.max(0, Math.round(fromSec * sr))
+    const to = Math.min(out.length, Math.round(toSec * sr))
+    for (let i = from; i < to; i++) {
+      const t = i / sr
+      // Sustained centered singing formants in 600-2000 Hz
+      out[i] += 0.45 * Math.sin(2 * Math.PI * 660 * t)
+        + 0.35 * Math.sin(2 * Math.PI * 1320 * t)
+        + 0.2 * Math.sin(2 * Math.PI * 1980 * t)
+    }
+    return out
+  }
+
+  const instA = synthBeatTrack({ bpm: 120, durationSec: 26, rootHz: 220 })
+  const instB = synthBeatTrack({ bpm: 122, durationSec: 26, rootHz: 220 })
+  const sideZero = new Float32Array(instA.length)
+  const vocalA = addVocals(instA, 0, 25)
+  const vocalB = addVocals(instB, 0, 25)
+
+  const outInst = analyzeTrackSegment(instA, { side22k: sideZero, windowStartSec: 154, trackDurationSec: 180, role: 'outgoing' })
+  const inInst = analyzeTrackSegment(instB, { side22k: sideZero, windowStartSec: 0, trackDurationSec: 180, role: 'incoming' })
+  const outVocal = analyzeTrackSegment(vocalA, { side22k: sideZero, windowStartSec: 154, trackDurationSec: 180, role: 'outgoing' })
+  const inVocal = analyzeTrackSegment(vocalB, { side22k: sideZero, windowStartSec: 0, trackDurationSec: 180, role: 'incoming' })
+
+  const instMean = outInst.vocalFrames.reduce((a, b) => a + b, 0) / outInst.vocalFrames.length
+  const vocalMean = outVocal.vocalFrames.reduce((a, b) => a + b, 0) / outVocal.vocalFrames.length
+  assert.ok(vocalMean > instMean + 0.2, `expected vocal score (${vocalMean}) > instrumental (${instMean})`)
+
+  const instPlan = planAutoMix(outInst, inInst)
+  const clashPlan = planAutoMix(outVocal, inVocal)
+  assert.equal(clashPlan.kind, 'beatmatch')
+  assert.ok(clashPlan.durationSec < instPlan.durationSec, `expected vocal clash to shorten mix (${clashPlan.durationSec}s vs ${instPlan.durationSec}s)`)
+  assert.equal(clashPlan.vocalDuck, true)
+  assert.ok((clashPlan.vocalClash ?? 0) >= 0.24)
+})
+
+test('cross-BPM bridge stays tight and K-weighting prioritizes audible presence over sub-bass', () => {
+  const sr = AUTOMIX_SAMPLE_RATE
+  const subOnly = new Float32Array(12 * sr)
+  const bright = new Float32Array(12 * sr)
+  for (let i = 0; i < subOnly.length; i++) {
+    const t = i / sr
+    subOnly[i] = 0.5 * Math.sin(2 * Math.PI * 35 * t)
+    bright[i] = 0.5 * Math.sin(2 * Math.PI * 2000 * t)
+  }
+  const subAnalysis = analyzeTrackSegment(subOnly, { windowStartSec: 0, trackDurationSec: 60, role: 'incoming' })
+  const brightAnalysis = analyzeTrackSegment(bright, { windowStartSec: 0, trackDurationSec: 60, role: 'incoming' })
+  assert.ok(brightAnalysis.refRms > subAnalysis.refRms * 1.8, 'K-weighting should rate 2 kHz louder than 35 Hz')
+
+  const out100 = analyzeTrackSegment(synthBeatTrack({ bpm: 100, durationSec: 24 }), { windowStartSec: 156, trackDurationSec: 180, role: 'outgoing' })
+  const in120 = analyzeTrackSegment(synthBeatTrack({ bpm: 120, durationSec: 24 }), { windowStartSec: 0, trackDurationSec: 180, role: 'incoming' })
+  const bridge = planAutoMix(out100, in120)
+  assert.equal(bridge.kind, 'bridge')
+  assert.ok(bridge.durationSec <= 5.8, `expected tight DJ bridge <= 5.8s, got ${bridge.durationSec}`)
+})

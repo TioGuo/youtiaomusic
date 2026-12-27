@@ -14,6 +14,7 @@ export interface TrackSegmentAnalysis {
   downbeats: number[]
   refRms: number
   rmsFrames: number[]
+  vocalFrames: number[]
   introStartSec: number
   bodyEndSec: number
   chromaFrames: Float32Array[]
@@ -30,6 +31,8 @@ export interface AutoMixPlan {
   bpmOut: number
   bpmIn: number
   harmonicSim: number
+  vocalClash?: number
+  vocalDuck?: boolean
 }
 
 const FFT_SIZE = 1024
@@ -100,13 +103,59 @@ function median(values: number[]): number {
   return percentile(values, 0.5)
 }
 
+// Two-stage ITU-R BS.1770 K-weighting (+4 dB high-shelf at 1.5 kHz + 38 Hz high-pass)
+// so loudness alignment reflects perceived volume instead of raw sub-bass energy.
+function kWeightSamples(samples: Float32Array, sampleRate: number): Float32Array {
+  const out = new Float32Array(samples.length)
+  if (!samples.length) return out
+
+  // Stage 1: +4 dB high-shelf at 1500 Hz, Q = 1/sqrt(2)
+  const A = 10 ** (4 / 40)
+  const w0 = (2 * Math.PI * 1500) / sampleRate
+  const cos0 = Math.cos(w0)
+  const sin0 = Math.sin(w0)
+  const alpha0 = sin0 / (2 * Math.SQRT1_2)
+  const sqrtA2 = 2 * Math.sqrt(A) * alpha0
+  const a0s = (A + 1) - (A - 1) * cos0 + sqrtA2
+  const b0s = (A * ((A + 1) + (A - 1) * cos0 + sqrtA2)) / a0s
+  const b1s = (-2 * A * ((A - 1) + (A + 1) * cos0)) / a0s
+  const b2s = (A * ((A + 1) + (A - 1) * cos0 - sqrtA2)) / a0s
+  const a1s = (2 * ((A - 1) - (A + 1) * cos0)) / a0s
+  const a2s = ((A + 1) - (A - 1) * cos0 - sqrtA2) / a0s
+
+  // Stage 2: 2nd-order high-pass at 38 Hz, Q = 0.5
+  const w1 = (2 * Math.PI * 38) / sampleRate
+  const cos1 = Math.cos(w1)
+  const sin1 = Math.sin(w1)
+  const alpha1 = sin1 / (2 * 0.5)
+  const a0h = 1 + alpha1
+  const b0h = ((1 + cos1) / 2) / a0h
+  const b1h = (-(1 + cos1)) / a0h
+  const b2h = ((1 + cos1) / 2) / a0h
+  const a1h = (-2 * cos1) / a0h
+  const a2h = (1 - alpha1) / a0h
+
+  let sx1 = 0, sx2 = 0, sy1 = 0, sy2 = 0
+  let hx1 = 0, hx2 = 0, hy1 = 0, hy2 = 0
+  for (let i = 0; i < samples.length; i++) {
+    const x = samples[i]
+    const y1 = b0s * x + b1s * sx1 + b2s * sx2 - a1s * sy1 - a2s * sy2
+    sx2 = sx1; sx1 = x; sy2 = sy1; sy1 = y1
+    const y2 = b0h * y1 + b1h * hx1 + b2h * hx2 - a1h * hy1 - a2h * hy2
+    hx2 = hx1; hx1 = y1; hy2 = hy1; hy1 = y2
+    out[i] = y2
+  }
+  return out
+}
+
 function computeRmsFrames(samples: Float32Array, sampleRate: number): number[] {
+  const weighted = kWeightSamples(samples, sampleRate)
   const hop = Math.max(1, Math.round(sampleRate * 0.1))
   const frames: number[] = []
-  for (let start = 0; start + hop <= samples.length; start += hop) {
+  for (let start = 0; start + hop <= weighted.length; start += hop) {
     let sum = 0
     for (let i = 0; i < hop; i++) {
-      const v = samples[start + i]
+      const v = weighted[start + i]
       sum += v * v
     }
     frames.push(Math.sqrt(sum / hop))
@@ -114,34 +163,63 @@ function computeRmsFrames(samples: Float32Array, sampleRate: number): number[] {
   return frames
 }
 
-function computeChromaFrames(samples: Float32Array, sampleRate: number): Float32Array[] {
-  const frames: Float32Array[] = []
+function computeChromaAndVocalFrames(
+  samples: Float32Array,
+  sampleRate: number,
+  rmsFrames: number[],
+  refRms: number,
+  sideSamples?: Float32Array,
+) {
+  const chromaFrames: Float32Array[] = []
+  const rawVocal: number[] = []
   const real = new Float32Array(CHROMA_FFT_SIZE)
   const imag = new Float32Array(CHROMA_FFT_SIZE)
   const minBin = Math.max(1, Math.floor((55 * CHROMA_FFT_SIZE) / sampleRate))
-  const maxBin = Math.min(CHROMA_FFT_SIZE / 2 - 1, Math.ceil((4000 * CHROMA_FFT_SIZE) / sampleRate))
-  const binMidi = new Float32Array(maxBin + 1)
-  for (let b = minBin; b <= maxBin; b++) {
+  const chromaMaxBin = Math.min(CHROMA_FFT_SIZE / 2 - 1, Math.ceil((4000 * CHROMA_FFT_SIZE) / sampleRate))
+  const lowMaxBin = Math.max(minBin + 1, Math.ceil((260 * CHROMA_FFT_SIZE) / sampleRate))
+  const vocalMinBin = Math.max(lowMaxBin + 1, Math.floor((300 * CHROMA_FFT_SIZE) / sampleRate))
+  const vocalMaxBin = Math.min(chromaMaxBin, Math.ceil((3400 * CHROMA_FFT_SIZE) / sampleRate))
+  const highMaxBin = Math.min(CHROMA_FFT_SIZE / 2 - 1, Math.ceil((8500 * CHROMA_FFT_SIZE) / sampleRate))
+  const binMidi = new Float32Array(chromaMaxBin + 1)
+  for (let b = minBin; b <= chromaMaxBin; b++) {
     const freq = (b * sampleRate) / CHROMA_FFT_SIZE
     binMidi[b] = 69 + 12 * Math.log2(freq / 440)
   }
 
-  for (let start = 0; start + CHROMA_FFT_SIZE <= samples.length; start += CHROMA_HOP_SIZE) {
+  let frameIdx = 0
+  for (let start = 0; start + CHROMA_FFT_SIZE <= samples.length; start += CHROMA_HOP_SIZE, frameIdx++) {
     for (let i = 0; i < CHROMA_FFT_SIZE; i++) {
       real[i] = samples[start + i] * hann2048[i]
       imag[i] = 0
     }
     fftInPlace(real, imag)
     const chroma = new Float32Array(12)
-    for (let b = minBin; b <= maxBin; b++) {
+    let lowPow = 0
+    let vocalPow = 0
+    let vocalPeak = 0
+    let vocalBins = 0
+    let highPow = 0
+
+    for (let b = minBin; b <= highMaxBin; b++) {
       const mag = Math.hypot(real[b], imag[b])
       if (mag <= 1e-6) continue
-      const midi = ((binMidi[b] % 12) + 12) % 12
-      const low = Math.floor(midi) % 12
-      const high = (low + 1) % 12
-      const frac = midi - Math.floor(midi)
-      chroma[low] += mag * (1 - frac)
-      chroma[high] += mag * frac
+      const pow = mag * mag
+      if (b <= lowMaxBin) lowPow += pow
+      else if (b >= vocalMinBin && b <= vocalMaxBin) {
+        vocalPow += pow
+        if (pow > vocalPeak) vocalPeak = pow
+        vocalBins++
+      } else if (b > vocalMaxBin) {
+        highPow += pow
+      }
+      if (b <= chromaMaxBin) {
+        const midi = ((binMidi[b] % 12) + 12) % 12
+        const low = Math.floor(midi) % 12
+        const high = (low + 1) % 12
+        const frac = midi - Math.floor(midi)
+        chroma[low] += mag * (1 - frac)
+        chroma[high] += mag * frac
+      }
     }
     let norm = 0
     for (let c = 0; c < 12; c++) norm += chroma[c] * chroma[c]
@@ -149,9 +227,44 @@ function computeChromaFrames(samples: Float32Array, sampleRate: number): Float32
     if (norm > 1e-6) {
       for (let c = 0; c < 12; c++) chroma[c] /= norm
     }
-    frames.push(chroma)
+    chromaFrames.push(chroma)
+
+    // Estimate vocal presence from 300-3400 Hz band dominance, harmonic peakiness,
+    // and stereo center-channel (Mid vs Side) concentration when stereo is available.
+    const totalPow = lowPow + vocalPow + highPow + 1e-9
+    const bandRatio = vocalPow / totalPow
+    const meanVocalPow = vocalBins > 0 ? vocalPow / vocalBins : 0
+    const peakiness = meanVocalPow > 1e-9 ? Math.min(1, (vocalPeak / meanVocalPow) / 18) : 0
+    let centerFactor = 1
+    if (sideSamples && start + CHROMA_HOP_SIZE <= sideSamples.length) {
+      let midEnergy = 0
+      let sideEnergy = 0
+      for (let i = 0; i < CHROMA_HOP_SIZE; i++) {
+        const m = samples[start + i]
+        const s = sideSamples[start + i]
+        midEnergy += m * m
+        sideEnergy += s * s
+      }
+      const midShare = midEnergy / (midEnergy + sideEnergy + 1e-9)
+      const centerBias = Math.max(0, Math.min(1, (midShare - 0.35) / 0.5))
+      centerFactor = 0.5 + 0.5 * centerBias
+    }
+    const frameRms = rmsFrames[frameIdx] ?? 0
+    const loudGate = refRms > 1e-4 ? Math.max(0, Math.min(1, (frameRms / refRms - 0.22) / 0.38)) : 0
+    const score = loudGate * centerFactor
+      * Math.max(0, Math.min(1, (bandRatio - 0.2) / 0.5))
+      * (0.4 + 0.6 * peakiness)
+    rawVocal.push(Math.max(0, Math.min(1, score)))
   }
-  return frames
+
+  // Smooth over 300 ms to suppress brief drum/snare transients while preserving vocal phrases.
+  const vocalFrames = rawVocal.map((_, i) => {
+    const a = rawVocal[Math.max(0, i - 1)]
+    const b = rawVocal[i]
+    const c = rawVocal[Math.min(rawVocal.length - 1, i + 1)]
+    return (a + b + c) / 3
+  })
+  return { chromaFrames, vocalFrames }
 }
 
 function computeOnsetEnvelopes(samples: Float32Array, sampleRate: number) {
@@ -484,6 +597,7 @@ export function attackOffset(samples: Float32Array, beats: number[], sampleRate:
 export function analyzeTrackSegment(
   samples22k: Float32Array,
   options: {
+    side22k?: Float32Array
     prediction?: { beats: number[], downbeats: number[] }
     windowStartSec: number
     trackDurationSec: number
@@ -519,7 +633,9 @@ export function analyzeTrackSegment(
     }
   }
 
-  const chromaFrames = computeChromaFrames(samples22k, sampleRate)
+  const { chromaFrames, vocalFrames } = computeChromaAndVocalFrames(
+    samples22k, sampleRate, rmsFrames, refRms, options.side22k,
+  )
   const prediction = options.prediction
   const envelope = prediction ? null : computeOnsetEnvelopes(samples22k, sampleRate)
   const rawBeats = envelope
@@ -548,6 +664,7 @@ export function analyzeTrackSegment(
     downbeats: localDownbeats.map(absoluteTime),
     refRms,
     rmsFrames,
+    vocalFrames,
     introStartSec: options.windowStartSec + introStartSec,
     bodyEndSec: options.windowStartSec + bodyEndLocal,
     chromaFrames,
@@ -584,6 +701,34 @@ function cosineSimilarity(a: Float32Array, b: Float32Array): number {
   return Math.max(0, Math.min(1, dot))
 }
 
+function vocalAt(analysis: TrackSegmentAnalysis, absoluteSec: number): number {
+  const frames = analysis.vocalFrames
+  if (!frames?.length) return 0
+  const idx = Math.max(0, Math.min(frames.length - 1, Math.round((absoluteSec - analysis.windowStartSec) * 10)))
+  return frames[idx]
+}
+
+function measureVocalClash(
+  outgoing: TrackSegmentAnalysis,
+  outStartSec: number,
+  outSpanSec: number,
+  incoming: TrackSegmentAnalysis,
+  inStartSec: number,
+  durationSec: number,
+): number {
+  const steps = 10
+  let sum = 0
+  for (let i = 0; i < steps; i++) {
+    const u = (i + 0.5) / steps
+    const outV = vocalAt(outgoing, outStartSec + u * outSpanSec)
+    const inV = vocalAt(incoming, inStartSec + u * durationSec)
+    // Weight the middle of the crossfade where both decks are near full audible energy.
+    const weight = 0.5 + 0.5 * Math.sin(u * Math.PI)
+    sum += outV * inV * weight
+  }
+  return Math.min(1, (sum / steps) * 1.35)
+}
+
 export function planAutoMix(
   outgoing: TrackSegmentAnalysis,
   incoming: TrackSegmentAnalysis,
@@ -603,60 +748,70 @@ export function planAutoMix(
 
   // Tier 1: Beatmatched AutoMix (speed difference <= 8%, pitch-preserving tempo sync on outgoing)
   if (canUseGrid && speedDiff <= 0.08) {
-    const inStart = incoming.downbeats.find(t => t >= Math.max(0, incoming.introStartSec - 0.15)) ?? incoming.downbeats[0]
+    const firstIn = incoming.downbeats.find(t => t >= Math.max(0, incoming.introStartSec - 0.15)) ?? incoming.downbeats[0]
+    const inCandidates = incoming.downbeats
+      .filter(t => t >= firstIn - 0.01 && t <= firstIn + 8.5)
+      .slice(0, 3)
     const barIn = incoming.beatPeriod * 4
-    const inChroma = averageChroma(
-      incoming.chromaFrames,
-      inStart - incoming.windowStartSec,
-      inStart - incoming.windowStartSec + barIn * 4,
-    )
 
     let bestPlan: AutoMixPlan | null = null
     let bestCost = Infinity
 
-    for (const bars of [8, 4, 2]) {
-      const targetDur = bars * barIn
-      if (targetDur < 3.5 || targetDur > 18) continue
-      const outSpanSec = targetDur * ratio // Outgoing advances faster/slower at playbackRate = ratio
-      for (const outStart of outgoing.downbeats) {
-        const outEnd = outStart + outSpanSec
-        if (outEnd > outgoing.trackDurationSec - 0.25 || outEnd > outgoing.bodyEndSec + 0.5) continue
-        if (outStart < outgoing.windowStartSec + 0.5) continue
-        if (inStart + targetDur > incoming.windowStartSec + incoming.windowDurationSec - 2) continue
-        const swap = targetDur / 2
-        if (!outgoing.downbeats.some(t => Math.abs(t - outStart - swap * ratio) < 0.08)
-          || !incoming.downbeats.some(t => Math.abs(t - inStart - swap) < 0.08)) continue
+    for (const inStart of inCandidates) {
+      const inChroma = averageChroma(
+        incoming.chromaFrames,
+        inStart - incoming.windowStartSec,
+        inStart - incoming.windowStartSec + barIn * 4,
+      )
+      for (const bars of [8, 4, 2]) {
+        const targetDur = bars * barIn
+        if (targetDur < 3.2 || targetDur > 18) continue
+        const outSpanSec = targetDur * ratio // Outgoing advances faster/slower at playbackRate = ratio
+        for (const outStart of outgoing.downbeats) {
+          const outEnd = outStart + outSpanSec
+          if (outEnd > outgoing.trackDurationSec - 0.25 || outEnd > outgoing.bodyEndSec + 0.5) continue
+          if (outStart < outgoing.windowStartSec + 0.5) continue
+          if (inStart + targetDur > incoming.windowStartSec + incoming.windowDurationSec - 2) continue
+          const swap = targetDur / 2
+          if (!outgoing.downbeats.some(t => Math.abs(t - outStart - swap * ratio) < 0.08)
+            || !incoming.downbeats.some(t => Math.abs(t - inStart - swap) < 0.08)) continue
 
-        const outChroma = averageChroma(
-          outgoing.chromaFrames,
-          outStart - outgoing.windowStartSec,
-          outEnd - outgoing.windowStartSec,
-        )
-        const harmonicSim = cosineSimilarity(outChroma, inChroma)
-        const preferredDur = harmonicSim >= 0.7 ? 14 : 7.5
-        const lOut = Math.max(1e-4, windowLoudness(outgoing, outStart, outEnd))
-        const lIn = Math.max(1e-4, windowLoudness(incoming, inStart, inStart + targetDur))
+          const outChroma = averageChroma(
+            outgoing.chromaFrames,
+            outStart - outgoing.windowStartSec,
+            outEnd - outgoing.windowStartSec,
+          )
+          const harmonicSim = cosineSimilarity(outChroma, inChroma)
+          const vocalClash = measureVocalClash(outgoing, outStart, outSpanSec, incoming, inStart, targetDur)
+          const preferredDur = vocalClash >= 0.24 ? 4.2 : (harmonicSim >= 0.7 ? 14 : 7.5)
+          const lOut = Math.max(1e-4, windowLoudness(outgoing, outStart, outEnd))
+          const lIn = Math.max(1e-4, windowLoudness(incoming, inStart, inStart + targetDur))
 
-        const cost =
-          Math.abs(targetDur - preferredDur) / preferredDur
-          + 0.22 * (Math.abs(outEnd - outgoing.bodyEndSec) / Math.max(1.5, barIn))
-          + 0.4 * (Math.max(0, Math.log((outgoing.refRms || lOut) / lOut)) + Math.max(0, Math.log((incoming.refRms || lIn) / lIn)))
-          + 0.1 * Math.abs(Math.log(lOut / lIn))
-          + (1 - harmonicSim) * (targetDur / 8)
+          const cost =
+            Math.abs(targetDur - preferredDur) / preferredDur
+            + 0.22 * (Math.abs(outEnd - outgoing.bodyEndSec) / Math.max(1.5, barIn))
+            + 0.4 * (Math.max(0, Math.log((outgoing.refRms || lOut) / lOut)) + Math.max(0, Math.log((incoming.refRms || lIn) / lIn)))
+            + 0.1 * Math.abs(Math.log(lOut / lIn))
+            + (1 - harmonicSim) * (targetDur / 8)
+            + vocalClash * (1.8 + targetDur / 5)
+            + 0.06 * Math.max(0, inStart - firstIn)
 
-        if (cost < bestCost) {
-          bestCost = cost
-          bestPlan = {
-            kind: 'beatmatch',
-            outStartSec: outStart,
-            inStartSec: inStart,
-            durationSec: targetDur,
-            outPlaybackRate: ratio,
-            bassSwapProgress: 0.5,
-            loudnessRatio: Math.max(0.5, Math.min(2, lIn / lOut)),
-            bpmOut: outgoing.bpm,
-            bpmIn: incoming.bpm,
-            harmonicSim,
+          if (cost < bestCost) {
+            bestCost = cost
+            bestPlan = {
+              kind: 'beatmatch',
+              outStartSec: outStart,
+              inStartSec: inStart,
+              durationSec: targetDur,
+              outPlaybackRate: ratio,
+              bassSwapProgress: 0.5,
+              loudnessRatio: Math.max(0.5, Math.min(2, lIn / lOut)),
+              bpmOut: outgoing.bpm,
+              bpmIn: incoming.bpm,
+              harmonicSim,
+              vocalClash,
+              vocalDuck: vocalClash >= 0.24,
+            }
           }
         }
       }
@@ -664,32 +819,45 @@ export function planAutoMix(
     if (bestPlan) return bestPlan
   }
 
-  // Tier 2: Original-tempo Downbeat Bridge (speed difference 8% - 25%, clean low-end swap on incoming downbeat)
+  // Tier 2: Cross-BPM Downbeat Bridge (8% - 25% speed diff): tight 2-bar DJ HPF + Echo-Out
+  // anchored on the cleanest low-vocal shared downbeat so two drum grooves never trainwreck.
   if (canUseGrid && speedDiff > 0.08 && speedDiff <= 0.25) {
     const inStart = incoming.downbeats.find(t => t >= Math.max(0, incoming.introStartSec - 0.15)) ?? incoming.downbeats[0]
     const barIn = incoming.beatPeriod * 4
-    const bars = Math.max(2, Math.min(4, Math.round(6 / Math.max(1, barIn))))
-    const durationSec = Math.max(3.5, Math.min(10, bars * barIn))
+    const bars = barIn > 2.8 ? 1 : 2
+    const durationSec = Math.max(2.4, Math.min(5.8, bars * barIn))
     const swap = incoming.downbeats.find(t => t >= inStart + 0.3 * durationSec && t <= inStart + 0.7 * durationSec)
+      ?? (bars === 1 ? inStart : undefined)
     const offset = (swap ?? inStart) - inStart
     const lastEnd = Math.min(outgoing.bodyEndSec, outgoing.trackDurationSec - 0.3)
-    const anchor = outgoing.downbeats.findLast(t => t - offset + durationSec <= lastEnd)
-    const outStart = (anchor ?? 0) - offset
-    if (swap && anchor && outStart >= outgoing.windowStartSec + 0.5
-      && inStart + durationSec < incoming.windowStartSec + incoming.windowDurationSec - 2) {
-      return {
-        kind: 'bridge',
-        outStartSec: outStart,
-        inStartSec: inStart,
-        durationSec,
-        outPlaybackRate: 1,
-        bassSwapProgress: offset / durationSec,
-        loudnessRatio,
-        bpmOut: outgoing.bpm,
-        bpmIn: incoming.bpm,
-        harmonicSim: 0.5,
+    let bestBridge: AutoMixPlan | null = null
+    let bestScore = Infinity
+    for (const anchor of outgoing.downbeats) {
+      const outStart = anchor - offset
+      if (outStart < outgoing.windowStartSec + 0.5 || outStart + durationSec > lastEnd) continue
+      if (inStart + durationSec >= incoming.windowStartSec + incoming.windowDurationSec - 2) continue
+      const vocalClash = measureVocalClash(outgoing, outStart, durationSec, incoming, inStart, durationSec)
+      const tailDist = (lastEnd - (outStart + durationSec)) / Math.max(1.5, barIn)
+      const score = tailDist * 0.35 + vocalClash * 2.0
+      if (score < bestScore) {
+        bestScore = score
+        bestBridge = {
+          kind: 'bridge',
+          outStartSec: outStart,
+          inStartSec: inStart,
+          durationSec,
+          outPlaybackRate: 1,
+          bassSwapProgress: durationSec > 0 ? offset / durationSec : 0.5,
+          loudnessRatio,
+          bpmOut: outgoing.bpm,
+          bpmIn: incoming.bpm,
+          harmonicSim: 0.5,
+          vocalClash,
+          vocalDuck: vocalClash >= 0.24,
+        }
       }
     }
+    if (swap && bestBridge) return bestBridge
   }
 
   // Tier 3: Smart Equal-Power Crossfade fallback (skips dead silence at intro and tail)
@@ -702,6 +870,7 @@ export function planAutoMix(
     0,
     Math.min(outgoing.trackDurationSec - safeDuration - 0.2, Math.max(outgoing.windowStartSec, outgoing.bodyEndSec - safeDuration)),
   )
+  const vocalClash = measureVocalClash(outgoing, outStart, safeDuration, incoming, inStart, safeDuration)
 
   return {
     kind: 'crossfade',
@@ -714,6 +883,8 @@ export function planAutoMix(
     bpmOut: outgoing.bpm,
     bpmIn: incoming.bpm,
     harmonicSim: 0,
+    vocalClash,
+    vocalDuck: vocalClash >= 0.28,
   }
 }
 

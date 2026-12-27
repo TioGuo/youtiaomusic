@@ -1,12 +1,14 @@
 import { env, InferenceSession, Tensor } from 'onnxruntime-web/wasm'
 import wasmUrl from '../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
-import { analyzeTrackSegment, planAutoMix } from '../../shared/automix'
+import { analyzeTrackSegment, planAutoMix, type TrackSegmentAnalysis } from '../../shared/automix'
 
 env.wasm.numThreads = 1
 env.wasm.wasmPaths = { wasm: new URL(wasmUrl, self.location.href).href }
 
 export interface AnalysisInput {
   samples: Float32Array
+  side?: Float32Array
+  cacheKey?: string
   windowStartSec: number
   trackDurationSec: number
 }
@@ -40,24 +42,82 @@ async function predict([frontend, tracker]: InferenceSession[], samples: Float32
 }
 
 interface Job {
+  id: number
   tail: AnalysisInput
   head: AnalysisInput
   models: Uint8Array[] | null
   fade: number
 }
 
-self.onmessage = async ({ data: { tail, head, models, fade } }: MessageEvent<Job>) => {
-  let predictions: [{ beats: number[]; downbeats: number[] }, { beats: number[]; downbeats: number[] }] | undefined
-  if (models) {
-    try {
-      const sessions = await Promise.all(models.map(bytes => InferenceSession.create(bytes, { executionProviders: ['wasm'] })))
-      predictions = [await predict(sessions, tail.samples), await predict(sessions, head.samples)]
-    } catch (reason) {
-      console.warn('Beat This! unavailable, using spectral flux', reason)
-    }
+let cachedSessions: Promise<InferenceSession[]> | null = null
+const analysisCache = new Map<string, TrackSegmentAnalysis>()
+const MAX_CACHE = 16
+
+function getCached(key: string | undefined) {
+  if (!key) return undefined
+  const hit = analysisCache.get(key)
+  if (!hit) return undefined
+  analysisCache.delete(key)
+  analysisCache.set(key, hit)
+  return hit
+}
+
+function setCached(key: string | undefined, value: TrackSegmentAnalysis) {
+  if (!key) return
+  analysisCache.delete(key)
+  analysisCache.set(key, value)
+  if (analysisCache.size > MAX_CACHE) {
+    const oldest = analysisCache.keys().next().value
+    if (oldest !== undefined) analysisCache.delete(oldest)
   }
-  const outgoing = analyzeTrackSegment(tail.samples, { ...tail, role: 'outgoing', prediction: predictions?.[0] })
-  const incoming = analyzeTrackSegment(head.samples, { ...head, role: 'incoming', prediction: predictions?.[1] })
-  const plan = planAutoMix(outgoing, incoming, { fallbackCrossfadeSec: fade })
-  self.postMessage({ plan, ai: !!predictions })
+}
+
+async function getSessions(models: Uint8Array[] | null): Promise<InferenceSession[] | null> {
+  if (cachedSessions) {
+    try { return await cachedSessions } catch { cachedSessions = null }
+  }
+  if (!models?.length) return null
+  cachedSessions = Promise.all(models.map(bytes => InferenceSession.create(bytes, { executionProviders: ['wasm'] })))
+  try {
+    return await cachedSessions
+  } catch (reason) {
+    cachedSessions = null
+    console.warn('Beat This! unavailable, using spectral flux', reason)
+    return null
+  }
+}
+
+async function analyzeOne(
+  input: AnalysisInput,
+  role: 'outgoing' | 'incoming',
+  sessions: InferenceSession[] | null,
+): Promise<TrackSegmentAnalysis> {
+  const key = input.cacheKey ? `${input.cacheKey}:${sessions ? 'ai' : 'dsp'}` : undefined
+  const hit = getCached(key)
+  if (hit) return hit
+  const prediction = sessions ? await predict(sessions, input.samples) : undefined
+  const analysis = analyzeTrackSegment(input.samples, {
+    side22k: input.side,
+    windowStartSec: input.windowStartSec,
+    trackDurationSec: input.trackDurationSec,
+    role,
+    prediction,
+  })
+  setCached(key, analysis)
+  return analysis
+}
+
+self.onmessage = async ({ data: { id, tail, head, models, fade } }: MessageEvent<Job>) => {
+  try {
+    const sessions = await getSessions(models)
+    const [outgoing, incoming] = await Promise.all([
+      analyzeOne(tail, 'outgoing', sessions),
+      analyzeOne(head, 'incoming', sessions),
+    ])
+    const plan = planAutoMix(outgoing, incoming, { fallbackCrossfadeSec: fade })
+    self.postMessage({ id, plan, ai: !!sessions })
+  } catch (reason) {
+    const message = reason instanceof Error ? reason.message : String(reason)
+    self.postMessage({ id, error: message })
+  }
 }

@@ -13,17 +13,31 @@ const mix: PreparedMix = {
 
 function fixture() {
   const starts: number[][] = []
+  const filters: { type: string, frequency: { value: number } }[] = []
+  const delays: { delayTime: { value: number } }[] = []
   const parameter = () => ({
-    value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {}, setValueCurveAtTime() {},
+    value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {},
+    cancelScheduledValues() {}, setValueCurveAtTime() {},
   })
   const node = () => ({
-    gain: parameter(), frequency: parameter(), connect: (target: unknown) => target, disconnect() {},
+    type: '', gain: parameter(), frequency: parameter(), Q: parameter(), delayTime: parameter(),
+    connect: (target: unknown) => target, disconnect() {},
     start: (...args: number[]) => starts.push(args), stop() {}, onended: null as (() => void) | null,
   })
   const sources: ReturnType<typeof node>[] = []
   const context = {
     currentTime: 10, state: 'running', createMediaElementSource: node, createGain: node,
-    createBiquadFilter: node, createWaveShaper: node,
+    createWaveShaper: node,
+    createBiquadFilter() {
+      const f = node()
+      filters.push(f)
+      return f
+    },
+    createDelay() {
+      const d = node()
+      delays.push(d)
+      return d
+    },
     createBufferSource() {
       const source = node()
       sources.push(source)
@@ -32,7 +46,7 @@ function fixture() {
   }
   const audio = { currentTime: 41, paused: false, readyState: 4, playbackRate: 1 } as HTMLAudioElement
   const engine = new MixEngine(audio, context as unknown as AudioContext)
-  return { engine, audio, context, starts, sources }
+  return { engine, audio, context, starts, sources, filters, delays }
 }
 
 test('two decks share a downbeat, advance only once, and release at normal speed', t => {
@@ -156,4 +170,41 @@ test('the muted stream converges without overshooting on one-second background t
   assert.ok(Math.abs(engine.position! - audio.currentTime) < 0.008)
   assert.equal(audio.playbackRate, 1)
   engine.cancel()
+})
+
+test('smooth tempo ramp takes over before the downbeat and bridge uses HPF sweep with beat-synced echo', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { engine, audio, context, starts, filters } = fixture()
+  const rampedMix: PreparedMix = {
+    ...mix,
+    plan: { ...mix.plan, vocalDuck: true },
+    offset: 1.55,
+    rampSec: 1.2,
+  }
+  audio.currentTime = 39.8 // 1.0s before takeover (outStartSec 42 - ramp 1.2 = 40.8)
+  let advances = 0
+  assert.ok(engine.schedule(rampedMix, () => { advances++; return true }))
+  // Outgoing starts at takeover - 0.15 = 10.85, incoming starts at start = takeover + ramp = 12.2
+  assert.ok(Math.abs(starts[0][0] - 10.85) < 1e-6)
+  assert.ok(Math.abs(starts[1][0] - 12.2) < 1e-6)
+  assert.ok(filters.some(f => f.type === 'peaking' && f.frequency.value === 1800))
+  context.currentTime = 11.5 // during ramp, before downbeat
+  t.mock.timers.tick(40)
+  assert.equal(advances, 0)
+  context.currentTime = 12.2 // downbeat arrives
+  t.mock.timers.tick(40)
+  assert.equal(advances, 1)
+  engine.cancel()
+
+  const f2 = fixture()
+  const bridgeMix: PreparedMix = {
+    ...mix,
+    plan: { ...mix.plan, kind: 'bridge', outPlaybackRate: 1, bpmOut: 120, bpmIn: 142, durationSec: 3.4 },
+  }
+  assert.ok(f2.engine.schedule(bridgeMix, () => true))
+  assert.ok(f2.filters.some(f => f.type === 'highpass'))
+  assert.ok(f2.filters.some(f => f.type === 'lowpass'))
+  assert.equal(f2.delays.length, 1)
+  assert.ok(Math.abs(f2.delays[0].delayTime.value - 0.25) < 1e-6)
+  f2.engine.cancel()
 })
