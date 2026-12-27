@@ -4,8 +4,8 @@ import type { Track } from '../src/shared/music.ts'
 import {
   activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, clampFadeSeconds, createLatestRequest,
   easeFade, effectivePlaybackMode, emptyQueue, endFadeFactor, extendQueue, lyricWordProgress, moveQueue, parseLyrics,
-  pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, replaceQueue,
-  replayQueue, shuffleItems, startTrackIndex,
+  pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, reorderUpcomingQueue,
+  replaceQueue, replayQueue, shuffleItems, startTrackIndex,
 } from '../src/renderer/src/player-logic.ts'
 
 function song(id: string): Track {
@@ -22,6 +22,17 @@ test('the queue starts at the chosen row, preserves order and removes only pendi
   const removed = removeUpcoming(added, added.entries[2].key)
   assert.equal(moveQueue(removed, removed.index + 1).entries[2].track.id, '2')
   assert.equal(moveQueue(removed, 99), removed)
+})
+
+test('smart queue reorder preserves history and current track while reordering only upcoming entries', () => {
+  const queue = replaceQueue(emptyQueue, [song('1'), song('2'), song('3'), song('4'), song('5')], 1)
+  const reordered = reorderUpcomingQueue(queue, [4, 2, 3])
+  assert.equal(reordered.index, 1)
+  assert.deepEqual(reordered.entries.map(entry => entry.track.id), ['1', '2', '5', '3', '4'])
+  assert.equal(reordered.entries[1].key, queue.entries[1].key)
+  const partial = reorderUpcomingQueue(queue, [4, 2])
+  assert.deepEqual(partial.entries.map(entry => entry.track.id), ['1', '2', '5', '3', '4'])
+  assert.equal(reorderUpcomingQueue(queue, [0, 1]), queue)
 })
 
 test('recent plays are unique, newest first and bounded', () => {

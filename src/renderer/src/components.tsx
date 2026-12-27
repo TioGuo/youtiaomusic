@@ -573,6 +573,7 @@ function QueuePopover({ player, open, onOpenChange }: {
 }) {
   const { entries, index } = player.queue
   const [renderBody, setRenderBody] = useState(false)
+  const [sortHint, setSortHint] = useState('')
   const queueBody = useRef<HTMLDivElement>(null)
   const earlier = useRef<HTMLDivElement>(null)
   const currentKey = entries[index]?.key
@@ -586,19 +587,33 @@ function QueuePopover({ player, open, onOpenChange }: {
   }, [open, renderBody, currentKey, player.mode, player.heartbeat])
   useEffect(() => {
     if (open) return
+    setSortHint('')
     // 保留队列内容直到浮层退场结束，关闭后再卸载长列表。
     const id = setTimeout(() => setRenderBody(false), 280)
     return () => clearTimeout(id)
   }, [open])
+  function onSmartSort() {
+    const count = player.smartReorderQueue?.() ?? 0
+    setSortHint(count >= 2 ? `已按 BPM/调性优化 ${count} 首` : '节拍缓存不足 2 首，听歌后自动积累')
+  }
   return (
     <section id="playback-queue" className="queue-popover" popover="auto" role="dialog" aria-labelledby="queue-title"
       onBeforeToggle={event => { if (event.newState === 'open') setRenderBody(true) }}
       onToggle={event => onOpenChange(event.currentTarget.matches(':popover-open'))}>
       <header className="queue-header">
         <h2 id="queue-title">{player.heartbeat ? '心动模式' : '播放队列'}</h2>
-        <button className="icon-button" title="关闭播放队列" aria-label="关闭播放队列"
-          popoverTarget="playback-queue" popoverTargetAction="hide"><X size={19} /></button>
+        <div className="queue-header-actions">
+          {!player.heartbeat && player.upcoming.length >= 2 && (
+            <button type="button" className="queue-smart-sort" title="按已分析的 BPM 与 Camelot 调性顺滑重排待播歌曲"
+              onClick={onSmartSort}>
+              <AudioLines size={13} aria-hidden="true" />顺滑排歌
+            </button>
+          )}
+          <button className="icon-button" title="关闭播放队列" aria-label="关闭播放队列"
+            popoverTarget="playback-queue" popoverTargetAction="hide"><X size={19} /></button>
+        </div>
       </header>
+      {sortHint && <p className="queue-sort-hint" role="status">{sortHint}</p>}
       {renderBody && <div className="queue-body" ref={queueBody}>
         {entries.length ? <>
           {player.earlier.length > 0 && <div className="queue-earlier" ref={earlier}>

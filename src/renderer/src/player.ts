@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { orderQueueForAutoMix } from '../../shared/automix'
 import { diagnostics } from '../../shared/diagnostics'
 import type { AudioQuality, Stream, Track } from '../../shared/music'
 import { useMediaSession, type PlayerStatus } from './media-session'
+import { getMixFeature } from './mix-features'
 import { useStreamPreload } from './stream-preload'
 import { readAutoMix, useAutoMix } from './use-auto-mix'
 import { useAudioFade } from './use-audio-fade'
@@ -10,7 +12,7 @@ import { errorText } from './view-helpers'
 import {
   adjacentTrack, appendQueue, createLatestRequest, effectivePlaybackMode, emptyQueue, endFadeFactor,
   extendQueue, moveQueue, pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, removeUpcoming,
-  replaceQueue, replayQueue, shuffleItems, startTrackIndex, type PlaybackMode, type Queue,
+  reorderUpcomingQueue, replaceQueue, replayQueue, shuffleItems, startTrackIndex, type PlaybackMode, type Queue,
 } from './player-logic'
 import { readMode, readQuality, saveAutoMix, saveMode, saveQuality, streamBounds } from './player-prefs'
 
@@ -409,6 +411,8 @@ export function usePlayer(accountId?: string) {
   const { takePreloaded, nextStream } = useStreamPreload(upNext?.id, status === 'playing', quality, accountId, autoMix)
   const { engine, mixing, mixMessage } = useAutoMix({
     enabled: autoMix, audio, current: currentStream.current, duration, accountId,
+    currentTrackId: selected?.id,
+    nextTrackId: autoNext?.id,
     next: autoNext && autoNext.id !== selected?.id ? nextStream : null,
     nextDuration: (autoNext?.durationMs ?? 0) / 1000,
     fade: fade.fadeSeconds,
@@ -528,6 +532,32 @@ export function usePlayer(accountId?: string) {
     remove: (key: number) => {
       const active = currentQueue.current
       updateQueue(removeUpcoming(active, key, ordered(active)))
+    },
+    smartReorderQueue() {
+      const active = currentQueue.current
+      if (isHeartbeat.current || active.index < 0) return 0
+      const currentOrder = ordered(active)
+      const { earlier: prevIndices, upcoming: nextIndices } = queueSections(currentOrder, active.index)
+      if (nextIndices.length < 2) return 0
+      const currentEntry = active.entries[active.index]
+      const currentFeature = currentEntry ? getMixFeature(currentEntry.track.id) : undefined
+      const knownCount = nextIndices.filter(idx => !!getMixFeature(active.entries[idx]?.track.id ?? '')).length
+      if (knownCount < 2) return 0
+      const harmonized = orderQueueForAutoMix(
+        nextIndices,
+        currentFeature,
+        idx => getMixFeature(active.entries[idx]?.track.id ?? ''),
+      )
+      if (currentMode.current === 'shuffle') {
+        const nextKeys = [...prevIndices, active.index, ...harmonized]
+          .map(idx => active.entries[idx]?.key)
+          .filter((key): key is number => key !== undefined)
+        shuffle.current = nextKeys
+        setQueue({ ...active })
+      } else {
+        updateQueue(reorderUpcomingQueue(active, harmonized))
+      }
+      return knownCount
     },
     select,
   }

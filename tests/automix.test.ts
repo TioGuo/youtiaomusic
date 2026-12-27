@@ -1,7 +1,16 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
-  analyzeTrackSegment, AUTOMIX_SAMPLE_RATE, foldTempoRatio, mixLoudnessGains, planAutoMix,
+  analyzeTrackSegment,
+  AUTOMIX_SAMPLE_RATE,
+  camelotDistance,
+  estimateMusicalKey,
+  foldTempoRatio,
+  mixCompatibilityScore,
+  mixLoudnessGains,
+  orderQueueForAutoMix,
+  planAutoMix,
+  type TrackMixFeature,
 } from '../src/shared/automix.ts'
 
 function synthBeatTrack(options: {
@@ -195,4 +204,23 @@ test('cross-BPM bridge stays tight and K-weighting prioritizes audible presence 
   const bridge = planAutoMix(out100, in120)
   assert.equal(bridge.kind, 'bridge')
   assert.ok(bridge.durationSec <= 5.8, `expected tight DJ bridge <= 5.8s, got ${bridge.durationSec}`)
+})
+
+test('Camelot key estimation and smart queue ordering group compatible BPM and harmonic neighbors', () => {
+  const cMajor = new Float32Array([1, 0, 0.3, 0, 0.85, 0.3, 0, 0.9, 0, 0.25, 0, 0.2])
+  const aMinor = new Float32Array([0.85, 0, 0.3, 0, 0.9, 0.25, 0, 0.2, 0, 1, 0, 0.2])
+  assert.equal(estimateMusicalKey([cMajor])?.label, '8B')
+  assert.equal(estimateMusicalKey([aMinor])?.label, '8A')
+  assert.equal(camelotDistance({ camelotNumber: 8, camelotMode: 'B' }, { camelotNumber: 8, camelotMode: 'A' }), 1)
+  assert.equal(camelotDistance({ camelotNumber: 12, camelotMode: 'A' }, { camelotNumber: 1, camelotMode: 'A' }), 1)
+
+  const feats: Record<string, TrackMixFeature> = {
+    cur: { bpm: 120, camelotNumber: 8, camelotMode: 'A' },
+    far: { bpm: 155, camelotNumber: 2, camelotMode: 'B' },
+    near1: { bpm: 122, camelotNumber: 8, camelotMode: 'B' },
+    near2: { bpm: 124, camelotNumber: 9, camelotMode: 'B' },
+  }
+  assert.ok(mixCompatibilityScore(feats.cur, feats.near1) > mixCompatibilityScore(feats.cur, feats.far) + 30)
+  const ordered = orderQueueForAutoMix(['far', 'unknown1', 'near2', 'near1', 'unknown2'], feats.cur, id => feats[id])
+  assert.deepEqual(ordered, ['near1', 'near2', 'far', 'unknown1', 'unknown2'])
 })

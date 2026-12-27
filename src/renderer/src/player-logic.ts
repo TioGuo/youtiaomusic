@@ -190,6 +190,27 @@ export function moveQueue(queue: Queue, index: number): Queue {
   return queue.entries[index] ? { ...queue, index } : queue
 }
 
+export function reorderUpcomingQueue(queue: Queue, orderedUpcoming: readonly number[]): Queue {
+  if (queue.index < 0 || orderedUpcoming.length <= 1) return queue
+  const seen = new Set<number>()
+  const valid: number[] = []
+  for (const idx of orderedUpcoming) {
+    if (idx > queue.index && idx < queue.entries.length && !seen.has(idx)) {
+      seen.add(idx)
+      valid.push(idx)
+    }
+  }
+  if (valid.length <= 1) return queue
+  const head = queue.entries.slice(0, queue.index + 1)
+  const rest = queue.entries.slice(queue.index + 1)
+  const reordered = valid.map(idx => queue.entries[idx])
+  for (let i = 0; i < rest.length; i++) {
+    const originalIdx = queue.index + 1 + i
+    if (!seen.has(originalIdx)) reordered.push(rest[i])
+  }
+  return { ...queue, entries: [...head, ...reordered] }
+}
+
 export function createLatestRequest() {
   // 协作式丢弃过期请求：上游响应可以晚到，但只能由当前请求更新播放器。
   let generation = 0

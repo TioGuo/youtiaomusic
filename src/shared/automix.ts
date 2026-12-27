@@ -3,6 +3,18 @@ export const AUTOMIX_WINDOW_SECONDS = 40
 
 export type AutoMixKind = 'beatmatch' | 'bridge' | 'crossfade'
 
+export interface MusicalKey {
+  camelotNumber: number
+  camelotMode: 'A' | 'B'
+  label: string
+}
+
+export interface TrackMixFeature {
+  bpm: number
+  camelotNumber: number
+  camelotMode: 'A' | 'B'
+}
+
 export interface TrackSegmentAnalysis {
   windowStartSec: number
   windowDurationSec: number
@@ -18,6 +30,7 @@ export interface TrackSegmentAnalysis {
   introStartSec: number
   bodyEndSec: number
   chromaFrames: Float32Array[]
+  key?: MusicalKey
 }
 
 export interface AutoMixPlan {
@@ -594,6 +607,127 @@ export function attackOffset(samples: Float32Array, beats: number[], sampleRate:
   return support >= Math.max(6, beats.length * 0.35) ? shift : null
 }
 
+const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+const MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+// Pitch class index (0=C, 1=C#, ..., 11=B) -> Camelot wheel number for Major (B) and Minor (A).
+const MAJOR_CAMELOT = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1]
+const MINOR_CAMELOT = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10]
+
+export function estimateMusicalKey(chromaFrames: Float32Array[]): MusicalKey | undefined {
+  if (!chromaFrames.length) return undefined
+  const avg = new Float32Array(12)
+  for (const frame of chromaFrames) {
+    for (let c = 0; c < 12; c++) avg[c] += frame[c]
+  }
+  let mean = 0
+  for (let c = 0; c < 12; c++) mean += avg[c]
+  mean /= 12
+  let varA = 0
+  for (let c = 0; c < 12; c++) varA += (avg[c] - mean) ** 2
+  if (varA <= 1e-8) return undefined
+
+  const correlate = (profile: number[], shift: number) => {
+    let meanP = 0
+    for (let c = 0; c < 12; c++) meanP += profile[c]
+    meanP /= 12
+    let num = 0
+    let varP = 0
+    for (let c = 0; c < 12; c++) {
+      const da = avg[(c + shift) % 12] - mean
+      const dp = profile[c] - meanP
+      num += da * dp
+      varP += dp * dp
+    }
+    return varP > 0 ? num / Math.sqrt(varA * varP) : -1
+  }
+
+  let bestScore = -2
+  let bestNum = 8
+  let bestMode: 'A' | 'B' = 'B'
+  for (let tonic = 0; tonic < 12; tonic++) {
+    const maj = correlate(MAJOR_PROFILE, tonic)
+    if (maj > bestScore) {
+      bestScore = maj
+      bestNum = MAJOR_CAMELOT[tonic]
+      bestMode = 'B'
+    }
+    const min = correlate(MINOR_PROFILE, tonic)
+    if (min > bestScore) {
+      bestScore = min
+      bestNum = MINOR_CAMELOT[tonic]
+      bestMode = 'A'
+    }
+  }
+  return { camelotNumber: bestNum, camelotMode: bestMode, label: `${bestNum}${bestMode}` }
+}
+
+export function camelotDistance(
+  a: Pick<TrackMixFeature, 'camelotNumber' | 'camelotMode'>,
+  b: Pick<TrackMixFeature, 'camelotNumber' | 'camelotMode'>,
+): number {
+  const diff = Math.abs(a.camelotNumber - b.camelotNumber)
+  const wheel = Math.min(diff, 12 - diff)
+  if (a.camelotMode === b.camelotMode) return wheel
+  return wheel === 0 ? 1 : wheel + 1
+}
+
+export function mixCompatibilityScore(a: TrackMixFeature, b: TrackMixFeature): number {
+  if (a.bpm <= 0 || b.bpm <= 0) return 0
+  const ratio = foldTempoRatio(60 / a.bpm, 60 / b.bpm)
+  const speedDiff = Math.abs(ratio - 1)
+  // Strongly favor ±8% beatmatch zone; smoothly fall off across 8%-25% bridge zone.
+  const tempoScore = speedDiff <= 0.08
+    ? 70 - (speedDiff / 0.08) * 18
+    : speedDiff <= 0.25
+      ? 45 - ((speedDiff - 0.08) / 0.17) * 28
+      : Math.max(0, 15 - (speedDiff - 0.25) * 40)
+  const keyDist = camelotDistance(a, b)
+  const keyScore = keyDist === 0 ? 30 : keyDist === 1 ? 26 : keyDist === 2 ? 15 : Math.max(0, 10 - keyDist * 2)
+  return tempoScore + keyScore
+}
+
+// Greedy nearest-neighbor harmonic & tempo ordering for upcoming AutoMix tracks.
+// Keeps unanalyzed tracks in their original order at the tail so playback stays predictable.
+export function orderQueueForAutoMix<T>(
+  upcoming: readonly T[],
+  currentFeature: TrackMixFeature | undefined,
+  featureOf: (item: T) => TrackMixFeature | undefined,
+): T[] {
+  if (upcoming.length <= 1) return [...upcoming]
+  const known: { item: T; feature: TrackMixFeature }[] = []
+  const unknown: T[] = []
+  for (const item of upcoming) {
+    const feature = featureOf(item)
+    if (feature && feature.bpm > 0) known.push({ item, feature })
+    else unknown.push(item)
+  }
+  if (known.length <= 1) return [...upcoming]
+
+  const ordered: T[] = []
+  const pool = [...known]
+  let anchor = currentFeature
+  if (!anchor) {
+    const first = pool.shift()!
+    ordered.push(first.item)
+    anchor = first.feature
+  }
+  while (pool.length) {
+    let bestIdx = 0
+    let bestScore = -1
+    for (let i = 0; i < pool.length; i++) {
+      const score = mixCompatibilityScore(anchor, pool[i].feature)
+      if (score > bestScore) {
+        bestScore = score
+        bestIdx = i
+      }
+    }
+    const [picked] = pool.splice(bestIdx, 1)
+    ordered.push(picked.item)
+    anchor = picked.feature
+  }
+  return [...ordered, ...unknown]
+}
+
 export function analyzeTrackSegment(
   samples22k: Float32Array,
   options: {
@@ -668,6 +802,7 @@ export function analyzeTrackSegment(
     introStartSec: options.windowStartSec + introStartSec,
     bodyEndSec: options.windowStartSec + bodyEndLocal,
     chromaFrames,
+    key: estimateMusicalKey(chromaFrames),
   }
 }
 

@@ -585,6 +585,7 @@ export function useSync(player: Player, notify: (message: string) => void, likes
         const first = Array.isArray(track) ? track[0] : track
         if (first) void sendCommand({ action: 'enqueue', track: trackToSync(first) })
       },
+      smartReorderQueue: () => 0,
     }
 
     if (status.listenTogether) {

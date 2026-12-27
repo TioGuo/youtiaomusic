@@ -217,6 +217,29 @@
   .player-options button:hover { background: var(--hover); }
   .player-options button[aria-pressed="true"] { color: var(--accent-light); background: var(--selected); }
   .queue-header { display: flex; align-items: center; justify-content: space-between; padding: 0 13px; border-bottom: 1px solid var(--line); }
+  .queue-header-actions { display: flex; align-items: center; gap: 6px; }
+  .queue-smart-sort {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: var(--selected);
+    color: var(--accent-light);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .queue-smart-sort:hover { filter: brightness(1.1); }
+  .queue-sort-hint {
+    margin: 0;
+    padding: 6px 13px;
+    font-size: 11px;
+    color: var(--accent-light);
+    border-bottom: 1px solid var(--line);
+  }
   #save-playlist { inset-inline: clamp(12px, 2vw, 30px) auto; width: 330px; }
   .queue-header h2 { flex: none; font-size: 15px; }
   #save-playlist .queue-header span {
