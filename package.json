@@ -4,6 +4,7 @@
   "private": true,
   "description": "油条音乐 · 网易云音乐桌面客户端",
   "homepage": "https://github.com/TioGuo/youtiaomusic",
+  "license": "MIT",
   "author": "Youtiao Music",
   "main": "out/main/index.js",
   "engines": {
@@ -69,6 +70,9 @@
     "files": [
       "out/**",
       "package.json"
+    ],
+    "extraResources": [
+      "LICENSE"
     ],
     "mac": {
       "target": "dmg",

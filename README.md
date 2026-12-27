@@ -24,6 +24,7 @@
     <img alt="ArkTS" src="https://img.shields.io/badge/ArkTS-242938?style=flat-square&amp;logoColor=white">
     <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-242938?style=flat-square&amp;logo=kotlin&amp;logoColor=7F52FF">
     <img alt="Swift" src="https://img.shields.io/badge/Swift-242938?style=flat-square&amp;logo=swift&amp;logoColor=F05138">
+    <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-2EA44F?style=flat-square"></a>
   </p>
   <p>
     <a href="#移动端预览">移动端预览</a>　·　<a href="#全屏歌词">全屏歌词</a>　·　<a href="#播放与下载">播放与下载</a>　·　<a href="#从源码运行">从源码运行</a>　·　<a href="AGENTS.md">贡献指南</a>
@@ -158,3 +159,7 @@ v0.2.0 的六端内部构建不走单独发布 Windows 的流程。查看[验收
 AutoMix 使用 [Beat This!](https://github.com/CPJKU/beat_this)、[Ultimate Vocal Remover MDX-Net](https://github.com/Anjok07/ultimatevocalremovergui) 和 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 进行拍点分析与可选人声分离，通过 [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 保音调变速。详见[许可说明](src/renderer/public/automix-licenses.txt)。
 
 感谢 [NeteaseCloudMusicApi (MFC-Creations)](https://github.com/MFC-Creations/NeteaseCloudMusicApi) 提供接口封装，[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) 社区贡献逐字歌词，以及 [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) 提供音频标签读写支持。
+
+## 开源协议
+
+油条音乐的原创代码采用 [MIT 许可证](LICENSE)。第三方依赖、模型和其他资源遵循各自的许可条款。
