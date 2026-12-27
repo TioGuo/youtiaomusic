@@ -16,30 +16,36 @@ function megabytes(bytes: number) {
   return (bytes / 1_000_000).toFixed(1)
 }
 
-function BeatModelDownload() {
+function ModelDownloadCard({ title, hint, getStatus, onStatus, triggerDownload }: {
+  title: string
+  hint?: string
+  getStatus: () => Promise<BeatModelStatus>
+  onStatus: (listener: (status: BeatModelStatus) => void) => () => void
+  triggerDownload: () => Promise<void>
+}) {
   const [status, setStatus] = useState<BeatModelStatus>()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let awaitingSnapshot = true
-    const unsubscribe = window.music.onBeatModelStatus(next => {
+    const unsubscribe = onStatus(next => {
       awaitingSnapshot = false
       setError(false)
       setStatus(next)
     })
-    void window.music.beatModelStatus().then(
+    void getStatus().then(
       next => { if (awaitingSnapshot) setStatus(next) },
       () => { if (awaitingSnapshot) setError(true) },
     )
     return () => { awaitingSnapshot = false; unsubscribe() }
-  }, [])
+  }, [getStatus, onStatus])
 
   async function download() {
     setBusy(true)
     setError(false)
     try {
-      if (error) setStatus(await window.music.beatModelStatus())
-      else await window.music.downloadBeatModels()
+      if (error) setStatus(await getStatus())
+      else await triggerDownload()
     } catch { setError(true) }
     finally { setBusy(false) }
   }
@@ -56,12 +62,12 @@ function BeatModelDownload() {
     else if (state === 'verifying') text = '正在校验文件…'
     else if (state === 'ready') text = '已下载 · ' + size
     else if (failed) text = '下载或校验失败'
-    else text = status.received ? '已缓存 ' + megabytes(status.received) + ' / ' + size : '未下载 · ' + size
+    else text = status.received ? '已缓存 ' + megabytes(status.received) + ' / ' + size : (hint ? `${hint} · ${size}` : '未下载 · ' + size)
   }
   return (
     <div className="beat-model">
       <div className="beat-model-row">
-        <strong><AudioLines size={15} />Beat This! 模型</strong>
+        <strong><AudioLines size={15} />{title}</strong>
         <span role="status" className={state === 'ready' ? 'model-ready' : undefined}>
           {state === 'ready' && <CheckCircle2 size={14} />}{text}
         </span>
@@ -70,8 +76,28 @@ function BeatModelDownload() {
             <Download size={13} />{failed ? '重试' : status?.received ? '继续下载' : '下载'}
           </button>}
       </div>
-      {downloading && <progress aria-label="Beat This! 模型下载进度" value={percent} max={100} />}
+      {downloading && <progress aria-label={title + '下载进度'} value={percent} max={100} />}
     </div>
+  )
+}
+
+function BeatModelDownload() {
+  return (
+    <>
+      <ModelDownloadCard
+        title="Beat This! 节拍模型"
+        getStatus={window.music.beatModelStatus}
+        onStatus={window.music.onBeatModelStatus}
+        triggerDownload={window.music.downloadBeatModels}
+      />
+      <ModelDownloadCard
+        title="Stem 人声分离模型"
+        hint="可选 · 16 秒曲尾人声分离"
+        getStatus={window.music.stemModelStatus}
+        onStatus={window.music.onStemModelStatus}
+        triggerDownload={window.music.downloadStemModels}
+      />
+    </>
   )
 }
 

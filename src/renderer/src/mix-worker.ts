@@ -1,6 +1,12 @@
 import { env, InferenceSession, Tensor } from 'onnxruntime-web/wasm'
 import wasmUrl from '../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
-import { analyzeTrackSegment, planAutoMix, type TrackSegmentAnalysis } from '../../shared/automix'
+import {
+  analyzeTrackSegment,
+  planAutoMix,
+  type TrackMixFeature,
+  type TrackSegmentAnalysis,
+} from '../../shared/automix'
+import { MDX_DIM_F, MDX_DIM_T, separateVocalChunks } from '../../shared/mdx-stft'
 
 env.wasm.numThreads = 1
 env.wasm.wasmPaths = { wasm: new URL(wasmUrl, self.location.href).href }
@@ -41,7 +47,8 @@ async function predict([frontend, tracker]: InferenceSession[], samples: Float32
   return { beats: peaks(beat), downbeats: peaks(downbeat) }
 }
 
-interface Job {
+type AnalyzeJob = {
+  type?: 'analyze'
   id: number
   tail: AnalysisInput
   head: AnalysisInput
@@ -49,7 +56,18 @@ interface Job {
   fade: number
 }
 
+type SeparateJob = {
+  type: 'separate'
+  id: number
+  left: Float32Array
+  right: Float32Array
+  stemModel: Uint8Array | null
+}
+
+type WorkerJob = AnalyzeJob | SeparateJob
+
 let cachedSessions: Promise<InferenceSession[]> | null = null
+let cachedStemSession: Promise<InferenceSession> | null = null
 const analysisCache = new Map<string, TrackSegmentAnalysis>()
 const MAX_CACHE = 16
 
@@ -87,6 +105,30 @@ async function getSessions(models: Uint8Array[] | null): Promise<InferenceSessio
   }
 }
 
+async function getStemSession(bytes: Uint8Array | null): Promise<InferenceSession | null> {
+  if (cachedStemSession) {
+    try { return await cachedStemSession } catch { cachedStemSession = null }
+  }
+  if (!bytes?.byteLength) return null
+  cachedStemSession = InferenceSession.create(bytes, { executionProviders: ['wasm'] })
+  try {
+    return await cachedStemSession
+  } catch (reason) {
+    cachedStemSession = null
+    console.warn('Stem separation model unavailable', reason)
+    return null
+  }
+}
+
+function featureOf(analysis: TrackSegmentAnalysis): TrackMixFeature | undefined {
+  if (analysis.bpm <= 0 || !analysis.key) return undefined
+  return {
+    bpm: analysis.bpm,
+    camelotNumber: analysis.key.camelotNumber,
+    camelotMode: analysis.key.camelotMode,
+  }
+}
+
 async function analyzeOne(
   input: AnalysisInput,
   role: 'outgoing' | 'incoming',
@@ -107,17 +149,49 @@ async function analyzeOne(
   return analysis
 }
 
-self.onmessage = async ({ data: { id, tail, head, models, fade } }: MessageEvent<Job>) => {
+self.onmessage = async ({ data }: MessageEvent<WorkerJob>) => {
   try {
-    const sessions = await getSessions(models)
+    if (data.type === 'separate') {
+      const session = await getStemSession(data.stemModel)
+      if (!session) {
+        self.postMessage({ id: data.id, error: 'Stem model unavailable' })
+        return
+      }
+      const inputName = session.inputNames[0]
+      const outputName = session.outputNames[0]
+      const separated = await separateVocalChunks(data.left, data.right, async spec => {
+        const out = await session.run({ [inputName]: new Tensor('float32', spec, [1, 4, MDX_DIM_F, MDX_DIM_T]) })
+        return out[outputName].data as Float32Array
+      })
+      self.postMessage(
+        { id: data.id, ...separated },
+        {
+          transfer: [
+            separated.vocalsLeft.buffer,
+            separated.vocalsRight.buffer,
+            separated.instLeft.buffer,
+            separated.instRight.buffer,
+          ],
+        },
+      )
+      return
+    }
+
+    const sessions = await getSessions(data.models)
     const [outgoing, incoming] = await Promise.all([
-      analyzeOne(tail, 'outgoing', sessions),
-      analyzeOne(head, 'incoming', sessions),
+      analyzeOne(data.tail, 'outgoing', sessions),
+      analyzeOne(data.head, 'incoming', sessions),
     ])
-    const plan = planAutoMix(outgoing, incoming, { fallbackCrossfadeSec: fade })
-    self.postMessage({ id, plan, ai: !!sessions })
+    const plan = planAutoMix(outgoing, incoming, { fallbackCrossfadeSec: data.fade })
+    self.postMessage({
+      id: data.id,
+      plan,
+      ai: !!sessions,
+      outFeature: featureOf(outgoing),
+      inFeature: featureOf(incoming),
+    })
   } catch (reason) {
     const message = reason instanceof Error ? reason.message : String(reason)
-    self.postMessage({ id, error: message })
+    self.postMessage({ id: data.id, error: message })
   }
 }

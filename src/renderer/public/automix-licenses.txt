@@ -13,6 +13,11 @@ ONNX Runtime Web
 Copyright (c) Microsoft Corporation
 https://github.com/microsoft/onnxruntime
 
+Ultimate Vocal Remover MDX-Net (UVR_MDXNET_3_9662)
+Copyright (c) 2022 Anjok07 / Ultimate Vocal Remover
+https://github.com/Anjok07/ultimatevocalremovergui
+Model mirror: https://huggingface.co/notabilia/uvr5-models
+
 MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

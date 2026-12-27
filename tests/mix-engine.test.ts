@@ -207,4 +207,15 @@ test('smooth tempo ramp takes over before the downbeat and bridge uses HPF sweep
   assert.equal(f2.delays.length, 1)
   assert.ok(Math.abs(f2.delays[0].delayTime.value - 0.25) < 1e-6)
   f2.engine.cancel()
+
+  const f3 = fixture()
+  const stemMix: PreparedMix = {
+    ...mix,
+    outgoingInstrumental: {} as AudioBuffer,
+    outgoingVocals: {} as AudioBuffer,
+    stem: true,
+  }
+  assert.ok(f3.engine.schedule(stemMix, () => true))
+  assert.equal(f3.sources.length, 3)
+  f3.engine.cancel()
 })

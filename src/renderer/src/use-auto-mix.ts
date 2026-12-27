@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Stream } from '../../shared/music'
 import { MixEngine } from './mix-engine'
-import { prepareMix } from './mix-preparation'
+import { recordMixFeature } from './mix-features'
+import { prepareMix, separateOutgoingStems } from './mix-preparation'
 
 const labels = { beatmatch: '保音调对拍', bridge: '回声扫频衔接', crossfade: '等功率交叉淡化' }
 
@@ -14,6 +15,8 @@ interface Options {
   audio: HTMLAudioElement
   current: Stream | null
   next: Stream | null
+  currentTrackId?: string
+  nextTrackId?: string
   duration: number
   nextDuration: number
   fade: number
@@ -21,7 +24,9 @@ interface Options {
   advance: (stream: Stream, position: number) => boolean
 }
 
-export function useAutoMix({ enabled, audio, current, next, duration, nextDuration, fade, accountId, advance }: Options) {
+export function useAutoMix({
+  enabled, audio, current, next, currentTrackId, nextTrackId, duration, nextDuration, fade, accountId, advance,
+}: Options) {
   const [message, setMessage] = useState('')
   const [mixing, setMixing] = useState(false)
   const engine = useRef<MixEngine | null>(null)
@@ -63,11 +68,23 @@ export function useAutoMix({ enabled, audio, current, next, duration, nextDurati
       await mixer.context.resume()
       const mix = await prepareMix(mixer.context, current.url, duration, next.url, nextDuration, fade, signal)
       if (signal.aborted) return
-      setMessage((mix.ai ? 'Beat This! · ' : '本地分析 · ') + labels[mix.plan.kind])
+      recordMixFeature(currentTrackId, mix.outFeature)
+      recordMixFeature(nextTrackId, mix.inFeature)
+      const basePrefix = mix.ai ? 'Beat This!' : '本地分析'
+      setMessage(`${basePrefix} · ${labels[mix.plan.kind]}`)
       timer = setInterval(() => {
         if (audio.currentSrc !== current.url || audio.paused || mixer.active) return
         mixer.schedule(mix, seconds => !signal.aborted && onAdvance.current(next, seconds), setMixing)
       }, 200)
+      // Stage 2 (progressive, opt-in): if user downloaded the Stem ONNX model and the mix
+      // hasn't started yet, separate outgoing overlap vocals in background.
+      if (mix.plan.kind !== 'crossfade' && !mixer.active) {
+        void separateOutgoingStems(mixer.context, mix, signal).then(upgraded => {
+          if (upgraded && !signal.aborted) {
+            setMessage(`${basePrefix} + Stem · ${labels[mix.plan.kind]}`)
+          }
+        }).catch(() => {})
+      }
     }
     void prepare().catch(() => {
       if (!signal.aborted) setMessage('本次切歌将使用淡入淡出')
@@ -78,7 +95,7 @@ export function useAutoMix({ enabled, audio, current, next, duration, nextDurati
       // An accepted transition owns the buffers after the queue has advanced.
       if (engine.current?.position === undefined) engine.current?.cancel()
     }
-  }, [audio, enabled, current, next, duration, nextDuration, fade, accountId])
+  }, [audio, enabled, current, next, currentTrackId, nextTrackId, duration, nextDuration, fade, accountId])
 
   return { engine, mixing, mixMessage: message }
 }

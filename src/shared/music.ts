@@ -109,11 +109,13 @@ export interface BeatModelStatus {
 }
 
 export const beatModelEvent = 'music:beat-model-status-changed'
+export const stemModelEvent = 'music:stem-model-status-changed'
 export const syncStatusEvent = 'music:sync-status-changed'
 export const syncCommandEvent = 'music:sync-command'
 
 export interface MusicBridge extends MusicApi {
   onBeatModelStatus(listener: (status: BeatModelStatus) => void): () => void
+  onStemModelStatus(listener: (status: BeatModelStatus) => void): () => void
   onSyncStatus(listener: (status: SyncStatus) => void): () => void
   onSyncCommand(listener: (command: SyncCommand, peer: SyncPeer) => void): () => void
 }
@@ -153,6 +155,9 @@ export interface MusicApi {
   beatModels(): Promise<Uint8Array[] | null>
   beatModelStatus(): Promise<BeatModelStatus>
   downloadBeatModels(): Promise<void>
+  stemModels(): Promise<Uint8Array[] | null>
+  stemModelStatus(): Promise<BeatModelStatus>
+  downloadStemModels(): Promise<void>
   lyrics(id: string, refresh?: boolean): Promise<NeteaseLyrics>
   ttmlLyrics(id: string, refresh?: boolean): Promise<string | null>
   coverTheme(cover: string): Promise<string | null>
@@ -205,6 +210,9 @@ export const channels = {
   beatModels: 'music:beat-models',
   beatModelStatus: 'music:beat-model-status',
   downloadBeatModels: 'music:download-beat-models',
+  stemModels: 'music:stem-models',
+  stemModelStatus: 'music:stem-model-status',
+  downloadStemModels: 'music:download-stem-models',
   lyrics: 'music:lyrics',
   ttmlLyrics: 'music:ttml-lyrics',
   coverTheme: 'music:cover-theme',

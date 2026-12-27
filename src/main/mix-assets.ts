@@ -92,6 +92,12 @@ const models: readonly Model[] = [
   ['beat_this_small0.onnx', 10555642, '53fda6e96afae7f44d898fa5f020272eda967a92839306bf7a3d0898fb8a0d9a'],
 ]
 
+export const stemModels: readonly Model[] = [
+  ['UVR_MDXNET_3_9662.onnx', 29704436, 'e02220e80d8253f4c2209f8924298b2b686bbdf2868b788ff5500fb9bd94aadc'],
+]
+
+export const stemModelBaseUrl = 'https://huggingface.co/notabilia/uvr5-models/resolve/main/'
+
 function validModel(data: Buffer | undefined, [, size, hash]: Model): data is Buffer {
   return data?.length === size && createHash('sha256').update(data).digest('hex') === hash
 }
@@ -101,17 +107,20 @@ export class BeatModelStore {
   private request: RequestAsset
   private notify: (status: BeatModelStatus) => void
   private files: readonly Model[]
+  private baseUrl: string
   private snapshot: BeatModelStatus
   private pending?: Promise<Buffer[] | null>
 
   constructor(
     cache: Pick<DiskCache, 'read' | 'write'>, request: RequestAsset,
     notify: (status: BeatModelStatus) => void, files = models,
+    baseUrl = 'https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/',
   ) {
     this.cache = cache
     this.request = request
     this.notify = notify
     this.files = files
+    this.baseUrl = baseUrl
     this.snapshot = { state: 'missing', received: 0, total: files.reduce((sum, [, size]) => sum + size, 0) }
   }
 
@@ -144,8 +153,8 @@ export class BeatModelStore {
 
   private async download(model: Model, count: (bytes: number) => void) {
     const [file, size, hash] = model
-    const response = await this.request('https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/' + file, {
-      credentials: 'omit', signal: AbortSignal.timeout(60000),
+    const response = await this.request(this.baseUrl + file, {
+      credentials: 'omit', signal: AbortSignal.timeout(120000),
     })
     if (!response.ok) {
       void response.body?.cancel().catch(() => {})
@@ -177,6 +186,13 @@ export class BeatModelStore {
     }
     this.update('ready', total)
     return verified
+  }
+
+  // Return verified cached files without starting a network download (for opt-in models).
+  async cachedOnly(): Promise<Buffer[] | null> {
+    const cached = await Promise.all(this.files.map(file => this.read(file)))
+    const verified = cached.flatMap(item => item ? [item] : [])
+    return verified.length === this.files.length ? verified : null
   }
 
   load() {

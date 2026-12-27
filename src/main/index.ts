@@ -2,8 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, session as electronSession, Tray, type IpcMainInvokeEvent } from 'electron'
-import { BeatModelStore, MixStreams, streamSegment } from './mix-assets'
-import { beatModelEvent, channels, PAGE_SIZE, syncCommandEvent, syncStatusEvent, type MusicApi, type SearchKind } from '../shared/music'
+import { BeatModelStore, MixStreams, stemModelBaseUrl, stemModels, streamSegment } from './mix-assets'
+import { beatModelEvent, channels, PAGE_SIZE, stemModelEvent, syncCommandEvent, syncStatusEvent, type MusicApi, type SearchKind } from '../shared/music'
 import { SyncManager } from './sync-server'
 import { windowChannels } from '../shared/window'
 import { recognizeAudio } from './audio-match'
@@ -164,6 +164,7 @@ async function editPlaylist(pid: string, trackIds: string[], op: 'add' | 'del') 
 const dayInChina = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })
 const lyricFiles = new DiskCache(join(app.getPath('userData'), 'lyrics-v1'), 64 * 1024 * 1024)
 const modelFiles = new DiskCache(join(app.getPath('userData'), 'beat-this'), 20 * 1024 * 1024)
+const stemModelFiles = new DiskCache(join(app.getPath('userData'), 'stem-mdx'), 40 * 1024 * 1024)
 const mixStreams = new MixStreams()
 const fetchAsset = (url: string, init: RequestInit) => net.fetch(url, init)
 const beatModels = new BeatModelStore(modelFiles, fetchAsset, status => {
@@ -171,6 +172,11 @@ const beatModels = new BeatModelStore(modelFiles, fetchAsset, status => {
     if (isTrustedFrame(window.webContents.getURL())) window.webContents.send(beatModelEvent, status)
   }
 })
+const stemModelStore = new BeatModelStore(stemModelFiles, fetchAsset, status => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (isTrustedFrame(window.webContents.getURL())) window.webContents.send(stemModelEvent, status)
+  }
+}, stemModels, stemModelBaseUrl)
 const syncManager = new SyncManager(
   status => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -436,6 +442,9 @@ const endpoints: MusicApi = {
   beatModels: () => beatModels.load(),
   beatModelStatus: () => beatModels.status(),
   async downloadBeatModels() { await beatModels.load() },
+  stemModels: () => stemModelStore.cachedOnly(),
+  stemModelStatus: () => stemModelStore.status(),
+  async downloadStemModels() { await stemModelStore.load() },
   async lyrics(id, refresh) {
     const key = idOf(id)
     const account = currentAccount()

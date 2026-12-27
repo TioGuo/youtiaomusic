@@ -35,6 +35,17 @@ test('settings checks real model hashes offline and counts only valid cached fil
   assert.deepEqual(requests, [])
 })
 
+test('cachedOnly returns null offline when missing and returns verified files once cached', async () => {
+  const { files, saved, requests, store } = modelFixture()
+  const models = store(() => assert.fail('cachedOnly must never fetch from network'))
+  assert.equal(await models.cachedOnly(), null)
+  saved.set(files[0][2], Buffer.from('abc'))
+  assert.equal(await models.cachedOnly(), null)
+  saved.set(files[1][2], Buffer.from('1234567'))
+  assert.deepEqual((await models.cachedOnly())?.map(file => file.toString()), ['abc', '1234567'])
+  assert.deepEqual(requests, [])
+})
+
 test('manual and playback downloads share byte progress and verify both files before reporting ready', async () => {
   const { store, requests, history } = modelFixture()
   let finish!: () => void

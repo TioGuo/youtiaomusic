@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   beatModelEvent,
   channels,
+  stemModelEvent,
   syncCommandEvent,
   syncStatusEvent,
   type BeatModelStatus,
@@ -49,6 +50,14 @@ const music: MusicBridge = {
     const listener = (_event: Electron.IpcRendererEvent, status: BeatModelStatus) => callback(status)
     ipcRenderer.on(beatModelEvent, listener)
     return () => ipcRenderer.removeListener(beatModelEvent, listener)
+  },
+  stemModels: () => ipcRenderer.invoke(channels.stemModels),
+  stemModelStatus: () => ipcRenderer.invoke(channels.stemModelStatus),
+  downloadStemModels: () => ipcRenderer.invoke(channels.downloadStemModels),
+  onStemModelStatus(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, status: BeatModelStatus) => callback(status)
+    ipcRenderer.on(stemModelEvent, listener)
+    return () => ipcRenderer.removeListener(stemModelEvent, listener)
   },
   lyrics: (id, refresh) => ipcRenderer.invoke(channels.lyrics, id, refresh),
   ttmlLyrics: (id, refresh) => ipcRenderer.invoke(channels.ttmlLyrics, id, refresh),

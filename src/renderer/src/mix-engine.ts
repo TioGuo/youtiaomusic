@@ -171,7 +171,8 @@ export class MixEngine {
     const takeover = context.currentTime + delay
     const start = takeover + ramp
     const end = start + plan.durationSec
-    const outgoing = deck(context, mix.outgoing, plan, start, false)
+    const useStems = !!(mix.outgoingInstrumental && mix.outgoingVocals)
+    const outgoing = deck(context, useStems ? mix.outgoingInstrumental! : mix.outgoing, plan, start, false)
     const incoming = deck(context, mix.incoming, plan, start, true)
     const blend = limiter(context)
     const takeOver = context.createGain()
@@ -179,6 +180,21 @@ export class MixEngine {
     outgoing.gain.connect(takeOver).connect(blend.input)
     incoming.gain.connect(release).connect(blend.input)
     blend.shape.connect(this.output)
+
+    // When Stem separation is ready, play outgoing vocals on a parallel synchronized deck
+    // that cleanly exits before the midpoint swap while the instrumental keeps grooving.
+    let vocalSource: AudioBufferSourceNode | undefined
+    if (useStems) {
+      vocalSource = context.createBufferSource()
+      vocalSource.buffer = mix.outgoingVocals!
+      const vocalGain = context.createGain()
+      const vocalExitEnd = start + Math.max(0.4, Math.min(plan.durationSec * 0.42, 3.2))
+      vocalGain.gain.value = 1
+      vocalGain.gain.setValueAtTime(1, start)
+      vocalGain.gain.linearRampToValueAtTime(0, vocalExitEnd)
+      vocalSource.connect(vocalGain).connect(takeOver)
+      vocalSource.start(takeover - 0.15, mix.offset - ramp - 0.15, ramp + plan.durationSec + 0.15)
+    }
     // Ease from the normal stream to the buffered tail at 1.0x speed before any tempo ramp.
     takeOver.gain.value = 0
     takeOver.gain.setValueAtTime(0, takeover - 0.12)
@@ -243,6 +259,7 @@ export class MixEngine {
       incoming.source.onended = null
       incoming.source.stop()
       outgoing.source.stop()
+      vocalSource?.stop()
       outgoing.cleanup()
       incoming.cleanup()
       blend.shape.disconnect()
