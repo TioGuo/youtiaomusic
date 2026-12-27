@@ -401,6 +401,7 @@ struct Index {
     const context = AppStorage.get<common.UIAbilityContext>('abilityContext')
     if (context) {
       const prefs = await this.store.init(context)
+      this.stemNativeAvailable = isNativeStemAvailable()
       this.stemModelStore.setFilesDir(this.store.getFilesDir())
       this.stemModelStore.refreshStatus((st: StemModelStatus) => {
         this.stemModelState = st.state
