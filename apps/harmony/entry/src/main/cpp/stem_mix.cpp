@@ -13,6 +13,8 @@
 #include <vector>
 
 #ifdef HAS_ONNXRUNTIME
+#include <dlfcn.h>
+#define ORT_API_MANUAL_INIT
 #include "onnxruntime_cxx_api.h"
 #endif
 
@@ -273,9 +275,32 @@ bool WriteStereoWav(const std::string& path, const std::vector<int16_t>& pcm, in
 
 #ifdef HAS_ONNXRUNTIME
 std::mutex gOrtMutex;
+void* gOrtHandle = nullptr;
+bool gOrtInited = false;
 std::unique_ptr<Ort::Env> gOrtEnv;
 std::unique_ptr<Ort::Session> gOrtSession;
 std::string gLoadedModelPath;
+
+bool EnsureOrtApiLocked() {
+  if (gOrtInited) return true;
+  if (!gOrtHandle) {
+    gOrtHandle = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_LOCAL);
+    if (!gOrtHandle) {
+      gOrtHandle = dlopen("/data/storage/el1/bundle/libs/arm64/libonnxruntime.so", RTLD_NOW | RTLD_LOCAL);
+    }
+    if (!gOrtHandle) return false;
+  }
+  using GetApiBaseFn = const OrtApiBase* (ORT_API_CALL *)();
+  auto getApiBase = reinterpret_cast<GetApiBaseFn>(dlsym(gOrtHandle, "OrtGetApiBase"));
+  if (!getApiBase) return false;
+  const OrtApiBase* base = getApiBase();
+  if (!base) return false;
+  const OrtApi* api = base->GetApi(ORT_API_VERSION);
+  if (!api) return false;
+  Ort::InitApi(api);
+  gOrtInited = true;
+  return true;
+}
 
 struct StemJob {
   napi_async_work work = nullptr;
@@ -320,6 +345,10 @@ void ExecuteStemJob(napi_env, void* data) {
 
     {
       std::lock_guard<std::mutex> lock(gOrtMutex);
+      if (!EnsureOrtApiLocked()) {
+        job->error = "Failed to initialize libonnxruntime.so";
+        return;
+      }
       if (!gOrtSession || gLoadedModelPath != job->modelPath) {
         auto tl0 = std::chrono::steady_clock::now();
         if (!gOrtEnv) gOrtEnv = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "youtiao-stem");
@@ -445,7 +474,8 @@ std::string ReadStringArg(napi_env env, napi_value val) {
 napi_value StemAvailable(napi_env env, napi_callback_info) {
   napi_value result;
 #ifdef HAS_ONNXRUNTIME
-  napi_get_boolean(env, true, &result);
+  std::lock_guard<std::mutex> lock(gOrtMutex);
+  napi_get_boolean(env, EnsureOrtApiLocked(), &result);
 #else
   napi_get_boolean(env, false, &result);
 #endif
