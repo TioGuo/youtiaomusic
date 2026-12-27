@@ -61,11 +61,13 @@ class SyncEngineTest {
   @Test
   fun hostAndClientExchangeStateTransferQualityAndHeartbeat() {
     val receivedCmds = mutableListOf<SyncCommandDto>()
+    val initLatch = CountDownLatch(1)
     val cmdLatch = CountDownLatch(4)
     val host = AndroidSyncHost(
       onPeersChanged = {},
       onCommand = { cmd, _ ->
         synchronized(receivedCmds) { receivedCmds.add(cmd) }
+        if (cmd.action == "playTracks") initLatch.countDown()
         cmdLatch.countDown()
       }
     )
@@ -126,6 +128,7 @@ class SyncEngineTest {
       assertEquals(AudioQuality.HIRES, lastState.get()?.quality)
       assertEquals(true, lastState.get()?.liked)
       assertEquals(SyncLikeEventDto("42", true, 1), lastState.get()?.likeSync)
+      assertTrue(initLatch.await(4, TimeUnit.SECONDS))
 
       client.sendCommand(SyncCommandDto("setQuality", quality = AudioQuality.LOSSLESS))
       client.sendCommand(SyncCommandDto("setHeartbeat", heartbeat = false))
