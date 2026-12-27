@@ -3,7 +3,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { dirname } from 'node:path'
 
 // Bundle the pinned NetEase fingerprint engine and shared AutoMix planner used by the desktop app.
-const demo = 'node_modules/@neteasecloudmusicapienhanced/api/public/audio_match_demo'
+const demo = 'node_modules/@mf-creations/neteasecloudmusicapi/public/audio_match_demo'
 const automixJs = stripTypeScriptTypes(readFileSync('src/shared/automix.ts', 'utf8'), { mode: 'transform' })
   .replace(/^export\s+(?=(?:const|function|class|let|var)\s)/gm, '')
 const automixBundle = 'globalThis.AutoMixCore = (function() {\n' + automixJs + '\nreturn { analyzeTrackSegment, planAutoMix, mixLoudnessGains, foldTempoRatio, estimateMusicalKey, camelotDistance, mixCompatibilityScore, orderQueueForAutoMix };\n})();'

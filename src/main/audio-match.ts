@@ -11,7 +11,7 @@ let fingerprintGenerator: ((samples: Float32Array) => Promise<string>) | undefin
 
 function generateFingerprint(samples: Float32Array): Promise<string> {
   if (!fingerprintGenerator) {
-    const mod = require('@neteasecloudmusicapienhanced/api/public/audio_match_demo/afp.js') as {
+    const mod = require('@mf-creations/neteasecloudmusicapi/public/audio_match_demo/afp.js') as {
       GenerateFP: (samples: Float32Array) => Promise<string>
     }
     fingerprintGenerator = mod.GenerateFP

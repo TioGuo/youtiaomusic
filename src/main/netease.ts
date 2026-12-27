@@ -4,7 +4,7 @@ import { audioQualities, type Account, type Artist, type AudioQuality, type Play
 // Keep the package external. Its main entry loads endpoint modules from disk.
 const require = createRequire(__filename)
 const provider: Record<string, (input: Record<string, unknown>) => Promise<unknown>> =
-  require('@neteasecloudmusicapienhanced/api')
+  require('@mf-creations/neteasecloudmusicapi')
 
 type Data = Record<string, unknown>
 

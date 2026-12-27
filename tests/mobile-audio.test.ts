@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createContext, runInContext } from 'node:vm'
 import test from 'node:test'
 
-const demo = 'node_modules/@neteasecloudmusicapienhanced/api/public/audio_match_demo'
+const demo = 'node_modules/@mf-creations/neteasecloudmusicapi/public/audio_match_demo'
 function engine() {
   const context = createContext({ atob, btoa, setInterval, clearInterval, setTimeout, clearTimeout, TextDecoder })
   for (const path of [demo + '/afp.wasm.js', demo + '/afp.js', 'apps/shared/audio.js']) {
