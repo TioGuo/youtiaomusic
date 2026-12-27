@@ -74,7 +74,7 @@
 | 找歌或艺人 | 按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 搜索歌曲、艺人或歌单。点艺人名进入主页。 |
 | 听歌识曲 | 点搜索框右侧的声波图标，支持识别电脑正在播放的声音、麦克风输入或本地音频文件，命中后可直接播放或加入队列。 |
 | 开启心动模式 | 在首页「每日推荐」旁或侧栏「我喜欢的音乐」右侧点击心动按钮开启；心动模式下自动锁定播放方式，退出或切换歌单后恢复。 |
-| 调整队列 | 点歌曲旁的加号加入队列。右下角打开队列会定位到当前歌曲，向上滚动可重播前面的歌，向下查看待播歌曲。 |
+| 调整队列 | 点歌曲旁的加号加入队列。右下角打开队列会定位到当前歌曲，向上滚动可重播前面的歌，向下查看待播歌曲；队列顶部可点「顺滑排歌」，按已分析的 BPM 与调性将待播歌曲排得更适合 AutoMix 衔接。 |
 | 重听歌曲 | 打开左侧栏的「最近播放」，点歌重播。每个账号和游客各自在本机保留最近 100 首。点加号可加入队列，点 × 只移除播放记录。 |
 | 切换播放方式 | 点上一首左侧的按钮，依次切换顺序、列表循环、单曲循环和随机播放。随机模式下点「播放歌单 / 播放全部」会随机选首曲开播。 |
 | 调整音质 | 在队列按钮左侧选择标准、极高、无损或 Hi-Res。播放器显示实际返回的音质。 |
@@ -90,11 +90,13 @@
 
 ### AutoMix 智能衔接
 
-AutoMix 默认关闭。在 **设置 → 播放 → Beat This! 模型** 中可以提前下载约 15 MB 的[模型文件](https://huggingface.co/nilsbc/beat-this-onnx)，也可以等开启 AutoMix 后首次遇到适合混音的曲目时自动下载。
+AutoMix 默认关闭。在 **设置 → 播放 → Beat This! 节拍模型** 中可以提前下载约 15 MB 的[模型文件](https://huggingface.co/nilsbc/beat-this-onnx)，也可以等开启 AutoMix 后首次遇到适合混音的曲目时自动下载。
 
-下载时可查看进度条、百分比和已接收的 MB 数。关闭设置不会中断下载。两份文件都保存并通过校验后，显示绿色勾选和「已下载」。失败时可点「重试」，已经校验通过的文件会保留。
+如需进一步消除两首歌人声撞车，可在 **设置 → 播放 → Stem 人声分离模型（可选）** 中手动下载约 28 MB 的 [UVR5 MDX-Net 模型](https://huggingface.co/notabilia/uvr5-models)（默认不会自动下载）。下载后，播放器会在后台将前曲尾段最多 16 秒的衔接音频分离为「人声 + 伴奏」两轨，切歌时让前曲人声提前收尾、伴奏继续托底承接下一首。
 
-播放器预取当前曲尾和下一曲开头的片段，各分析最多 40 秒，音频不会上传给模型服务。模型不可用时改用本地频谱分析。
+下载时可查看进度条、百分比和已接收的 MB 数。关闭设置不会中断下载。文件保存并通过校验后，显示绿色勾选和「已下载」。失败时可点「重试」，已经校验通过的文件会保留。
+
+播放器预取当前曲尾和下一曲开头的片段，各分析最多 40 秒，音频不会上传给模型服务。模型不可用时改用本地频谱分析；已分析曲目的 BPM 与 Camelot 调性会缓存在本地，供队列中的「顺滑排歌」使用。
 
 自动切歌时，播放器会跳过开头或结尾的静音、按 ITU-R K-weighting 感知响度对齐音量，并结合人声活跃度避让双人声冲突，根据节拍稳定性和速度差选择衔接方式。
 
@@ -153,6 +155,6 @@ v0.2.0 的六端内部构建不走单独发布 Windows 的流程。查看[验收
 
 ## 致谢
 
-AutoMix 使用 [Beat This!](https://github.com/CPJKU/beat_this) 和 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 分析拍点，通过 [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 保音调变速。详见[许可说明](src/renderer/public/automix-licenses.txt)。
+AutoMix 使用 [Beat This!](https://github.com/CPJKU/beat_this)、[Ultimate Vocal Remover MDX-Net](https://github.com/Anjok07/ultimatevocalremovergui) 和 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 进行拍点分析与可选人声分离，通过 [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 保音调变速。详见[许可说明](src/renderer/public/automix-licenses.txt)。
 
 感谢 [网易云音乐 API Enhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) 提供接口封装，[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) 社区贡献逐字歌词，以及 [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) 提供音频标签读写支持。
