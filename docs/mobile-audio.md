@@ -6,7 +6,7 @@
 
 在仓库根目录使用 Node.js 24 执行 `npm ci` 和 `npm run mobile:audio`，再构建各平台。生成的 `fingerprint.html` 包含桌面端锁定版本的网易云音乐指纹引擎，以及从 `src/shared/automix.ts` 转译嵌入的共享 AutoMix 规划核心和本地节拍分析脚本。更新依赖、`src/shared/automix.ts` 或 `apps/shared/audio.js` 后重新生成。Android 和 iOS 内部构建工作流会自动执行此步骤。
 
-- 鸿蒙用 DevEco Studio 打开 `apps/harmony`，安装 ohpm 依赖并配置本机签名。系统声音通过 NDK 的 `OH_AVScreenCapture` 获取，后台识曲通过 `audioRecording` 长时任务保活。工程压缩包已附带生成的 HTML，签名配置留在本机。
+- 鸿蒙用 DevEco Studio 打开 `apps/harmony`，安装 ohpm 依赖并配置本机签名。系统声音通过 NDK 的 `OH_AVScreenCapture` 获取，后台识曲通过 `audioRecording` 长时任务保活。如需开启鸿蒙原生 ARM64 AI Stem 人声分离，先在仓库根目录执行 `npm run harmony:ort` 拉取预编译 `libonnxruntime.so`（不会纳入 Git 体积），再正常构建签名；应用内可在「设置 → AutoMix 智能衔接 → Stem 人声分离模型（可选）」手动下载并校验 28.3 MB `UVR_MDXNET_3_9662.onnx`。工程压缩包已附带生成的 HTML，签名配置留在本机。
 - Android 在 `apps/android` 用 JDK 21 和 Gradle 9.9.4（AGP 9.5.3 / `compileSdk 37.1`）执行 `gradle :app:assembleDebug :app:testDebugUnitTest`。
 - iOS 在 `apps/ios` 执行 `xcodegen generate`。真机需要给主应用和 `MusicCapture` 扩展配置同一开发团队、各自的签名及 App Group `group.com.youtiaomusic.app`。模拟器包无法安装在 iPhone 上。
 
