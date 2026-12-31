@@ -45,10 +45,20 @@
     "vite": "^8.4.6"
   },
   "overrides": {
-    "jsdom@24": {
-      "parse5": "8.1.1"
+    "jsdom": {
+      "parse5": "8.1.1",
+      "ws": "8.23.4"
     },
-    "tar@^7": "8.2.1",
+    "@mf-creations/neteasecloudmusicapi": {
+      "node-forge": "1.5.0",
+      "jsdom": {
+        "parse5": "8.1.1",
+        "ws": "8.23.4"
+      }
+    },
+    "js-yaml": "4.3.3",
+    "tar@^7": "8.2.3",
+    "ws": "8.23.4",
     "minimatch@9 || 10": "11.0.27",
     "app-builder-lib": {
       "semver@^7.0.0": "^7.8.6"
