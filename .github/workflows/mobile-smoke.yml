@@ -107,9 +107,12 @@ jobs:
           sleep 10
           adb shell pidof com.youtiaomusic.app || { adb logcat -d -b crash; exit 1; }
           # Pixel Launcher can show an emulator-only ANR dialog over the app on cold boot.
-          # Dismiss that system overlay before inspecting the app's Compose hierarchy.
-          adb shell input keyevent KEYCODE_BACK || true
-          sleep 1
+          # Dismiss it only when the overlay is actually present so a normal app is not closed.
+          if adb shell uiautomator dump /sdcard/overlay.xml >/dev/null 2>&1 \
+            && adb exec-out cat /sdcard/overlay.xml | grep -Eqi "isn't responding|无响应"; then
+            adb shell input keyevent KEYCODE_BACK || true
+            sleep 1
+          fi
           python3 scripts/android-smoke.py
       - uses: actions/upload-artifact@v7
         if: always()
