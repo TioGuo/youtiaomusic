@@ -4,6 +4,12 @@
     "externalNativeOptions": {
       "path": "./src/main/cpp/CMakeLists.txt",
       "abiFilters": ["arm64-v8a"]
+    },
+    "nativeLib": {
+      "debugSymbol": {
+        "strip": true,
+        "exclude": ["**/libonnxruntime.so"]
+      }
     }
   },
   "targets": [
