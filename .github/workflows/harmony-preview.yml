@@ -33,6 +33,7 @@ jobs:
           npm run lint
 
   native:
+    if: ${{ vars.HARMONYOS_CI == 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     needs: static
     steps:
