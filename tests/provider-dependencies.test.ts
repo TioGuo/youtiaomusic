@@ -25,3 +25,10 @@ test('the provider can parse documents and serialize HTML fragments with its res
     dom.window.close()
   }
 })
+
+test('the desktop sync QR dependency is available directly', async () => {
+  const require = createRequire(import.meta.url)
+  const qr = require('qrcode') as { toDataURL: (value: string) => Promise<string> }
+  const dataUrl = await qr.toDataURL('youtiaosync://join?url=ws%3A%2F%2F192.168.1.2%3A41826%2Fsync')
+  assert.match(dataUrl, /^data:image\/png;base64,/)
+})

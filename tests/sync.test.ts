@@ -106,6 +106,7 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
     assert.equal(started.roomCode, '654321')
     assert.equal(started.allowLanQuickJoin, false)
     assert.ok(started.shareQr.startsWith('data:image/png;base64,'))
+    assert.equal(started.error, '')
     assert.deepEqual(parseSyncTarget(started.shareLink), { wsUrl: started.localHostUrl, token: started.roomCode })
     const port = Number(new URL(started.hostUrl).port)
     assert.ok(port > 0)

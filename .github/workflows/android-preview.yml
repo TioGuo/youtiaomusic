@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches: [master]
-    paths: ['apps/shared/**', 'scripts/mobile-audio.mjs', 'apps/android/**', '.github/workflows/android-preview.yml']
+    paths: ['apps/shared/**', 'src/shared/automix.ts', 'scripts/mobile-audio.mjs', 'apps/android/**', '.github/workflows/android-preview.yml']
   pull_request:
-    paths: ['apps/shared/**', 'scripts/mobile-audio.mjs', 'apps/android/**', '.github/workflows/android-preview.yml']
+    paths: ['apps/shared/**', 'src/shared/automix.ts', 'scripts/mobile-audio.mjs', 'apps/android/**', '.github/workflows/android-preview.yml']
 
 permissions:
   contents: read

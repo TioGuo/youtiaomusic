@@ -35,8 +35,9 @@ async function buildQrDataUrl(text: string): Promise<string> {
   try {
     const qr = require('qrcode') as { toDataURL: (value: string, opts: Record<string, unknown>) => Promise<string> }
     return await qr.toDataURL(text, { width: 220, margin: 2, errorCorrectionLevel: 'M' })
-  } catch {
-    return ''
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`qrcode unavailable: ${detail}`)
   }
 }
 
@@ -76,7 +77,8 @@ function sendWsText(client: WsClient, text: string) {
   if (client.closed || client.socket.destroyed) return
   try {
     client.socket.write(encodeWsFrame(0x1, Buffer.from(text, 'utf8')))
-  } catch {
+  } catch (error) {
+    diagnostics.record('sync', 'LAN WebSocket send failed', error)
     client.closed = true
   }
 }
@@ -414,7 +416,14 @@ export class SyncManager {
     const lan = pickLanIpv4()
     const hostUrl = `ws://${lan.ip}:${boundPort}/sync`
     const shareLink = formatSyncShareLink(hostUrl, roomCode, hostName)
-    const shareQr = await buildQrDataUrl(shareLink)
+    let shareQr = ''
+    let shareQrError = ''
+    try {
+      shareQr = await buildQrDataUrl(shareLink)
+    } catch (error) {
+      diagnostics.record('sync', 'LAN share QR generation failed', error)
+      shareQrError = '局域网二维码生成失败，请检查 qrcode 依赖后重试'
+    }
     this.localHostInfo = {
       hostName,
       hostUrl,
@@ -436,6 +445,7 @@ export class SyncManager {
         roomCode,
         shareLink,
         shareQr,
+        error: shareQrError,
         allowLanQuickJoin,
         discovered: this.status.discovered,
       }
@@ -447,6 +457,7 @@ export class SyncManager {
         localHostId: this.hostId,
         shareLink,
         shareQr,
+        error: shareQrError,
         allowLanQuickJoin,
       }
     }
@@ -721,7 +732,8 @@ export class SyncManager {
     let ws: WebSocket
     try {
       ws = new WebSocket(connectUrl)
-    } catch {
+    } catch (error) {
+      diagnostics.record('sync', 'LAN sync connection failed', error)
       this.status = { ...this.status, connecting: false, connected: false, error: '无法连接到协同主机' }
       this.emitStatus()
       return
@@ -839,7 +851,9 @@ export class SyncManager {
         if (this.status.role === 'client') this.openClientSocket()
       }, delay)
     })
-    ws.addEventListener('error', () => { /* close fires next */ })
+    ws.addEventListener('error', event => {
+      diagnostics.record('sync', 'LAN sync WebSocket error', event)
+    })
   }
 
   sendCommand(cmd: SyncCommand): boolean {
@@ -849,7 +863,8 @@ export class SyncManager {
     try {
       this.clientWs.send(JSON.stringify({ type: 'cmd', ...cmd }))
       return true
-    } catch {
+    } catch (error) {
+      diagnostics.record('sync', 'LAN sync command send failed', error)
       return false
     }
   }
@@ -857,7 +872,11 @@ export class SyncManager {
   setListenTogether(enabled: boolean): SyncStatus {
     this.status = { ...this.status, listenTogether: enabled }
     if (this.clientWs && this.clientWs.readyState === WebSocket.OPEN) {
-      try { this.clientWs.send(JSON.stringify({ type: 'listenMode', listenTogether: enabled })) } catch { /* ignore */ }
+      try {
+        this.clientWs.send(JSON.stringify({ type: 'listenMode', listenTogether: enabled }))
+      } catch (error) {
+        diagnostics.record('sync', 'LAN listen-together update failed', error)
+      }
     }
     this.emitStatus()
     return this.getStatus()

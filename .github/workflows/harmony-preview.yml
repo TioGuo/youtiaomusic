@@ -1,0 +1,50 @@
+name: HarmonyOS preview gate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'scripts/mobile-audio.mjs', '.github/workflows/harmony-preview.yml']
+  pull_request:
+    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'scripts/mobile-audio.mjs', '.github/workflows/harmony-preview.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Generate and verify shared audio fingerprints
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/mobile-audio.mjs
+          test -s apps/android/app/src/main/assets/fingerprint.html
+          test -s apps/ios/Sources/fingerprint.html
+          test -s apps/harmony/entry/src/main/resources/rawfile/fingerprint.html
+          git diff --exit-code -- apps/android/app/src/main/assets/fingerprint.html apps/ios/Sources/fingerprint.html apps/harmony/entry/src/main/resources/rawfile/fingerprint.html
+      - name: Run desktop regression suite and lint
+        run: |
+          npm test
+          npm run lint
+
+  native:
+    runs-on: ubuntu-24.04
+    needs: static
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require the HarmonyOS build toolchain
+        shell: bash
+        run: |
+          if ! command -v hvigorw >/dev/null 2>&1; then
+            echo '::error::HarmonyOS hvigorw is unavailable on this runner. Install the DevEco/Hvigor toolchain or provide a HarmonyOS runner.'
+            exit 1
+          fi
+          hvigorw --version
+      - name: Build the HarmonyOS debug package
+        working-directory: apps/harmony
+        run: hvigorw assembleHap --mode module -p product=default

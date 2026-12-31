@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [master]
-    paths: ['.github/workflows/mobile-smoke.yml', 'scripts/android-smoke.py']
+    paths: ['.github/workflows/mobile-smoke.yml', '.github/workflows/android-preview.yml', '.github/workflows/ios-preview.yml', 'apps/shared/**', 'src/shared/automix.ts', 'scripts/mobile-audio.mjs', 'scripts/android-smoke.py', 'apps/android/**', 'apps/ios/**']
 
 permissions:
   contents: read
@@ -27,25 +27,32 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Select the build of the latest mobile sources
+      - name: Select the mobile build for this commit
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           workflow="$PLATFORM-preview.yml"
-          run_json=$(gh run list --workflow "$workflow" --status success --limit 1 --json databaseId,headSha --jq '.[0]')
-          run=$(printf '%s' "$run_json" | jq -r '.databaseId')
-          sha=$(printf '%s' "$run_json" | jq -r '.headSha')
-          test -n "$run"
-          echo "Testing $PLATFORM at $sha from run $run"
+          target_sha="$GITHUB_SHA"
+          run=''
+          result=''
           for i in {1..60}; do
-            result=$(gh run view "$run" --json conclusion --jq .conclusion)
-            if [ "$result" = success ]; then break; fi
-            if [ -n "$result" ]; then exit 1; fi
+            run_json=$(gh run list --workflow "$workflow" --limit 50 --json databaseId,headSha,status,conclusion --jq "map(select(.headSha == \"$target_sha\")) | .[0] // {}")
+            run=$(printf '%s' "$run_json" | jq -r '.databaseId // empty')
+            sha=$(printf '%s' "$run_json" | jq -r '.headSha // empty')
+            status=$(printf '%s' "$run_json" | jq -r '.status // empty')
+            result=$(printf '%s' "$run_json" | jq -r '.conclusion // empty')
+            if [ -n "$run" ] && [ "$sha" = "$target_sha" ] && [ "$status" = completed ]; then
+              break
+            fi
             sleep 10
           done
-          test "$result" = success
-          gh run download "$run" -p "$PLATFORM-*-$sha" -D build
+          test -n "$run" || { echo "No $PLATFORM preview run found for $target_sha" >&2; exit 1; }
+          test "$sha" = "$target_sha" || { echo "Selected $PLATFORM preview run has stale SHA $sha" >&2; exit 1; }
+          test "$result" = success || { echo "$PLATFORM preview run $run for $target_sha finished with $result" >&2; exit 1; }
+          echo "Testing $PLATFORM at $sha from run $run"
+          gh run view "$run" --json headSha,conclusion --jq '"headSha=" + .headSha + " conclusion=" + .conclusion' | grep -F "headSha=$target_sha" | grep -F 'conclusion=success'
+          gh run download "$run" -p "$PLATFORM-*-$target_sha" -D build
       - name: Install and launch on an iPhone simulator
         if: matrix.platform == 'ios'
         run: |
