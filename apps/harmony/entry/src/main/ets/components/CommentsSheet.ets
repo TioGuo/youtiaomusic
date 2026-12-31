@@ -132,7 +132,9 @@ export struct CommentsSheet {
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
-      Column().width('100%').height('100%').backgroundColor(this.colors.scrimMedium).onClick(() => this.onClose())
+      Column().width('100%').height('100%').backgroundColor(this.colors.scrimMedium)
+        .onClick(() => this.onClose())
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
       Column() {
         Row({ space: 4 }) {
           Text('评论 ' + this.total).margin({ right: 6 }).fontWeight(FontWeight.Bold).fontSize(18).fontColor(this.colors.textPrimary)
@@ -194,6 +196,16 @@ export struct CommentsSheet {
       .width('100%').constraintSize({ maxWidth: 620 }).height('85%')
       .padding({ left: 20, right: 20, top: 12, bottom: this.safeBottom + 14 })
       .backgroundColor(this.colors.bgSecondary).borderRadius({ topLeft: 24, topRight: 24 })
+      .transition(
+        TransitionEffect.asymmetric(
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 280, curve: Curve.EaseOut }),
+          TransitionEffect.move(TransitionEdge.BOTTOM)
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 180, curve: Curve.EaseIn })
+        )
+      )
     }.width('100%').height('100%')
   }
 }
