@@ -33,8 +33,9 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           workflow="$PLATFORM-preview.yml"
-          sha=$(git log -1 --format=%H -- "apps/$PLATFORM" apps/shared scripts/mobile-audio.mjs ".github/workflows/$workflow")
-          run=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$sha" --jq ".workflow_runs | map(select(.path == \".github/workflows/$workflow\")) | .[0].id")
+          run_json=$(gh run list --workflow "$workflow" --status success --limit 1 --json databaseId,headSha --jq '.[0]')
+          run=$(printf '%s' "$run_json" | jq -r '.databaseId')
+          sha=$(printf '%s' "$run_json" | jq -r '.headSha')
           test -n "$run"
           echo "Testing $PLATFORM at $sha from run $run"
           for i in {1..60}; do
