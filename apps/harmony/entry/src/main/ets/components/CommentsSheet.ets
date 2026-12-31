@@ -89,7 +89,7 @@ export struct CommentsSheet {
 
   @Builder
   private tab(label: string, latest: boolean) {
-    Text(label).height(40).fontSize(15).fontWeight(FontWeight.Bold)
+    Text(label).height(44).constraintSize({ minWidth: 44 }).fontSize(15).fontWeight(FontWeight.Bold)
       .fontColor(this.showLatest === latest ? this.accent : this.colors.textSecondary)
       .onClick(() => {
         this.showLatest = latest
@@ -108,17 +108,24 @@ export struct CommentsSheet {
           Text(row.quote).fontSize(13).fontColor(this.colors.textSecondary)
             .padding(10).width('100%').backgroundColor(this.colors.surfaceCard).borderRadius(8)
         }
-        Row({ space: 18 }) {
-          Text(row.date).fontSize(12).fontColor(this.colors.textMuted)
-          Blank()
+        Row({ space: 12 }) {
+          Text(row.date).fontSize(12).fontColor(this.colors.textMuted).layoutWeight(1).maxLines(1)
           if (this.signedIn) {
             Text('回复').fontSize(13).fontColor(this.colors.textSecondary)
+              .width(48).height(44).textAlign(TextAlign.Center)
               .onClick(() => { if (!this.busy) this.reply = row })
           }
-          Text((row.liked ? '已赞 ' : '赞 ') + row.likes).fontSize(13)
-            .fontColor(row.liked ? this.accent : this.colors.textSecondary)
-            .onClick(() => { this.toggleLike(row) })
-        }.width('100%').height(30)
+          Row({ space: 6 }) {
+            SymbolGlyph(row.liked ? $r('sys.symbol.hand_thumbsup_fill') : $r('sys.symbol.hand_thumbsup'))
+              .fontSize(18)
+              .fontColor([row.liked ? this.accent : this.colors.textSecondary])
+            Text(String(row.likes)).fontSize(13).fontColor(row.liked ? this.accent : this.colors.textSecondary)
+          }
+          .height(44).constraintSize({ minWidth: 52 }).justifyContent(FlexAlign.End)
+          .accessibilityGroup(true)
+          .accessibilityText((this.signedIn ? (row.liked ? '取消点赞，' : '点赞，') : '') + row.likes + ' 个赞')
+          .onClick(() => { this.toggleLike(row) })
+        }.width('100%')
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
     }.width('100%').alignItems(VerticalAlign.Top).padding({ top: 14, bottom: 8 })
   }
@@ -127,13 +134,21 @@ export struct CommentsSheet {
     Stack({ alignContent: Alignment.Bottom }) {
       Column().width('100%').height('100%').backgroundColor(this.colors.scrimMedium).onClick(() => this.onClose())
       Column() {
-        Row({ space: 12 }) {
-          Text('评论 ' + this.total).fontWeight(FontWeight.Bold).fontSize(18).fontColor(this.colors.textPrimary)
+        Row({ space: 4 }) {
+          Text('评论 ' + this.total).margin({ right: 6 }).fontWeight(FontWeight.Bold).fontSize(18).fontColor(this.colors.textPrimary)
           Text(this.title).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontSize(13).fontColor(this.colors.textMuted).layoutWeight(1)
-          Text('刷新').fontSize(14).fontColor(this.accent).onClick(() => { if (!this.busy) this.load(0) })
-          Text('关闭').fontSize(14).fontColor(this.colors.textSecondary).onClick(() => this.onClose())
-        }.width('100%').height(40)
+          Column() {
+            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(18).fontColor([this.colors.textSecondary])
+          }
+          .width(44).height(44).justifyContent(FlexAlign.Center).accessibilityText('刷新评论')
+          .onClick(() => { if (!this.busy) this.load(0) })
+          Column() {
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize(18).fontColor([this.colors.textSecondary])
+          }
+          .width(44).height(44).justifyContent(FlexAlign.Center).accessibilityText('关闭评论')
+          .onClick(() => this.onClose())
+        }.width('100%')
         Row({ space: 24 }) {
           if (this.hot.length) { this.tab('热门', false) }
           this.tab('最新', true)
@@ -168,7 +183,8 @@ export struct CommentsSheet {
             TextInput({ text: this.draft, placeholder: '写评论…' }).layoutWeight(1)
               .fontColor(this.colors.textPrimary).backgroundColor(this.colors.surfaceElevated)
               .maxLength(140).enabled(!this.busy).onChange((text: string) => { this.draft = text })
-            Text('发送').fontColor(!this.busy && this.draft.trim() ? this.accent : this.colors.textMuted)
+            Text('发送').width(44).height(44).textAlign(TextAlign.Center)
+              .fontColor(!this.busy && this.draft.trim() ? this.accent : this.colors.textMuted)
               .fontWeight(FontWeight.Bold).onClick(() => { this.send() })
           }.width('100%').padding({ top: 8 })
         } else {
@@ -177,7 +193,7 @@ export struct CommentsSheet {
       }
       .width('100%').constraintSize({ maxWidth: 620 }).height('85%')
       .padding({ left: 20, right: 20, top: 12, bottom: this.safeBottom + 14 })
-      .backgroundColor(this.colors.bgModal).borderRadius({ topLeft: 24, topRight: 24 })
+      .backgroundColor(this.colors.bgSecondary).borderRadius({ topLeft: 24, topRight: 24 })
     }.width('100%').height('100%')
   }
 }

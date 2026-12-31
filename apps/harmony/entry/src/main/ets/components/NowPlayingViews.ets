@@ -428,15 +428,51 @@ export struct NowPlayingStageView {
 
   @Builder
   private commentButton() {
-    if (this.song) {
-      Text('评论')
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.colors.textBody)
-        .height(36)
-        .padding({ left: 8, right: 8 })
-        .onClick(() => { this.onOpenComments() })
+    Row({ space: 8 }) {
+      SymbolGlyph($r('sys.symbol.ellipsis_message')).fontSize(20).fontColor([this.colors.textBody])
+      Text('评论').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.textBody)
     }
+    .width('46%')
+    .constraintSize({ minWidth: 112, maxWidth: 184 })
+    .height(48)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(24)
+    .backgroundColor(this.colors.surfaceSubtle)
+    .border({ width: 0.8, color: this.colors.borderSubtle })
+    .accessibilityGroup(true)
+    .accessibilityText('歌曲评论')
+    .onClick(() => { this.onOpenComments() })
+  }
+
+  @Builder
+  private bottomActions() {
+    Row() {
+      Column() {
+        SymbolGlyph($r('sys.symbol.folder_badge_plus')).fontSize(21).fontColor([this.colors.textSecondary])
+      }
+      .width(48).height(48).justifyContent(FlexAlign.Center)
+      .accessibilityText('收藏到歌单')
+      .onClick(() => { if (this.song) this.onOpenPlaylistPicker(this.song) })
+
+      Blank()
+      this.commentButton()
+      Blank()
+
+      Column() {
+        if (this.downloading) {
+          LoadingProgress().width(20).height(20).color(this.accent)
+        } else {
+          SymbolGlyph(this.downloaded ? $r('sys.symbol.checkmark_circle_fill_1') : $r('sys.symbol.download'))
+            .fontSize(21)
+            .fontColor([this.downloaded ? this.colors.statusSuccess : this.colors.textSecondary])
+        }
+      }
+      .width(48).height(48).justifyContent(FlexAlign.Center)
+      .accessibilityText(this.downloading ? '正在下载' : (this.downloaded ? '已下载' : '下载歌曲'))
+      .onClick(() => { if (this.song && !this.downloading) this.onDownload(this.song) })
+    }
+    .width('100%')
+    .padding({ left: 22, right: 22, bottom: this.isSplitPane ? 16 : this.safeBottom + 12 })
   }
 
   @Builder
@@ -454,7 +490,6 @@ export struct NowPlayingStageView {
             .justifyContent(FlexAlign.Center)
             .onClick(() => { this.onCollapse() })
             Blank()
-            this.commentButton()
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
                 .fontSize(17)
@@ -756,6 +791,7 @@ export struct NowPlayingStageView {
             .width('100%')
             .scrollBar(BarState.Off)
           }
+          this.commentButton()
         }
         .width('54%')
         .height('100%')
@@ -845,7 +881,6 @@ export struct NowPlayingStageView {
             .border({ width: 0.8, color: this.colors.borderStrong })
 
             Blank()
-            this.commentButton()
             Column() {
               SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
                 .fontSize(19)
@@ -938,38 +973,6 @@ export struct NowPlayingStageView {
                   .layoutWeight(1)
                   .clip(true)
                   .alignItems(HorizontalAlign.Start)
-
-                  Column() {
-                    SymbolGlyph($r('sys.symbol.folder_badge_plus'))
-                      .fontSize(20)
-                      .fontColor([this.colors.textBody])
-                  }
-                  .width(38)
-                  .height(38)
-                  .borderRadius(19)
-                  .justifyContent(FlexAlign.Center)
-                  .backgroundColor(this.colors.bgGlassPill)
-                  .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
-                  .border({ width: 0.8, color: this.colors.borderStrong })
-                  .onClick(() => { if (this.song) this.onOpenPlaylistPicker(this.song) })
-
-                  Column() {
-                    if (this.downloading) {
-                      LoadingProgress().width(18).height(18).color(this.accent)
-                    } else {
-                      SymbolGlyph(this.downloaded ? $r('sys.symbol.checkmark_circle_fill_1') : $r('sys.symbol.download'))
-                        .fontSize(20)
-                        .fontColor([this.downloaded ? this.colors.statusSuccess : this.colors.textBody])
-                    }
-                  }
-                  .width(38)
-                  .height(38)
-                  .borderRadius(19)
-                  .justifyContent(FlexAlign.Center)
-                  .backgroundColor(this.colors.bgGlassPill)
-                  .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
-                  .border({ width: 0.8, color: this.colors.borderStrong })
-                  .onClick(() => { if (this.song) this.onDownload(this.song) })
 
                   Column() {
                     SymbolGlyph(this.liked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
@@ -1313,7 +1316,9 @@ export struct NowPlayingStageView {
               .onClick(() => { this.onOpenQueue() })
             }
             .width('100%')
-            .padding({ left: 24, right: 24, bottom: this.isSplitPane ? 24 : this.safeBottom + 16 })
+            .padding({ left: 24, right: 24 })
+
+            this.bottomActions()
           } else {
             Column({ space: 12 }) {
               SymbolGlyph($r('sys.symbol.opticaldisc')).fontSize(52).fontColor([this.colors.surfaceStrong])
