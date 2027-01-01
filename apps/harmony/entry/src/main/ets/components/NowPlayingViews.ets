@@ -441,19 +441,25 @@ export struct NowPlayingStageView {
 
   @Builder
   private fmChannelPill(compact: boolean) {
-    Row({ space: 5 }) {
+    Row({ space: 4 }) {
       SymbolGlyph($r('sys.symbol.radio'))
         .fontSize(compact ? 14 : 15)
         .fontColor([this.accent])
-      Text(this.fmLoading ? '切换中…' : `${findFmChannel(this.fmChannelId).label} ▾`)
+        .offset({ y: -1 })
+      Text(this.fmLoading ? '切换中…' : findFmChannel(this.fmChannelId).label)
         .fontSize(compact ? 11 : 12)
+        .lineHeight(compact ? 14 : 15)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.colors.textPrimary)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .offset({ y: 0.5 })
+      SymbolGlyph($r('sys.symbol.chevron_down'))
+        .fontSize(compact ? 10 : 11)
+        .fontColor([this.colors.textSecondary])
     }
     .height(compact ? 32 : 36)
-    .padding({ left: compact ? 10 : 11, right: compact ? 9 : 10 })
+    .padding({ left: compact ? 10 : 11, right: compact ? 8 : 9 })
     .borderRadius(compact ? 16 : 18)
     .backgroundColor(this.colors.bgGlassCard)
     .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
