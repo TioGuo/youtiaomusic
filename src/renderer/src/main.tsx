@@ -29,6 +29,7 @@ import { LibrarySidebar, RecentPage } from './library'
 import { CreatePlaylistDialog, SaveSongButton } from './playlist-dialogs'
 import { PlaylistPage } from './playlist-page'
 import { useCoverTheme } from './cover-theme'
+import { useDynamicCover } from './dynamic-cover'
 import { readDynamicCover, saveDynamicCover } from './player-prefs'
 import './styles.css'
 
@@ -72,6 +73,7 @@ function App() {
   const [syncOpen, setSyncOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [dynamicCover, setDynamicCoverState] = useState(readDynamicCover)
+  const dynamicCoverUrl = useDynamicCover(player.selected?.id, dynamicCover && player.status === 'playing')
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [splashVisible, setSplashVisible] = useState(true)
@@ -318,14 +320,15 @@ function App() {
       </div>
     </div>
     {lyricsOpen && <>
-      <div className="lyrics-backdrop" aria-hidden="true"><Cover url={cover} size={640} eager animated={dynamicCover && player.status === 'playing'} /></div>
-      <LyricsView player={player} close={closeLyrics} openArtist={openArtist} dynamicCover={dynamicCover} />
+      <div className="lyrics-backdrop" aria-hidden="true"><Cover url={cover} videoUrl={dynamicCoverUrl} size={640} eager animated={dynamicCover && player.status === 'playing'} /></div>
+      <LyricsView player={player} close={closeLyrics} openArtist={openArtist} dynamicCover={dynamicCover} dynamicCoverUrl={dynamicCoverUrl} />
     </>}
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist}
       openDevices={() => setSyncOpen(true)}
       activeDeviceName={sync.status.role === 'client' && sync.status.connected ? (sync.status.hostName || '其他设备') : undefined}
       syncOpen={syncOpen}
       dynamicCover={dynamicCover}
+      dynamicCoverUrl={dynamicCoverUrl}
       songActions={<>
         <span className="song-action-secondary">
           <button className="icon-button" title="歌曲评论" aria-label="歌曲评论" onClick={() => setCommentTrack(player.selected ?? null)}>

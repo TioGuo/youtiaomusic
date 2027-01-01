@@ -177,7 +177,7 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
           <div className="settings-row">
             <div className="settings-copy">
               <strong>动态封面</strong>
-              <span>播放时让封面产生轻微呼吸、光泽和漂移动效</span>
+              <span>登录后优先播放网易云动态封面，没有动态资源时回退静态封面</span>
             </div>
             <button type="button" role="switch" className={'settings-switch' + (dynamicCover ? ' is-on' : '')}
               aria-label="动态封面" aria-checked={dynamicCover} onClick={() => setDynamicCover(!dynamicCover)}>

@@ -70,6 +70,7 @@ const music: MusicBridge = {
   lyrics: (id, refresh) => ipcRenderer.invoke(channels.lyrics, id, refresh),
   ttmlLyrics: (id, refresh) => ipcRenderer.invoke(channels.ttmlLyrics, id, refresh),
   coverTheme: cover => ipcRenderer.invoke(channels.coverTheme, cover),
+  dynamicCover: id => ipcRenderer.invoke(channels.dynamicCover, id),
   recognizeAudio: (samples, durationSeconds) => ipcRenderer.invoke(channels.recognizeAudio, samples, durationSeconds),
   syncStatus: () => ipcRenderer.invoke(channels.syncStatus),
   syncStartHost: options => ipcRenderer.invoke(channels.syncStartHost, options),

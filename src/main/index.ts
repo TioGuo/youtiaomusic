@@ -5,6 +5,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, sessi
 import { BeatModelStore, MixStreams, stemModelBaseUrl, stemModels, streamSegment } from './mix-assets'
 import { beatModelEvent, channels, PAGE_SIZE, stemModelEvent, syncCommandEvent, syncStatusEvent, type MusicApi, type PersonalFmMode, type PersonalFmSubMode, type ScrobblePayload, type SearchKind, type Track } from '../shared/music'
 import { parseGitHubRelease } from '../shared/update'
+import { dynamicCoverOf } from '../shared/dynamic-cover'
 import { reportNcblScrobble } from './scrobble'
 import { SyncManager } from './sync-server'
 import { windowChannels } from '../shared/window'
@@ -543,6 +544,11 @@ const endpoints: MusicApi = {
     return downloadSong(idOf(id), quality, auth)
   },
   coverTheme,
+  async dynamicCover(id) {
+    const { auth } = requireSession()
+    const response = await callNetease('song_dynamic_cover', { id: idOf(id) }, auth)
+    return dynamicCoverOf(bodyOf(response, 'Unable to fetch dynamic cover'))
+  },
   async stream(id, quality) {
     const songId = idOf(id)
     const account = currentAccount()?.id

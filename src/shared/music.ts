@@ -262,6 +262,7 @@ export interface MusicApi {
   lyrics(id: string, refresh?: boolean): Promise<NeteaseLyrics>
   ttmlLyrics(id: string, refresh?: boolean): Promise<string | null>
   coverTheme(cover: string): Promise<string | null>
+  dynamicCover(id: string): Promise<string | null>
   recognizeAudio(samples: Float32Array, durationSeconds: number): Promise<RecognizedTrack[]>
   syncStatus(): Promise<SyncStatus>
   syncStartHost(options?: SyncHostStartOptions): Promise<SyncStatus>
@@ -328,6 +329,7 @@ export const channels = {
   lyrics: 'music:lyrics',
   ttmlLyrics: 'music:ttml-lyrics',
   coverTheme: 'music:cover-theme',
+  dynamicCover: 'music:dynamic-cover',
   recognizeAudio: 'music:recognize-audio',
   syncStatus: 'music:sync-status',
   syncStartHost: 'music:sync-start-host',
