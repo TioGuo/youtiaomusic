@@ -7,6 +7,10 @@ export interface TrackTagMeta {
   album: string
   coverUrl: string
   explicit: boolean
+  trackNumber?: number
+  discNumber?: number
+  year?: number
+  genres?: string[]
 }
 
 function encodeUtf8(str: string): Uint8Array {
@@ -157,6 +161,17 @@ function embedMp3Tags(raw: Uint8Array, meta: TrackTagMeta, cover: Uint8Array | n
     frames.push(buildId3TextFrame('TPE2', meta.artist))
   }
   if (meta.album) frames.push(buildId3TextFrame('TALB', meta.album))
+  if (meta.trackNumber && meta.trackNumber > 0) frames.push(buildId3TextFrame('TRCK', String(meta.trackNumber)))
+  if (meta.discNumber && meta.discNumber > 0) frames.push(buildId3TextFrame('TPOS', String(meta.discNumber)))
+  if (meta.year && meta.year > 0) frames.push(buildId3TextFrame('TYER', String(meta.year)))
+  if (meta.genres && meta.genres.length > 0) {
+    const cleanGenres: string[] = []
+    for (let i = 0; i < meta.genres.length; i++) {
+      const g = meta.genres[i].trim()
+      if (g.length > 0 && cleanGenres.indexOf(g) < 0) cleanGenres.push(g)
+    }
+    if (cleanGenres.length > 0) frames.push(buildId3TextFrame('TCON', cleanGenres.join(' / ')))
+  }
   if (meta.explicit) frames.push(buildId3UserTextFrame('ITUNESADVISORY', '1'))
   if (cover && cover.byteLength > 0) frames.push(buildId3ApicFrame(cover))
   if (frames.length === 0) return raw
@@ -184,6 +199,19 @@ function buildFlacVorbisComment(meta: TrackTagMeta): Uint8Array {
     comments.push(encodeUtf8('ALBUMARTIST=' + meta.artist))
   }
   if (meta.album) comments.push(encodeUtf8('ALBUM=' + meta.album))
+  if (meta.trackNumber && meta.trackNumber > 0) comments.push(encodeUtf8('TRACKNUMBER=' + String(meta.trackNumber)))
+  if (meta.discNumber && meta.discNumber > 0) comments.push(encodeUtf8('DISCNUMBER=' + String(meta.discNumber)))
+  if (meta.year && meta.year > 0) comments.push(encodeUtf8('DATE=' + String(meta.year)))
+  if (meta.genres && meta.genres.length > 0) {
+    const seenGenres: string[] = []
+    for (let i = 0; i < meta.genres.length; i++) {
+      const g = meta.genres[i].trim()
+      if (g.length > 0 && seenGenres.indexOf(g) < 0) {
+        seenGenres.push(g)
+        comments.push(encodeUtf8('GENRE=' + g))
+      }
+    }
+  }
   if (meta.explicit) comments.push(encodeUtf8('ITUNESADVISORY=1'))
   const parts: Uint8Array[] = [uint32LE(vendor.byteLength), vendor, uint32LE(comments.length)]
   for (let i = 0; i < comments.length; i++) {
@@ -278,11 +306,170 @@ export async function fetchCoverBytes(rawCoverUrl: string): Promise<Uint8Array |
   }
 }
 
+interface ExtraTrackTags {
+  trackNumber: number
+  discNumber: number
+  year: number
+  genres: string[]
+}
+
+function parsePositiveTagInt(val: Object | undefined): number {
+  if (typeof val === 'number') {
+    const n = Math.floor(val)
+    return Number.isFinite(n) && n > 0 && n <= 65535 ? n : 0
+  }
+  if (typeof val === 'string') {
+    const m = /^\s*0*([1-9]\d{0,4})(?:\s*\/\s*\d+)?\s*$/.exec(val)
+    if (m) {
+      const n = Number(m[1])
+      return Number.isFinite(n) && n > 0 && n <= 65535 ? n : 0
+    }
+  }
+  return 0
+}
+
+function yearFromNeteaseTimestamp(ms: number): number {
+  if (!Number.isFinite(ms) || ms <= 0) return 0
+  const y = new Date(ms + 8 * 3600000).getUTCFullYear()
+  return y >= 1900 && y <= 2100 ? y : 0
+}
+
+async function fetchJsonObj(url: string, postBody?: string): Promise<Record<string, Object> | null> {
+  const req = http.createHttp()
+  try {
+    const headers: Record<string, string> = { 'Referer': 'https://music.163.com/' }
+    if (postBody !== undefined) headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    const opts: http.HttpRequestOptions = {
+      method: postBody !== undefined ? http.RequestMethod.POST : http.RequestMethod.GET,
+      header: headers,
+      extraData: postBody,
+      connectTimeout: 4000,
+      readTimeout: 4500,
+      expectDataType: http.HttpDataType.STRING
+    }
+    const res = await req.request(url, opts)
+    if (res.responseCode === 200 && typeof res.result === 'string' && res.result.length > 0) {
+      return JSON.parse(res.result) as Record<string, Object>
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    req.destroy()
+  }
+}
+
+async function fetchExtraTrackTags(songId: number): Promise<ExtraTrackTags> {
+  const result: ExtraTrackTags = { trackNumber: 0, discNumber: 0, year: 0, genres: [] }
+  if (!Number.isFinite(songId) || songId <= 0) return result
+  const detailPromise = fetchJsonObj(
+    'https://music.163.com/api/v3/song/detail',
+    'c=' + encodeURIComponent(`[{"id":${Math.floor(songId)}}]`)
+  )
+  const wikiPromise = fetchJsonObj(
+    `https://music.163.com/api/song/play/about/block/page?songId=${Math.floor(songId)}`
+  )
+  const detail = await detailPromise
+  let albumId = 0
+  let publishTime = 0
+  if (detail && Array.isArray(detail['songs'])) {
+    const songs = detail['songs'] as Object[]
+    if (songs.length > 0 && songs[0] && typeof songs[0] === 'object') {
+      const s = songs[0] as Record<string, Object>
+      result.trackNumber = parsePositiveTagInt(s['no'])
+      result.discNumber = parsePositiveTagInt(s['cd'])
+      if (typeof s['publishTime'] === 'number') publishTime = s['publishTime'] as number
+      if (s['al'] && typeof s['al'] === 'object') {
+        const al = s['al'] as Record<string, Object>
+        if (typeof al['id'] === 'number') albumId = Math.floor(al['id'] as number)
+      }
+    }
+  }
+  const wiki = await wikiPromise
+  if (wiki && wiki['data'] && typeof wiki['data'] === 'object') {
+    const dataObj = wiki['data'] as Record<string, Object>
+    if (Array.isArray(dataObj['blocks'])) {
+      const blocks = dataObj['blocks'] as Object[]
+      for (let i = 0; i < blocks.length; i++) {
+        if (!blocks[i] || typeof blocks[i] !== 'object') continue
+        const blk = blocks[i] as Record<string, Object>
+        const code = typeof blk['code'] === 'string' ? (blk['code'] as string) : ''
+        if (code.length > 0 && code !== 'SONG_PLAY_ABOUT_SONG_BASIC') continue
+        if (!Array.isArray(blk['creatives'])) continue
+        const creatives = blk['creatives'] as Object[]
+        for (let j = 0; j < creatives.length; j++) {
+          if (!creatives[j] || typeof creatives[j] !== 'object') continue
+          const cr = creatives[j] as Record<string, Object>
+          if (cr['creativeType'] !== 'songTag') continue
+          if (Array.isArray(cr['resources'])) {
+            const resources = cr['resources'] as Object[]
+            for (let k = 0; k < resources.length; k++) {
+              if (!resources[k] || typeof resources[k] !== 'object') continue
+              const resObj = resources[k] as Record<string, Object>
+              if (resObj['uiElement'] && typeof resObj['uiElement'] === 'object') {
+                const ui = resObj['uiElement'] as Record<string, Object>
+                if (ui['mainTitle'] && typeof ui['mainTitle'] === 'object') {
+                  const mt = ui['mainTitle'] as Record<string, Object>
+                  const t = typeof mt['title'] === 'string' ? (mt['title'] as string).trim() : ''
+                  if (t.length > 0 && result.genres.indexOf(t) < 0) result.genres.push(t)
+                }
+              }
+            }
+          }
+          if (cr['uiElement'] && typeof cr['uiElement'] === 'object') {
+            const ui = cr['uiElement'] as Record<string, Object>
+            if (Array.isArray(ui['textLinks'])) {
+              const links = ui['textLinks'] as Object[]
+              for (let k = 0; k < links.length; k++) {
+                if (!links[k] || typeof links[k] !== 'object') continue
+                const linkObj = links[k] as Record<string, Object>
+                const t = typeof linkObj['text'] === 'string' ? (linkObj['text'] as string).trim() : ''
+                if (t.length > 0 && result.genres.indexOf(t) < 0) result.genres.push(t)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  if ((publishTime <= 0 || result.genres.length === 0) && albumId > 0) {
+    const albumObj = await fetchJsonObj(`https://music.163.com/api/v1/album/${albumId}`)
+    if (albumObj && albumObj['album'] && typeof albumObj['album'] === 'object') {
+      const al = albumObj['album'] as Record<string, Object>
+      if (publishTime <= 0 && typeof al['publishTime'] === 'number') {
+        publishTime = al['publishTime'] as number
+      }
+      if (result.genres.length === 0 && typeof al['tags'] === 'string') {
+        const parts = (al['tags'] as string).split(/[,，/、;；]+/)
+        for (let i = 0; i < parts.length; i++) {
+          const t = parts[i].trim()
+          if (t.length > 0 && result.genres.indexOf(t) < 0) result.genres.push(t)
+        }
+      }
+    }
+  }
+  result.year = yearFromNeteaseTimestamp(publishTime)
+  return result
+}
+
 export async function embedAudioMetadata(buffer: ArrayBuffer, ext: string, song: Song): Promise<ArrayBuffer> {
-  const meta: TrackTagMeta = { title: song.name, artist: artistText(song), album: song.al.name, coverUrl: song.al.picUrl, explicit: song.explicit === true }
   const lower = ext.toLowerCase()
   if (lower !== 'mp3' && lower !== 'flac') return buffer
-  const cover = await fetchCoverBytes(meta.coverUrl)
+  const coverPromise = fetchCoverBytes(song.al.picUrl)
+  const extraPromise = fetchExtraTrackTags(song.id)
+  const cover = await coverPromise
+  const extra = await extraPromise
+  const meta: TrackTagMeta = {
+    title: song.name,
+    artist: artistText(song),
+    album: song.al.name,
+    coverUrl: song.al.picUrl,
+    explicit: song.explicit === true,
+    trackNumber: extra.trackNumber,
+    discNumber: extra.discNumber,
+    year: extra.year,
+    genres: extra.genres
+  }
   const raw = new Uint8Array(buffer)
   try {
     const tagged = lower === 'flac' ? embedFlacTags(raw, meta, cover) : embedMp3Tags(raw, meta, cover)

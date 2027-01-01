@@ -2,8 +2,12 @@ package com.youtiaomusic.app
 
 import java.io.ByteArrayOutputStream
 import java.net.URL
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Calendar
+import java.util.TimeZone
 import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
 
 object AudioTagger {
   data class TagMeta(
@@ -11,8 +15,120 @@ object AudioTagger {
     val artist: String,
     val album: String,
     val coverUrl: String?,
-    val explicit: Boolean = false
+    val explicit: Boolean = false,
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val year: Int = 0,
+    val genres: List<String> = emptyList()
   )
+
+  private data class ExtraTags(
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val year: Int = 0,
+    val genres: List<String> = emptyList()
+  )
+
+  private fun parsePositiveInt(raw: Any?): Int = when (raw) {
+    is Number -> raw.toInt().takeIf { it in 1..65_535 } ?: 0
+    is String -> Regex("^\\s*0*([1-9]\\d{0,4})(?:\\s*/\\s*\\d+)?\\s*$").matchEntire(raw)
+      ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..65_535 } ?: 0
+    else -> 0
+  }
+
+  private fun yearFromPublishTime(ms: Long): Int {
+    if (ms <= 0L) return 0
+    val cal = Calendar.getInstance(TimeZone.getTimeZone("GMT+08:00"))
+    cal.timeInMillis = ms
+    val y = cal.get(Calendar.YEAR)
+    return if (y in 1900..2100) y else 0
+  }
+
+  private fun fetchJson(url: String, postBody: String? = null): JSONObject? = runCatching {
+    val conn = URL(url).openConnection() as HttpsURLConnection
+    try {
+      conn.connectTimeout = 4000
+      conn.readTimeout = 4500
+      conn.setRequestProperty("Referer", "https://music.163.com/")
+      conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+      if (postBody != null) {
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        conn.outputStream.use { it.write(postBody.toByteArray(StandardCharsets.UTF_8)) }
+      }
+      if (conn.responseCode != 200) return@runCatching null
+      val text = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+      JSONObject(text)
+    } finally {
+      conn.disconnect()
+    }
+  }.getOrNull()
+
+  private fun fetchExtraTags(songId: Long): ExtraTags {
+    if (songId <= 0L) return ExtraTags()
+    var trackNo = 0
+    var discNo = 0
+    var publishTime = 0L
+    var albumId = 0L
+    val genres = LinkedHashSet<String>()
+
+    val detail = fetchJson(
+      "https://music.163.com/api/v3/song/detail",
+      "c=" + URLEncoder.encode("[{\"id\":$songId}]", "UTF-8")
+    )
+    val songObj = detail?.optJSONArray("songs")?.optJSONObject(0)
+    if (songObj != null) {
+      trackNo = parsePositiveInt(songObj.opt("no"))
+      discNo = parsePositiveInt(songObj.opt("cd"))
+      publishTime = songObj.optLong("publishTime", 0L)
+      albumId = songObj.optJSONObject("al")?.optLong("id", 0L) ?: 0L
+    }
+
+    val wiki = fetchJson("https://music.163.com/api/song/play/about/block/page?songId=$songId")
+    val blocks = wiki?.optJSONObject("data")?.optJSONArray("blocks")
+    if (blocks != null) {
+      for (i in 0 until blocks.length()) {
+        val blk = blocks.optJSONObject(i) ?: continue
+        val code = blk.optString("code", "")
+        if (code.isNotEmpty() && code != "SONG_PLAY_ABOUT_SONG_BASIC") continue
+        val creatives = blk.optJSONArray("creatives") ?: continue
+        for (j in 0 until creatives.length()) {
+          val cr = creatives.optJSONObject(j) ?: continue
+          if (cr.optString("creativeType", "") != "songTag") continue
+          val resources = cr.optJSONArray("resources")
+          if (resources != null) {
+            for (k in 0 until resources.length()) {
+              val title = resources.optJSONObject(k)?.optJSONObject("uiElement")
+                ?.optJSONObject("mainTitle")?.optString("title", "")?.trim().orEmpty()
+              if (title.isNotEmpty()) genres.add(title)
+            }
+          }
+          val links = cr.optJSONObject("uiElement")?.optJSONArray("textLinks")
+          if (links != null) {
+            for (k in 0 until links.length()) {
+              val text = links.optJSONObject(k)?.optString("text", "")?.trim().orEmpty()
+              if (text.isNotEmpty()) genres.add(text)
+            }
+          }
+        }
+      }
+    }
+
+    if ((publishTime <= 0L || genres.isEmpty()) && albumId > 0L) {
+      val albumObj = fetchJson("https://music.163.com/api/v1/album/$albumId")?.optJSONObject("album")
+      if (albumObj != null) {
+        if (publishTime <= 0L) publishTime = albumObj.optLong("publishTime", 0L)
+        if (genres.isEmpty()) {
+          albumObj.optString("tags", "").split(Regex("[,，/、;；]+")).forEach { part ->
+            val clean = part.trim()
+            if (clean.isNotEmpty()) genres.add(clean)
+          }
+        }
+      }
+    }
+    return ExtraTags(trackNo, discNo, yearFromPublishTime(publishTime), genres.toList())
+  }
 
   fun fetchCoverBytes(rawCoverUrl: String?): ByteArray? {
     val sized = Catalog.media(rawCoverUrl, 600) ?: return null
@@ -42,8 +158,10 @@ object AudioTagger {
         if (count <= 0) break
         n += count
       }
+      val extra = fetchExtraTags(song.id)
       out.write(embed(if (n == prefix.size) prefix else prefix.copyOf(n), ext,
-        TagMeta(song.title, song.artists, song.album, song.cover, song.explicit)))
+        TagMeta(song.title, song.artists, song.album, song.cover, song.explicit,
+          extra.trackNumber, extra.discNumber, extra.year, extra.genres)))
     }
     input.copyTo(out)
   }
@@ -162,6 +280,11 @@ object AudioTagger {
       frames.write(id3TextFrame("TPE2", meta.artist))
     }
     if (meta.album.isNotEmpty()) frames.write(id3TextFrame("TALB", meta.album))
+    if (meta.trackNumber > 0) frames.write(id3TextFrame("TRCK", meta.trackNumber.toString()))
+    if (meta.discNumber > 0) frames.write(id3TextFrame("TPOS", meta.discNumber.toString()))
+    if (meta.year > 0) frames.write(id3TextFrame("TYER", meta.year.toString()))
+    val cleanGenres = meta.genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    if (cleanGenres.isNotEmpty()) frames.write(id3TextFrame("TCON", cleanGenres.joinToString(" / ")))
     if (meta.explicit) frames.write(id3UserTextFrame("ITUNESADVISORY", "1"))
     if (cover != null && cover.isNotEmpty()) frames.write(id3ApicFrame(cover))
     val frameBytes = frames.toByteArray()
@@ -185,6 +308,12 @@ object AudioTagger {
       comments += "ALBUMARTIST=${meta.artist}".toByteArray(StandardCharsets.UTF_8)
     }
     if (meta.album.isNotEmpty()) comments += "ALBUM=${meta.album}".toByteArray(StandardCharsets.UTF_8)
+    if (meta.trackNumber > 0) comments += "TRACKNUMBER=${meta.trackNumber}".toByteArray(StandardCharsets.UTF_8)
+    if (meta.discNumber > 0) comments += "DISCNUMBER=${meta.discNumber}".toByteArray(StandardCharsets.UTF_8)
+    if (meta.year > 0) comments += "DATE=${meta.year}".toByteArray(StandardCharsets.UTF_8)
+    meta.genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach { genre ->
+      comments += "GENRE=$genre".toByteArray(StandardCharsets.UTF_8)
+    }
     if (meta.explicit) comments += "ITUNESADVISORY=1".toByteArray(StandardCharsets.UTF_8)
     return ByteArrayOutputStream().apply {
       write(uint32LE(vendor.size))

@@ -7,6 +7,126 @@ enum AudioTagger {
     let album: String
     let coverUrl: String?
     let explicit: Bool
+    let trackNumber: Int
+    let discNumber: Int
+    let year: Int
+    let genres: [String]
+  }
+
+  private struct ExtraTags {
+    let trackNumber: Int
+    let discNumber: Int
+    let year: Int
+    let genres: [String]
+  }
+
+  private static func parsePositiveInt(_ raw: Any?) -> Int {
+    if let num = raw as? NSNumber {
+      let v = num.intValue
+      return (1...65_535).contains(v) ? v : 0
+    }
+    if let str = raw as? String {
+      let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+      let head = trimmed.split(separator: "/").first.map(String.init) ?? trimmed
+      if let v = Int(head), (1...65_535).contains(v) { return v }
+    }
+    return 0
+  }
+
+  private static func yearFromPublishTime(_ ms: Int64) -> Int {
+    guard ms > 0 else { return 0 }
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .gmt
+    let y = cal.component(.year, from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
+    return (1900...2100).contains(y) ? y : 0
+  }
+
+  private static func fetchJSON(_ urlString: String, postBody: String? = nil) async -> [String: Any]? {
+    guard let url = URL(string: urlString) else { return nil }
+    var req = URLRequest(url: url, timeoutInterval: 4.5)
+    req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+    req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+    if let postBody {
+      req.httpMethod = "POST"
+      req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+      req.httpBody = Data(postBody.utf8)
+    }
+    guard let (data, response) = try? await URLSession.shared.data(for: req),
+          (response as? HTTPURLResponse)?.statusCode == 200,
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return nil }
+    return obj
+  }
+
+  private static func fetchExtraTags(songId: Int64) async -> ExtraTags {
+    guard songId > 0 else { return ExtraTags(trackNumber: 0, discNumber: 0, year: 0, genres: []) }
+    let encodedC = "[{\"id\":\(songId)}]".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+    async let detailTask = fetchJSON("https://music.163.com/api/v3/song/detail", postBody: "c=\(encodedC)")
+    async let wikiTask = fetchJSON("https://music.163.com/api/song/play/about/block/page?songId=\(songId)")
+
+    var trackNo = 0
+    var discNo = 0
+    var publishTime: Int64 = 0
+    var albumId: Int64 = 0
+    var genres: [String] = []
+
+    if let detail = await detailTask,
+       let songs = detail["songs"] as? [[String: Any]],
+       let first = songs.first {
+      trackNo = parsePositiveInt(first["no"])
+      discNo = parsePositiveInt(first["cd"])
+      if let pt = (first["publishTime"] as? NSNumber)?.int64Value { publishTime = pt }
+      if let al = first["al"] as? [String: Any], let aid = (al["id"] as? NSNumber)?.int64Value {
+        albumId = aid
+      }
+    }
+
+    if let wiki = await wikiTask,
+       let dataObj = wiki["data"] as? [String: Any],
+       let blocks = dataObj["blocks"] as? [[String: Any]] {
+      for blk in blocks {
+        let code = blk["code"] as? String ?? ""
+        if !code.isEmpty && code != "SONG_PLAY_ABOUT_SONG_BASIC" { continue }
+        guard let creatives = blk["creatives"] as? [[String: Any]] else { continue }
+        for cr in creatives where (cr["creativeType"] as? String) == "songTag" {
+          if let resources = cr["resources"] as? [[String: Any]] {
+            for res in resources {
+              if let ui = res["uiElement"] as? [String: Any],
+                 let mt = ui["mainTitle"] as? [String: Any],
+                 let title = (mt["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                 !title.isEmpty, !genres.contains(title) {
+                genres.append(title)
+              }
+            }
+          }
+          if let ui = cr["uiElement"] as? [String: Any],
+             let links = ui["textLinks"] as? [[String: Any]] {
+            for link in links {
+              if let text = (link["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                 !text.isEmpty, !genres.contains(text) {
+                genres.append(text)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (publishTime <= 0 || genres.isEmpty) && albumId > 0,
+       let albumResp = await fetchJSON("https://music.163.com/api/v1/album/\(albumId)"),
+       let al = albumResp["album"] as? [String: Any] {
+      if publishTime <= 0, let pt = (al["publishTime"] as? NSNumber)?.int64Value {
+        publishTime = pt
+      }
+      if genres.isEmpty, let tags = al["tags"] as? String, !tags.isEmpty {
+        let separators = CharacterSet(charactersIn: ",，/、;；")
+        for part in tags.components(separatedBy: separators) {
+          let clean = part.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !clean.isEmpty, !genres.contains(clean) { genres.append(clean) }
+        }
+      }
+    }
+    return ExtraTags(trackNumber: trackNo, discNumber: discNo, year: yearFromPublishTime(publishTime), genres: genres)
   }
 
   static func fetchCoverBytes(rawCoverUrl: String?) async -> Data? {
@@ -45,10 +165,23 @@ enum AudioTagger {
   }
 
   static func embed(raw: Data, ext: String, song: Song) async -> Data {
-    let meta = TagMeta(title: song.name, artist: song.artists, album: song.album, coverUrl: song.coverString, explicit: song.explicit)
     let lower = ext.lowercased()
     guard lower == "mp3" || lower == "flac" else { return raw }
-    let cover = await fetchCoverBytes(rawCoverUrl: meta.coverUrl)
+    async let coverTask = fetchCoverBytes(rawCoverUrl: song.coverString)
+    async let extraTask = fetchExtraTags(songId: song.id)
+    let cover = await coverTask
+    let extra = await extraTask
+    let meta = TagMeta(
+      title: song.name,
+      artist: song.artists,
+      album: song.album,
+      coverUrl: song.coverString,
+      explicit: song.explicit,
+      trackNumber: extra.trackNumber,
+      discNumber: extra.discNumber,
+      year: extra.year,
+      genres: extra.genres
+    )
     return lower == "flac" ? embedFlac(raw: raw, meta: meta, cover: cover) : embedMp3(raw: raw, meta: meta, cover: cover)
   }
 
@@ -135,6 +268,15 @@ enum AudioTagger {
       frames.append(id3TextFrame(id: "TPE2", text: meta.artist))
     }
     if !meta.album.isEmpty { frames.append(id3TextFrame(id: "TALB", text: meta.album)) }
+    if meta.trackNumber > 0 { frames.append(id3TextFrame(id: "TRCK", text: String(meta.trackNumber))) }
+    if meta.discNumber > 0 { frames.append(id3TextFrame(id: "TPOS", text: String(meta.discNumber))) }
+    if meta.year > 0 { frames.append(id3TextFrame(id: "TYER", text: String(meta.year))) }
+    var uniqueGenres: [String] = []
+    for g in meta.genres {
+      let clean = g.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !clean.isEmpty, !uniqueGenres.contains(clean) { uniqueGenres.append(clean) }
+    }
+    if !uniqueGenres.isEmpty { frames.append(id3TextFrame(id: "TCON", text: uniqueGenres.joined(separator: " / "))) }
     if meta.explicit { frames.append(id3UserTextFrame(description: "ITUNESADVISORY", value: "1")) }
     if let cover, !cover.isEmpty { frames.append(id3ApicFrame(img: cover)) }
     if frames.isEmpty { return raw }
@@ -156,6 +298,17 @@ enum AudioTagger {
       comments.append(Data("ALBUMARTIST=\(meta.artist)".utf8))
     }
     if !meta.album.isEmpty { comments.append(Data("ALBUM=\(meta.album)".utf8)) }
+    if meta.trackNumber > 0 { comments.append(Data("TRACKNUMBER=\(meta.trackNumber)".utf8)) }
+    if meta.discNumber > 0 { comments.append(Data("DISCNUMBER=\(meta.discNumber)".utf8)) }
+    if meta.year > 0 { comments.append(Data("DATE=\(meta.year)".utf8)) }
+    var uniqueGenres: [String] = []
+    for g in meta.genres {
+      let clean = g.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !clean.isEmpty, !uniqueGenres.contains(clean) {
+        uniqueGenres.append(clean)
+        comments.append(Data("GENRE=\(clean)".utf8))
+      }
+    }
     if meta.explicit { comments.append(Data("ITUNESADVISORY=1".utf8)) }
     var out = Data()
     out.append(uint32LE(vendor.count))
