@@ -103,8 +103,10 @@ import {
   syncTrackToSong
 } from '../SyncClient'
 import {
+  computeSyncAccountTag,
   generateSyncRoomCode,
   HarmonySyncHost,
+  inviteLanDevice,
   SyncIncomingCommand
 } from '../SyncHost'
 import { resolveThemeColors, ThemeColors } from '../ThemeTokens'
@@ -152,7 +154,7 @@ struct Index {
   @State private dockWidth: number = 320
 
   // Account & Multi-method Login
-  @State private account: AccountInfo | null = null
+  @State @Watch('onAccountChanged') private account: AccountInfo | null = null
   @State private qrSheetOpen: boolean = false
   @State private loginTab: number = 0
   @State private qrUrl: string = ''
@@ -340,6 +342,7 @@ struct Index {
   @State private syncHostRoomCode: string = generateSyncRoomCode()
   @State private syncHostShareLink: string = ''
   @State private syncHostAllowLanQuick: boolean = false
+  @State private syncAccountTag: string = ''
   @State private syncPeers: SyncPeerDto[] = []
   @State private syncTargetInput: string = ''
   @State private syncCodeInput: string = ''
@@ -669,6 +672,13 @@ struct Index {
   }
 
   // --- Account & QR Login ---
+
+  private onAccountChanged(): void {
+    const tag = this.account ? computeSyncAccountTag(String(this.account.id)) : ''
+    this.syncAccountTag = tag
+    this.syncHost.setAccountTag(tag)
+    this.syncHost.sendBeaconNow()
+  }
 
   private async restoreAccount(): Promise<void> {
     try {
@@ -2195,9 +2205,11 @@ struct Index {
     } else if (cmd.action === 'followHost') {
       const nextUrl = cmd.hostUrl ?? ''
       if (nextUrl.length > 0 && nextUrl !== this.syncHostUrl) {
-        this.pausePlayback()
+        const wantListen = cmd.listenTogether === true
+        if (!wantListen) this.pausePlayback()
         this.syncTargetInput = nextUrl
         this.syncCodeInput = cmd.quickToken ?? ''
+        this.syncListenTogether = wantListen
         if (cmd.hostName) this.syncHostName = cmd.hostName
         this.connectSync()
       }
@@ -2207,6 +2219,8 @@ struct Index {
   private async startSyncHost(silent: boolean = false): Promise<void> {
     this.syncError = ''
     const hostLabel = this.account ? `${this.account.nickname}的手机` : 'Mate 80 Pro Max'
+    this.syncAccountTag = this.account ? computeSyncAccountTag(String(this.account.id)) : ''
+    this.syncHost.setAccountTag(this.syncAccountTag)
     try {
       const res = await this.syncHost.start(
         hostLabel,
@@ -2282,6 +2296,39 @@ struct Index {
     this.refreshSyncKeepAlive()
     if (wasListening) this.pausePlayback()
     if (!silent) this.showBanner('已断开远端设备连接')
+  }
+
+  private async pullDeviceIntoSync(host: SyncDiscoveredHostDto): Promise<void> {
+    if (this.syncAccountTag.length === 0) {
+      this.showBanner('请先登录网易云账号再使用同账号拉入协同')
+      return
+    }
+    this.syncError = ''
+    if (this.syncRole === 'client') {
+      this.disconnectSyncClientOnly(true)
+    }
+    if (!this.syncLocalHostReady || this.syncHostUrl.length === 0) {
+      await this.startSyncHost(true)
+    }
+    if (!this.syncLocalHostReady || this.syncHostUrl.length === 0) {
+      this.syncError = '本机协同主机未就绪，请检查 Wi-Fi'
+      return
+    }
+    this.publishSyncHostState()
+    const res = await inviteLanDevice(
+      host,
+      this.syncAccountTag,
+      this.syncHostUrl,
+      this.syncHostRoomCode,
+      this.syncHostName || '鸿蒙手机',
+      false
+    )
+    if (res.ok) {
+      this.showBanner(`已拉入「${host.hostName}」协同（本机为主设备）`)
+    } else {
+      this.syncError = res.error
+      this.showBanner(res.error)
+    }
   }
 
   private switchToDevice(host: SyncDiscoveredHostDto): void {
@@ -4100,6 +4147,7 @@ struct Index {
           hostRoomCode: this.syncHostRoomCode,
           hostShareLink: this.syncHostShareLink,
           hostAllowLanQuick: this.syncHostAllowLanQuick,
+          localAccountTag: this.syncAccountTag,
           peers: this.syncPeers,
           targetInput: this.syncTargetInput,
           codeInput: this.syncCodeInput,
@@ -4123,6 +4171,7 @@ struct Index {
             else this.syncOpen = false
           },
           onSwitchToDevice: (host: SyncDiscoveredHostDto) => { this.switchToDevice(host) },
+          onPullDevice: (host: SyncDiscoveredHostDto) => { void this.pullDeviceIntoSync(host) },
           onToggleDiscoverable: (enabled: boolean) => {
             if (enabled) this.startSyncHost(false).catch(() => {})
             else this.stopSyncHost(false)

@@ -188,6 +188,7 @@ const syncManager = new SyncManager(
       if (isTrustedFrame(window.webContents.getURL())) window.webContents.send(syncCommandEvent, command, peer)
     }
   },
+  () => currentAccount()?.id ?? '',
 )
 const community = new CommunityIndex()
 // 空字符串表示 AMLL 没有匹配的歌词，避免每次播放都重新检索。
@@ -320,28 +321,39 @@ const endpoints: MusicApi = {
       return { items: playlistsOf(body.playlist, account.id, true), hasMore: body.more === true && list(body.playlist).length > 0 }
     })
   },
-  session,
+  async session() {
+    const account = await session()
+    syncManager.refreshAccount()
+    return account
+  },
   beginLogin,
-  checkLogin(id) {
-    if (typeof id !== 'string' || !/^[a-f\d-]{36}$/.test(id)) return Promise.resolve({ status: 'expired' })
-    return checkLogin(id)
+  async checkLogin(id) {
+    if (typeof id !== 'string' || !/^[a-f\d-]{36}$/.test(id)) return { status: 'expired' }
+    const result = await checkLogin(id)
+    if (result.status === 'authorized') syncManager.refreshAccount()
+    return result
   },
   cancelLogin,
   sendSmsCaptcha(phone) {
     if (typeof phone !== 'string') throw new Error('请输入有效的手机号。')
     return sendSmsCaptcha(phone)
   },
-  loginWithSms(phone, captcha) {
+  async loginWithSms(phone, captcha) {
     if (typeof phone !== 'string' || typeof captcha !== 'string') throw new Error('请输入手机号和验证码。')
-    return loginWithSms(phone, captcha)
+    const account = await loginWithSms(phone, captcha)
+    syncManager.refreshAccount()
+    return account
   },
-  loginWithCookie(rawCookie) {
+  async loginWithCookie(rawCookie) {
     if (typeof rawCookie !== 'string') throw new Error('请输入 Cookie。')
-    return loginWithCookie(rawCookie)
+    const account = await loginWithCookie(rawCookie)
+    syncManager.refreshAccount()
+    return account
   },
   async logout() {
     await logout()
     catalogFor(null)
+    syncManager.refreshAccount()
   },
   async likedIds() {
     const { auth, account } = requireSession()
@@ -551,6 +563,9 @@ const endpoints: MusicApi = {
   },
   async syncSetListenTogether(enabled) {
     return syncManager.setListenTogether(Boolean(enabled))
+  },
+  async syncInviteDevice(targetWsUrl, listenTogether) {
+    return syncManager.inviteDevice(String(targetWsUrl ?? ''), Boolean(listenTogether))
   },
   async syncStartDiscovery() {
     syncManager.startDiscovery()

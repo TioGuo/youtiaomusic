@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
+import http from 'node:http'
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import test from 'node:test'
-import { SyncManager } from '../src/main/sync-server.ts'
+import { computeSyncAccountTag, SyncManager } from '../src/main/sync-server.ts'
 import {
   buildSyncConnectUrl,
   computeDriftAction,
   estimateRoomPositionMs,
   formatSyncShareLink,
   isAllowedSyncRedirectUrl,
+  normalizeSyncAccountTag,
   parseSyncTarget,
   syncQueueIndex,
   syncSelection,
@@ -285,5 +287,97 @@ test('SyncManager reassembles fragmented WebSocket frames and drops untrusted fo
     assert.equal(receivedCommands[0].positionMs, 12_345)
   } finally {
     host.dispose()
+  }
+})
+
+function postJson(url: string, payload: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
+  const data = JSON.stringify(payload)
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) },
+    }, res => {
+      const chunks: Buffer[] = []
+      res.on('data', (c: Buffer) => chunks.push(c))
+      res.on('end', () => {
+        let parsed: Record<string, unknown> = {}
+        try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> } catch { /* ignore */ }
+        resolve({ status: res.statusCode ?? 0, body: parsed })
+      })
+    })
+    req.on('error', reject)
+    req.end(data)
+  })
+}
+
+test('same-account LAN invite accepts matching account and rejects guest, mismatched account, or spoofed host IP', async () => {
+  const tag = computeSyncAccountTag('12345678')
+  assert.equal(tag.length, 24)
+  assert.equal(normalizeSyncAccountTag(tag.toUpperCase()), tag)
+  assert.equal(computeSyncAccountTag('   '), '')
+  assert.equal(normalizeSyncAccountTag('not-a-tag'), '')
+
+  let desktopAccountId = ''
+  const receivedCommands: SyncCommand[] = []
+  const pc = new SyncManager(() => {}, cmd => { receivedCommands.push(cmd) }, () => desktopAccountId)
+  const phone = new SyncManager(() => {}, () => {}, () => '12345678')
+  try {
+    const pcStatus = await pc.startHost({ hostName: 'My-PC', port: 0, roomCode: '654321' })
+    const phoneStatus = await phone.startHost({ hostName: 'My-Phone', port: 0, roomCode: '112233' })
+    const pcPort = Number(new URL(pcStatus.hostUrl).port)
+    const phonePort = Number(new URL(phoneStatus.hostUrl).port)
+    const inviteUrl = `http://127.0.0.1:${pcPort}/invite`
+
+    // 1. Target not logged in -> rejected (403)
+    const guestRes = await postJson(inviteUrl, {
+      accountTag: tag,
+      hostUrl: `ws://127.0.0.1:${phonePort}/sync`,
+      roomCode: '112233',
+      hostName: 'My-Phone',
+    })
+    assert.equal(guestRes.status, 403)
+    assert.equal(guestRes.body.ok, false)
+
+    // 2. Different account -> rejected (403)
+    desktopAccountId = '99999999'
+    const diffRes = await postJson(inviteUrl, {
+      accountTag: tag,
+      hostUrl: `ws://127.0.0.1:${phonePort}/sync`,
+      roomCode: '112233',
+      hostName: 'My-Phone',
+    })
+    assert.equal(diffRes.status, 403)
+    assert.equal(diffRes.body.ok, false)
+
+    // 3. Same account, spoofed third-party LAN IP -> rejected (403)
+    desktopAccountId = '12345678'
+    const spoofRes = await postJson(inviteUrl, {
+      accountTag: tag,
+      hostUrl: 'ws://192.168.1.250:41826/sync',
+      roomCode: '112233',
+      hostName: 'My-Phone',
+    })
+    assert.equal(spoofRes.status, 403)
+    assert.equal(spoofRes.body.ok, false)
+    assert.equal(receivedCommands.length, 0)
+
+    // 4. Same account, valid caller IP -> accepted (200) and triggers followHost
+    const okRes = await postJson(inviteUrl, {
+      accountTag: tag,
+      hostUrl: `ws://127.0.0.1:${phonePort}/sync`,
+      roomCode: '112233',
+      hostName: 'My-Phone',
+      listenTogether: false,
+    })
+    assert.equal(okRes.status, 200)
+    assert.equal(okRes.body.ok, true)
+    assert.equal(receivedCommands.length, 1)
+    assert.equal(receivedCommands[0].action, 'followHost')
+    assert.equal(receivedCommands[0].hostUrl, `ws://127.0.0.1:${phonePort}/sync`)
+    assert.equal(receivedCommands[0].quickToken, '112233')
+    assert.equal(receivedCommands[0].hostName, 'My-Phone')
+  } finally {
+    phone.dispose()
+    pc.dispose()
   }
 })

@@ -68,6 +68,17 @@ export function SyncDialog({ sync, notify, close }: {
     }
   }
 
+  async function onInviteRemoteDevice(host: SyncDiscoveredHost) {
+    setBusy(true)
+    try {
+      await sync.inviteDevice(host, false)
+    } catch (reason) {
+      notify(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function onPickRemoteDevice(host: SyncDiscoveredHost) {
     if (isClient && host.wsUrl === activeRemoteUrl) {
       close()
@@ -223,6 +234,8 @@ export function SyncDialog({ sync, notify, close }: {
 
             {allRemoteDevices.map(host => {
               const active = isClient && host.wsUrl === activeRemoteUrl
+              const sameAccount = Boolean(status.accountTag && host.accountTag && status.accountTag === host.accountTag)
+              const alreadyPeer = !isClient && status.peers.some(p => p.hostUrl === host.wsUrl)
               return (
                 <li
                   key={host.hostId}
@@ -233,7 +246,10 @@ export function SyncDialog({ sync, notify, close }: {
                     ? <Laptop size={20} className="sync-device-icon" />
                     : <Smartphone size={20} className="sync-device-icon" />}
                   <div className="sync-device-copy">
-                    <span className="sync-peer-name">{host.hostName}</span>
+                    <span className="sync-peer-name">
+                      {host.hostName}
+                      {sameAccount && <span className="sync-tag">同账号</span>}
+                    </span>
                     <span className="sync-device-sub">
                       {platformLabel(host.platform)} · {host.trackTitle ? `正在播：${host.trackTitle}` : (active ? '已连接' : '同 Wi-Fi 待命')}
                     </span>
@@ -241,7 +257,24 @@ export function SyncDialog({ sync, notify, close }: {
                   {active ? (
                     <span className="sync-active-badge"><Volume2 size={13} /> 当前主设备</span>
                   ) : (
-                    <span className="sync-switch-hint">{host.quickToken ? '设为主设备' : '输码连接'}</span>
+                    <div className="sync-row-actions">
+                      {alreadyPeer ? (
+                        <span className="sync-active-badge">已协同</span>
+                      ) : sameAccount ? (
+                        <button
+                          type="button"
+                          className="sync-connect-pill"
+                          disabled={busy}
+                          onClick={event => {
+                            event.stopPropagation()
+                            void onInviteRemoteDevice(host)
+                          }}
+                        >
+                          拉入协同
+                        </button>
+                      ) : null}
+                      <span className="sync-switch-hint">{host.quickToken ? '设为主设备' : '输码连接'}</span>
+                    </div>
                   )}
                 </li>
               )

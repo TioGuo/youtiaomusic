@@ -1366,6 +1366,7 @@ export struct SyncSheet {
   @Prop hostRoomCode: string = ''
   @Prop hostShareLink: string = ''
   @Prop hostAllowLanQuick: boolean = true
+  @Prop localAccountTag: string = ''
   @Prop peers: SyncPeerDto[] = []
   @Prop targetInput: string = ''
   @Prop codeInput: string = ''
@@ -1387,6 +1388,7 @@ export struct SyncSheet {
   onRefreshDiscovery: () => void = () => {}
   onPickThisDevice: () => void = () => {}
   onSwitchToDevice: (host: SyncDiscoveredHostDto) => void = () => {}
+  onPullDevice: (host: SyncDiscoveredHostDto) => void = () => {}
   onToggleDiscoverable: (enabled: boolean) => void = () => {}
   onToggleLanQuick: (enabled: boolean) => void = () => {}
   onCopyShareLink: () => void = () => {}
@@ -1408,6 +1410,18 @@ export struct SyncSheet {
 
   private isRemoteActive(): boolean {
     return this.role === 'client' && (this.connected || this.connecting)
+  }
+
+  private isSameAccount(host: SyncDiscoveredHostDto): boolean {
+    return this.localAccountTag.length > 0 && (host.accountTag ?? '') === this.localAccountTag
+  }
+
+  private isConnectedPeer(host: SyncDiscoveredHostDto): boolean {
+    if (this.isRemoteActive()) return false
+    for (let i = 0; i < this.peers.length; i++) {
+      if ((this.peers[i].hostUrl ?? '') === host.wsUrl) return true
+    }
+    return false
   }
 
   private allRemoteDevices(): SyncDiscoveredHostDto[] {
@@ -1601,75 +1615,136 @@ export struct SyncSheet {
 
               // Rows 2..N: All discovered LAN devices + connected peers + active remote host
               ForEach(this.allRemoteDevices(), (host: SyncDiscoveredHostDto) => {
-                Row({ space: 10 }) {
-                  Column() {
-                    SymbolGlyph($r('sys.symbol.wireless_projection'))
-                      .fontSize(19)
-                      .fontColor([
-                        (this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl)
-                          ? this.colors.statusSuccess
-                          : this.accent
-                      ])
-                  }
-                  .width(38)
-                  .height(38)
-                  .borderRadius(12)
-                  .justifyContent(FlexAlign.Center)
-                  .backgroundColor(this.colors.surfaceSubtle)
-
-                  Column({ space: 2 }) {
-                    Text(host.hostName)
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(
-                        (this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl)
-                          ? this.colors.statusSuccess
-                          : this.colors.textPrimary
-                      )
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(`${this.platformLabel(host.platform)} · ${host.trackTitle ? '正在播：' + host.trackTitle : '同 Wi-Fi 待命'}`)
-                      .fontSize(11)
-                      .fontColor(this.colors.textMuted)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-
-                  Text(
-                    (this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl)
-                      ? '当前主设备'
-                      : (host.quickToken.length > 0 ? '设为主设备' : '输码连接')
-                  )
-                    .fontSize(11)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(
-                      (this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl)
-                        ? this.colors.statusSuccess
-                        : this.colors.onAccent
-                    )
-                    .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                Column({ space: 8 }) {
+                  Row({ space: 10 }) {
+                    Column() {
+                      SymbolGlyph($r('sys.symbol.wireless_projection'))
+                        .fontSize(19)
+                        .fontColor([
+                          ((this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl) || this.isConnectedPeer(host))
+                            ? this.colors.statusSuccess
+                            : this.accent
+                        ])
+                    }
+                    .width(38)
+                    .height(38)
                     .borderRadius(12)
-                    .backgroundColor(
-                      (this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl)
-                        ? this.colors.surfaceSubtle
-                        : this.accent
-                    )
+                    .justifyContent(FlexAlign.Center)
+                    .backgroundColor(this.colors.surfaceSubtle)
+
+                    Column({ space: 2 }) {
+                      Row({ space: 6 }) {
+                        Text(host.hostName)
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(
+                            ((this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl) || this.isConnectedPeer(host))
+                              ? this.colors.statusSuccess
+                              : this.colors.textPrimary
+                          )
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .flexShrink(1)
+                        if (this.isSameAccount(host)) {
+                          Text('同账号')
+                            .fontSize(10)
+                            .fontWeight(FontWeight.Medium)
+                            .fontColor(this.colors.textSecondary)
+                            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                            .borderRadius(8)
+                            .backgroundColor(this.colors.surfaceSubtle)
+                            .flexShrink(0)
+                        }
+                      }
+                      .width('100%')
+                      .alignItems(VerticalAlign.Center)
+
+                      Text(`${this.platformLabel(host.platform)} · ${host.trackTitle ? '正在播：' + host.trackTitle : (this.isConnectedPeer(host) ? '已加入本机协同' : '同 Wi-Fi 待命')}`)
+                        .fontSize(11)
+                        .fontColor(this.colors.textMuted)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    if (this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl) {
+                      Text('当前主设备')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.colors.statusSuccess)
+                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                        .borderRadius(12)
+                        .backgroundColor(this.colors.surfaceSubtle)
+                    } else if (this.isConnectedPeer(host)) {
+                      Text('已协同')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.colors.statusSuccess)
+                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                        .borderRadius(12)
+                        .backgroundColor(this.colors.surfaceSubtle)
+                    } else if (!this.isSameAccount(host)) {
+                      Text(host.quickToken.length > 0 ? '设为主设备' : '输码连接')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.colors.onAccent)
+                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                        .borderRadius(12)
+                        .backgroundColor(this.accent)
+                    }
+                  }
+                  .width('100%')
+
+                  if (this.isSameAccount(host) && !(this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl) && !this.isConnectedPeer(host)) {
+                    Row({ space: 8 }) {
+                      Text('拉入协同（本机主控）')
+                        .layoutWeight(1)
+                        .height(34)
+                        .fontSize(12)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.colors.onAccent)
+                        .textAlign(TextAlign.Center)
+                        .borderRadius(11)
+                        .backgroundColor(this.accent)
+                        .onClick(() => {
+                          this.onPullDevice(host)
+                        })
+
+                      Text(host.quickToken.length > 0 ? '设为主设备' : '输码连接')
+                        .layoutWeight(1)
+                        .height(34)
+                        .fontSize(12)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.colors.textPrimary)
+                        .textAlign(TextAlign.Center)
+                        .borderRadius(11)
+                        .backgroundColor(this.colors.surfaceElevated)
+                        .onClick(() => {
+                          if (host.quickToken.length === 0) {
+                            this.showAdvanced = true
+                          }
+                          this.onSwitchToDevice(host)
+                        })
+                    }
+                    .width('100%')
+                  }
                 }
                 .width('100%')
                 .padding(12)
                 .borderRadius(16)
                 .backgroundColor(this.colors.surfaceCard)
                 .border({
-                  width: (this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl) ? 1 : 0,
-                  color: (this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl) ? this.colors.statusSuccess : Color.Transparent
+                  width: ((this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl) || this.isConnectedPeer(host)) ? 1 : 0,
+                  color: ((this.isRemoteActive() && this.activeRemoteUrl === host.wsUrl) || this.isConnectedPeer(host)) ? this.colors.statusSuccess : Color.Transparent
                 })
                 .onClick(() => {
-                  if (host.quickToken.length === 0) {
-                    this.showAdvanced = true
+                  if (!this.isSameAccount(host) || this.isConnectedPeer(host)) {
+                    if (host.quickToken.length === 0) {
+                      this.showAdvanced = true
+                    }
+                    this.onSwitchToDevice(host)
                   }
-                  this.onSwitchToDevice(host)
                 })
               }, (host: SyncDiscoveredHostDto) => 'sh-' + host.hostId)
 

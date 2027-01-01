@@ -228,13 +228,19 @@ export function useSync(player: Player, notify: (message: string) => void, likes
           break
         case 'followHost':
           if (cmd.hostUrl) {
-            if (p.status === 'playing') p.toggle()
+            const wantListen = cmd.listenTogether === true
+            if (!wantListen && p.status === 'playing') p.toggle()
             void window.music.syncJoin({
               target: cmd.hostUrl,
               roomCode: cmd.quickToken ?? '',
-              listenTogether: false,
+              listenTogether: wantListen,
             }).then(next => {
-              if (active) setStatus(next)
+              if (active) {
+                setStatus(next)
+                if (!next.error) {
+                  notifyRef.current(`已加入「${cmd.hostName || peer.name || '同账号设备'}」的多端协同`)
+                }
+              }
             }).catch(reason => diagnostics.record('sync', 'followHost join failed', reason))
           }
           break
@@ -449,6 +455,17 @@ export function useSync(player: Player, notify: (message: string) => void, likes
     return next
   }, [])
 
+  const inviteDevice = useCallback(async (host: SyncDiscoveredHost, listenTogether = false) => {
+    void window.music.syncPublishState(buildHostSnapshotRef.current()).catch(() => {})
+    const res = await window.music.syncInviteDevice(host.wsUrl, listenTogether)
+    if (res.ok) {
+      notifyRef.current(`已拉入「${host.hostName}」协同（本机为主设备）`)
+    } else {
+      notifyRef.current(res.error || '拉入协同失败')
+    }
+    return res
+  }, [])
+
   const switchToDevice = useCallback(async (host: SyncDiscoveredHost, roomCodeOverride?: string) => {
     const token = roomCodeOverride ?? host.quickToken ?? ''
     let transferCmd: SyncCommand | undefined
@@ -633,6 +650,7 @@ export function useSync(player: Player, notify: (message: string) => void, likes
     join,
     stop,
     switchToDevice,
+    inviteDevice,
     sendCommand,
     setListenTogether,
     notifyLocalLike,

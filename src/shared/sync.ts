@@ -58,6 +58,7 @@ export interface SyncDiscoveredHost {
   port: number
   wsUrl: string
   quickToken?: string
+  accountTag?: string
   trackTitle: string
   playing: boolean
   lastSeenMs: number
@@ -95,6 +96,12 @@ export interface SyncCommand {
   hostUrl?: string
   quickToken?: string
   hostName?: string
+  listenTogether?: boolean
+}
+
+export interface SyncInviteResult {
+  ok: boolean
+  error?: string
 }
 
 export interface SyncStatus {
@@ -106,6 +113,7 @@ export interface SyncStatus {
   hostUrl: string
   localHostUrl: string
   localHostId: string
+  accountTag: string
   roomCode: string
   shareLink: string
   shareQr: string
@@ -161,6 +169,12 @@ export function syncQueueIndex(currentIndex: number, relativeIndex: number, leng
 
 export function normalizeSyncRoomCode(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)
+}
+
+export function normalizeSyncAccountTag(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const clean = raw.trim().toLowerCase()
+  return /^[0-9a-f]{24}$/.test(clean) ? clean : ''
 }
 
 export function generateSyncRoomCode(): string {
@@ -333,6 +347,7 @@ export function emptySyncStatus(): SyncStatus {
     hostUrl: '',
     localHostUrl: '',
     localHostId: '',
+    accountTag: '',
     roomCode: '',
     shareLink: '',
     shareQr: '',

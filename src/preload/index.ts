@@ -73,6 +73,7 @@ const music: MusicBridge = {
   syncPublishState: state => ipcRenderer.invoke(channels.syncPublishState, state),
   syncSendCommand: command => ipcRenderer.invoke(channels.syncSendCommand, command),
   syncSetListenTogether: enabled => ipcRenderer.invoke(channels.syncSetListenTogether, enabled),
+  syncInviteDevice: (targetWsUrl, listenTogether) => ipcRenderer.invoke(channels.syncInviteDevice, targetWsUrl, listenTogether),
   syncStartDiscovery: () => ipcRenderer.invoke(channels.syncStartDiscovery),
   syncStopDiscovery: () => ipcRenderer.invoke(channels.syncStopDiscovery),
   getBackgroundPlayback: () => ipcRenderer.invoke(channels.getBackgroundPlayback),

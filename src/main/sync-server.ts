@@ -1,6 +1,6 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import dgram from 'node:dgram'
-import http, { type IncomingMessage } from 'node:http'
+import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { createRequire } from 'node:module'
 import type { Duplex } from 'node:stream'
 import os from 'node:os'
@@ -12,6 +12,7 @@ import {
   generateSyncRoomCode,
   isAllowedSyncRedirectUrl,
   isPrivateLanHost,
+  normalizeSyncAccountTag,
   normalizeSyncRoomCode,
   parseSyncTarget,
   SYNC_DEFAULT_PORT,
@@ -20,12 +21,38 @@ import {
   type SyncCommand,
   type SyncDiscoveredHost,
   type SyncHostStartOptions,
+  type SyncInviteResult,
   type SyncJoinOptions,
   type SyncPeer,
   type SyncPlatform,
   type SyncRoomState,
   type SyncStatus,
 } from '../shared/sync.ts'
+
+export function computeSyncAccountTag(accountId: string): string {
+  const clean = accountId.trim()
+  if (!clean) return ''
+  return createHash('sha1').update(`youtiao-sync-account:${clean}`).digest('hex').slice(0, 24)
+}
+
+function normalizeRemoteIp(raw: string): string {
+  const clean = raw.trim().toLowerCase().replace(/^::ffff:/, '')
+  return clean === '::1' ? '127.0.0.1' : clean
+}
+
+function isSameLanPeerIp(hostIp: string, remoteIp: string): boolean {
+  const a = normalizeRemoteIp(hostIp)
+  const b = normalizeRemoteIp(remoteIp)
+  if (!a || !b) return false
+  if (a === b) return true
+  const loopback = (ip: string) => ip === '127.0.0.1' || ip === 'localhost'
+  return loopback(a) && loopback(b)
+}
+
+function tagsEqual(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
+}
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const MAX_FRAME_BYTES = 2 * 1024 * 1024
@@ -231,6 +258,7 @@ export class SyncManager {
   private readonly hostId = randomBytes(6).toString('hex')
   private readonly onStatus: (status: SyncStatus) => void
   private readonly onCommand: (cmd: SyncCommand, fromPeer: SyncPeer) => void
+  private readonly getAccountId: () => string
   private status: SyncStatus = emptySyncStatus()
   private server: http.Server | null = null
   private clients = new Map<string, WsClient>()
@@ -259,14 +287,26 @@ export class SyncManager {
   constructor(
     onStatus: (status: SyncStatus) => void,
     onCommand: (cmd: SyncCommand, fromPeer: SyncPeer) => void,
+    getAccountId: () => string = () => '',
   ) {
     this.onStatus = onStatus
     this.onCommand = onCommand
+    this.getAccountId = getAccountId
+  }
+
+  private currentAccountTag(): string {
+    return computeSyncAccountTag(this.getAccountId())
+  }
+
+  refreshAccount() {
+    if (this.sendBeaconFn) this.sendBeaconFn()
+    this.emitStatus()
   }
 
   getStatus(): SyncStatus {
     return {
       ...this.status,
+      accountTag: this.currentAccountTag(),
       peers: [...this.status.peers],
       discovered: [...this.status.discovered],
     }
@@ -276,6 +316,7 @@ export class SyncManager {
     const lanPeers = Array.from(this.clients.values()).map(c => c.peer)
     this.status = {
       ...this.status,
+      accountTag: this.currentAccountTag(),
       peers: this.status.role === 'host' ? lanPeers : this.status.peers,
       discovered: Array.from(this.discovered.values())
         .filter(h => h.hostId !== this.hostId)
@@ -326,6 +367,7 @@ export class SyncManager {
               ? data.platform
               : 'desktop'
           const quickToken = typeof data.quickToken === 'string' ? normalizeSyncRoomCode(data.quickToken) : ''
+          const accountTag = normalizeSyncAccountTag(data.accountTag)
           const trackTitle = typeof data.trackTitle === 'string' ? data.trackTitle : ''
           const playing = data.playing === true
           this.discovered.set(hostId, {
@@ -336,6 +378,7 @@ export class SyncManager {
             port: hostPort,
             wsUrl: `ws://${hostIp}:${hostPort}/sync`,
             quickToken,
+            accountTag,
             trackTitle,
             playing,
             lastSeenMs: Date.now(),
@@ -380,13 +423,17 @@ export class SyncManager {
     const allowLanQuickJoin = options.allowLanQuickJoin === true
     const requestedPort = options.port ?? SYNC_DEFAULT_PORT
 
-    const server = http.createServer((_req, res) => {
+    const server = http.createServer((req, res) => {
+      if (req.method === 'POST' && req.url?.split('?')[0] === '/invite') {
+        this.handleInviteRequest(req, res)
+        return
+      }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ service: 'youtiaomusic-sync', hostName }))
     })
 
     server.on('connection', socket => {
-      if (!isPrivateLanHost(socket.remoteAddress ?? '')) socket.destroy()
+      if (!isPrivateLanHost(normalizeRemoteIp(socket.remoteAddress ?? ''))) socket.destroy()
     })
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       this.handleUpgrade(req, socket, head, roomCode)
@@ -641,6 +688,7 @@ export class SyncManager {
             ip,
             port,
             quickToken,
+            accountTag: this.currentAccountTag(),
             trackTitle: this.hostState?.track?.title ?? '',
             playing: this.hostState?.playing ?? false,
           }), 'utf8')
@@ -655,6 +703,165 @@ export class SyncManager {
       this.beaconSocket = sock
     } catch (err) {
       diagnostics.record('sync', 'UDP beacon start failed', err)
+    }
+  }
+
+  private handleInviteRequest(req: IncomingMessage, res: ServerResponse) {
+    const reply = (code: number, payload: Record<string, unknown>) => {
+      if (res.writableEnded) return
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(payload))
+    }
+    const remoteIp = normalizeRemoteIp(req.socket.remoteAddress ?? '')
+    if (!isPrivateLanHost(remoteIp)) {
+      reply(403, { ok: false, error: '仅允许同一局域网设备拉入协同' })
+      return
+    }
+    const chunks: Buffer[] = []
+    let totalBytes = 0
+    let aborted = false
+    req.on('data', (chunk: Buffer) => {
+      if (aborted) return
+      totalBytes += chunk.length
+      if (totalBytes > 8192) {
+        aborted = true
+        reply(413, { ok: false, error: '请求体过大' })
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      if (aborted) return
+      let body: Record<string, unknown>
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
+      } catch {
+        reply(400, { ok: false, error: '邀请数据格式无效' })
+        return
+      }
+      const localTag = this.currentAccountTag()
+      if (!localTag) {
+        reply(403, { ok: false, error: '对方尚未登录网易云账号，无法同账号免确认拉入' })
+        return
+      }
+      const incomingTag = normalizeSyncAccountTag(body.accountTag)
+      if (!tagsEqual(incomingTag, localTag)) {
+        reply(403, { ok: false, error: '对方登录的网易云账号与本机不一致' })
+        return
+      }
+      const hostUrl = typeof body.hostUrl === 'string' ? body.hostUrl.trim() : ''
+      if (!isAllowedSyncRedirectUrl(hostUrl)) {
+        reply(400, { ok: false, error: '无效的局域网主机地址' })
+        return
+      }
+      let parsedHost: URL
+      try {
+        parsedHost = new URL(hostUrl)
+      } catch {
+        reply(400, { ok: false, error: '无效的局域网主机地址' })
+        return
+      }
+      if (!isSameLanPeerIp(parsedHost.hostname, remoteIp)) {
+        reply(403, { ok: false, error: '邀请地址与来源设备 IP 不一致' })
+        return
+      }
+      if (this.localHostInfo && hostUrl === this.localHostInfo.hostUrl) {
+        reply(400, { ok: false, error: '不能邀请本机连接自己' })
+        return
+      }
+      const roomCode = typeof body.roomCode === 'string' ? normalizeSyncRoomCode(body.roomCode) : ''
+      const hostName = typeof body.hostName === 'string' ? body.hostName.trim().slice(0, 32) : ''
+      const listenTogether = body.listenTogether === true
+      const cmd: SyncCommand = {
+        action: 'followHost',
+        hostUrl,
+        quickToken: roomCode,
+        hostName,
+        listenTogether,
+      }
+      const peer: SyncPeer = {
+        id: `invite-${remoteIp}`,
+        name: hostName || '同账号设备',
+        platform: 'harmony',
+        listenTogether,
+        rttMs: 0,
+        hostUrl,
+        quickToken: roomCode,
+      }
+      this.onCommand(cmd, peer)
+      reply(200, { ok: true, hostName: this.localHostInfo?.hostName ?? '' })
+    })
+    req.on('error', () => {
+      if (!res.writableEnded) reply(400, { ok: false, error: '读取邀请请求失败' })
+    })
+  }
+
+  async inviteDevice(targetWsUrl: string, listenTogether = false): Promise<SyncInviteResult> {
+    const accountTag = this.currentAccountTag()
+    if (!accountTag) {
+      return { ok: false, error: '请先登录网易云账号再使用同账号拉入协同' }
+    }
+    const parsed = parseSyncTarget(targetWsUrl, '')
+    if (!parsed) {
+      return { ok: false, error: '目标设备地址无效' }
+    }
+    if (!this.localHostInfo || !this.server) {
+      try {
+        await this.startHost({ allowLanQuickJoin: this.status.allowLanQuickJoin })
+      } catch (err) {
+        diagnostics.record('sync', 'auto startHost before invite failed', err)
+        return { ok: false, error: '开启本机协同主机失败' }
+      }
+    }
+    const local = this.localHostInfo
+    if (!local) return { ok: false, error: '本机协同主机未就绪' }
+    if (this.status.role === 'client') {
+      this.stopClientOnly()
+      this.emitStatus()
+    }
+    const targetUrl = new URL(parsed.wsUrl)
+    const inviteEndpoint = `http://${targetUrl.host}/invite`
+    const payload = JSON.stringify({
+      accountTag,
+      hostUrl: local.hostUrl,
+      roomCode: local.roomCode,
+      hostName: local.hostName,
+      listenTogether,
+    })
+    try {
+      const response = await new Promise<{ statusCode: number; body: string }>((resolve, reject) => {
+        const req = http.request(inviteEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': Buffer.byteLength(payload),
+          },
+          timeout: 4500,
+        }, res => {
+          const chunks: Buffer[] = []
+          res.on('data', (c: Buffer) => chunks.push(c))
+          res.on('end', () => {
+            resolve({ statusCode: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') })
+          })
+        })
+        req.on('timeout', () => {
+          req.destroy(new Error('timeout'))
+        })
+        req.on('error', reject)
+        req.end(payload)
+      })
+      let parsedBody: { ok?: boolean; error?: string } = {}
+      try {
+        parsedBody = JSON.parse(response.body) as { ok?: boolean; error?: string }
+      } catch { /* ignore */ }
+      if (response.statusCode >= 200 && response.statusCode < 300 && parsedBody.ok !== false) {
+        return { ok: true }
+      }
+      return { ok: false, error: parsedBody.error || `对方拒绝了协同邀请（HTTP ${response.statusCode}）` }
+    } catch (error) {
+      diagnostics.record('sync', 'LAN invite request failed', error)
+      return { ok: false, error: '无法连接目标设备，请确认两台设备在同一 Wi-Fi 且均为最新版' }
     }
   }
 

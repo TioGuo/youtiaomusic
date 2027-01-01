@@ -1,6 +1,7 @@
 import type {
   SyncCommand,
   SyncHostStartOptions,
+  SyncInviteResult,
   SyncJoinOptions,
   SyncPeer,
   SyncRoomState,
@@ -192,6 +193,7 @@ export interface MusicApi {
   syncPublishState(state: SyncRoomState): Promise<void>
   syncSendCommand(command: SyncCommand): Promise<boolean>
   syncSetListenTogether(enabled: boolean): Promise<SyncStatus>
+  syncInviteDevice(targetWsUrl: string, listenTogether?: boolean): Promise<SyncInviteResult>
   syncStartDiscovery(): Promise<void>
   syncStopDiscovery(): Promise<void>
   getBackgroundPlayback(): Promise<boolean>
@@ -250,6 +252,7 @@ export const channels = {
   syncPublishState: 'music:sync-publish-state',
   syncSendCommand: 'music:sync-send-command',
   syncSetListenTogether: 'music:sync-set-listen-together',
+  syncInviteDevice: 'music:sync-invite-device',
   syncStartDiscovery: 'music:sync-start-discovery',
   syncStopDiscovery: 'music:sync-stop-discovery',
   getBackgroundPlayback: 'music:get-background-playback',

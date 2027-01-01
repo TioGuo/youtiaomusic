@@ -1,16 +1,18 @@
 import { cryptoFramework } from '@kit.CryptoArchitectureKit'
-import { connection, socket } from '@kit.NetworkKit'
+import { connection, http, socket } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
 import { AudioQuality } from './Catalog'
 import { diagnostics } from './Diagnostics'
 import { PlayMode } from './UiModels'
 import {
   isAllowedSyncRedirectUrl,
+  normalizeSyncAccountTag,
   normalizeSyncCode,
   isPrivateLanHost,
   SYNC_DEFAULT_PORT,
   SYNC_DISCOVERY_PORT,
   SYNC_MAGIC,
+  SyncDiscoveredHostDto,
   SyncPeerDto,
   SyncRoomStateDto,
   SyncTrackDto
@@ -33,8 +35,14 @@ export interface SyncIncomingCommand {
   hostUrl?: string
   quickToken?: string
   hostName?: string
+  listenTogether?: boolean
   track?: SyncTrackDto
   tracks?: SyncTrackDto[]
+}
+
+export interface SyncInviteResult {
+  ok: boolean
+  error: string
 }
 
 export interface SyncHostStartResult {
@@ -60,7 +68,10 @@ interface LanNetInfo {
 interface WsClientConn {
   id: string
   conn: socket.TCPSocketConnection
+  remoteIp: string
   upgraded: boolean
+  httpInvitePending: boolean
+  httpBodyExpected: number
   closed: boolean
   buf: Uint8Array
   fragmentChunks: Uint8Array[]
@@ -164,6 +175,88 @@ function sha1Bytes(input: Uint8Array): Uint8Array {
   outView.setUint32(12, h3, false)
   outView.setUint32(16, h4, false)
   return out
+}
+
+export function computeSyncAccountTag(accountId: string): string {
+  const clean = accountId.trim()
+  if (clean.length === 0) return ''
+  const enc = new util.TextEncoder()
+  const digest = sha1Bytes(enc.encodeInto(`youtiao-sync-account:${clean}`))
+  const hex = '0123456789abcdef'
+  let out = ''
+  for (let i = 0; i < 12; i++) {
+    out += hex.charAt((digest[i] >>> 4) & 0xf) + hex.charAt(digest[i] & 0xf)
+  }
+  return out
+}
+
+function normalizeRemoteIpv4(raw: string): string {
+  const clean = raw.trim().toLowerCase()
+  const stripped = clean.startsWith('::ffff:') ? clean.slice(7) : clean
+  return stripped === '::1' ? '127.0.0.1' : stripped
+}
+
+function extractWsHost(rawUrl: string): string {
+  const lower = rawUrl.trim().toLowerCase()
+  if (!lower.startsWith('ws://')) return ''
+  const rest = lower.slice(5)
+  const slash = rest.indexOf('/')
+  const authority = slash < 0 ? rest : rest.slice(0, slash)
+  const colon = authority.lastIndexOf(':')
+  return colon > 0 ? authority.slice(0, colon) : authority
+}
+
+export async function inviteLanDevice(
+  target: SyncDiscoveredHostDto,
+  accountTag: string,
+  hostUrl: string,
+  roomCode: string,
+  hostName: string,
+  listenTogether: boolean
+): Promise<SyncInviteResult> {
+  const cleanTag = normalizeSyncAccountTag(accountTag)
+  if (cleanTag.length === 0) {
+    return { ok: false, error: '请先登录网易云账号再使用同账号拉入协同' }
+  }
+  if (!isPrivateLanHost(target.address) || target.port <= 0 || target.port > 65535) {
+    return { ok: false, error: '目标设备局域网地址无效' }
+  }
+  const req = http.createHttp()
+  try {
+    const endpoint = `http://${target.address}:${target.port}/invite`
+    const payload = JSON.stringify({
+      accountTag: cleanTag,
+      hostUrl: hostUrl,
+      roomCode: normalizeSyncCode(roomCode),
+      hostName: hostName.slice(0, 32),
+      listenTogether: listenTogether
+    })
+    const res = await req.request(endpoint, {
+      method: http.RequestMethod.POST,
+      header: { 'Content-Type': 'application/json' },
+      extraData: payload,
+      connectTimeout: 4000,
+      readTimeout: 4000,
+      expectDataType: http.HttpDataType.STRING
+    })
+    const rawBody = typeof res.result === 'string' ? res.result : ''
+    let parsedOk = res.responseCode >= 200 && res.responseCode < 300
+    let parsedErr = ''
+    if (rawBody.length > 0) {
+      try {
+        const obj = JSON.parse(rawBody) as Record<string, Object>
+        if (typeof obj['ok'] === 'boolean') parsedOk = parsedOk && (obj['ok'] as boolean)
+        parsedErr = strField(obj, 'error')
+      } catch {}
+    }
+    if (parsedOk) return { ok: true, error: '' }
+    return { ok: false, error: parsedErr || `对方拒绝了协同邀请（HTTP ${res.responseCode}）` }
+  } catch (err) {
+    diagnostics.record('sync', 'LAN invite request failed', err)
+    return { ok: false, error: '无法连接目标设备，请确认电脑端已更新到最新版且在同一 Wi-Fi' }
+  } finally {
+    try { req.destroy() } catch {}
+  }
 }
 
 function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
@@ -294,10 +387,16 @@ export class HarmonySyncHost {
   private hostName: string = '鸿蒙手机'
   private roomCode: string = ''
   private allowLanQuickJoin: boolean = false
+  private accountTag: string = ''
+  private hostUrl: string = ''
   private latestState: SyncRoomStateDto | null = null
 
   getHostId(): string {
     return this.hostId
+  }
+
+  setAccountTag(tag: string): void {
+    this.accountTag = normalizeSyncAccountTag(tag)
   }
 
   sendBeaconNow(): void {
@@ -354,6 +453,7 @@ export class HarmonySyncHost {
 
     const lan = detectLanNetwork()
     const hostUrl = `ws://${lan.ip}:${boundPort}/sync`
+    this.hostUrl = hostUrl
     const shareLink = formatSyncShareLink(hostUrl, this.roomCode, this.hostName)
 
     this.startBeacon(lan.ip, boundPort, lan.broadcasts)
@@ -373,7 +473,10 @@ export class HarmonySyncHost {
     const client: WsClientConn = {
       id: id,
       conn: conn,
+      remoteIp: '',
       upgraded: false,
+      httpInvitePending: false,
+      httpBodyExpected: 0,
       closed: false,
       buf: new Uint8Array(0),
       fragmentChunks: [],
@@ -390,14 +493,20 @@ export class HarmonySyncHost {
 
     conn.on('message', (info: socket.SocketMessageInfo) => {
       if (client.closed) return
-      if (!client.upgraded && !isPrivateLanHost(info.remoteInfo.address)) {
+      const remoteIp = info.remoteInfo ? normalizeRemoteIpv4(info.remoteInfo.address) : ''
+      if (!client.remoteIp && remoteIp.length > 0) client.remoteIp = remoteIp
+      if (!client.upgraded && !isPrivateLanHost(remoteIp)) {
         this.closeRaw(client)
         return
       }
       const chunk = new Uint8Array(info.message)
       client.buf = concatBytes(client.buf, chunk)
       if (!client.upgraded) {
-        this.tryHttpUpgrade(client)
+        if (client.httpInvitePending) {
+          this.tryFinishInviteHttp(client)
+        } else {
+          this.tryHttpUpgrade(client)
+        }
       }
       if (client.upgraded && !client.closed) {
         this.drainFrames(client)
@@ -436,21 +545,35 @@ export class HarmonySyncHost {
     const reqUrl = reqParts.length >= 2 ? reqParts[1] : '/'
 
     let wsKey = ''
+    let contentLength = 0
     for (let i = 1; i < lines.length; i++) {
       const colon = lines[i].indexOf(':')
       if (colon <= 0) continue
       const k = lines[i].slice(0, colon).trim().toLowerCase()
+      const v = lines[i].slice(colon + 1).trim()
       if (k === 'sec-websocket-key') {
-        wsKey = lines[i].slice(colon + 1).trim()
-        break
+        wsKey = v
+      } else if (k === 'content-length') {
+        const parsedLen = Number(v)
+        if (Number.isFinite(parsedLen) && parsedLen > 0) contentLength = Math.floor(parsedLen)
       }
     }
 
+    const reqMethod = reqParts.length >= 1 ? reqParts[0].toUpperCase() : 'GET'
+    const reqPath = reqUrl.split('?')[0]
     if (!wsKey) {
+      if (reqMethod === 'POST' && reqPath === '/invite') {
+        if (contentLength > 8192) {
+          this.sendHttpJson(client, 413, 'Payload Too Large', '{"ok":false,"error":"请求体过大"}')
+          return
+        }
+        client.httpInvitePending = true
+        client.httpBodyExpected = contentLength
+        this.tryFinishInviteHttp(client)
+        return
+      }
       const body = JSON.stringify({ service: 'youtiaomusic-sync', hostName: this.hostName })
-      const resp = `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`
-      client.conn.send({ data: resp }).catch(() => {})
-      this.closeRaw(client)
+      this.sendHttpJson(client, 200, 'OK', body)
       return
     }
 
@@ -493,6 +616,81 @@ export class HarmonySyncHost {
     }).catch(() => {
       this.closeRaw(client)
     })
+  }
+
+  private sendHttpJson(client: WsClientConn, code: number, statusText: string, body: string): void {
+    const bodyBytes = this.encoder.encodeInto(body)
+    const header = `HTTP/1.1 ${code} ${statusText}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bodyBytes.length}\r\nConnection: close\r\n\r\n`
+    const full = concatBytes(this.encoder.encodeInto(header), bodyBytes)
+    const ab = full.buffer.slice(full.byteOffset, full.byteOffset + full.byteLength)
+    client.conn.send({ data: ab }).finally(() => {
+      this.closeRaw(client)
+    })
+  }
+
+  private tryFinishInviteHttp(client: WsClientConn): void {
+    if (client.buf.length > 8192) {
+      this.sendHttpJson(client, 413, 'Payload Too Large', '{"ok":false,"error":"请求体过大"}')
+      return
+    }
+    if (client.httpBodyExpected > 0 && client.buf.length < client.httpBodyExpected) {
+      return
+    }
+    const bodyBytes = client.httpBodyExpected > 0 ? client.buf.slice(0, client.httpBodyExpected) : client.buf
+    const bodyText = this.decoder.decodeToString(bodyBytes)
+    let body: Record<string, Object>
+    try {
+      body = JSON.parse(bodyText) as Record<string, Object>
+    } catch {
+      this.sendHttpJson(client, 400, 'Bad Request', '{"ok":false,"error":"邀请数据格式无效"}')
+      return
+    }
+    if (this.accountTag.length === 0) {
+      this.sendHttpJson(client, 403, 'Forbidden', '{"ok":false,"error":"手机端尚未登录网易云账号，无法同账号免确认拉入"}')
+      return
+    }
+    const incomingTag = normalizeSyncAccountTag(strField(body, 'accountTag'))
+    if (incomingTag.length === 0 || incomingTag !== this.accountTag) {
+      this.sendHttpJson(client, 403, 'Forbidden', '{"ok":false,"error":"对方登录的网易云账号与手机端不一致"}')
+      return
+    }
+    const targetHostUrl = strField(body, 'hostUrl').trim()
+    if (!isAllowedSyncRedirectUrl(targetHostUrl)) {
+      this.sendHttpJson(client, 400, 'Bad Request', '{"ok":false,"error":"无效的局域网主机地址"}')
+      return
+    }
+    const targetIp = normalizeRemoteIpv4(extractWsHost(targetHostUrl))
+    if (targetIp.length === 0 || targetIp !== client.remoteIp) {
+      this.sendHttpJson(client, 403, 'Forbidden', '{"ok":false,"error":"邀请地址与来源设备 IP 不一致"}')
+      return
+    }
+    if (this.hostUrl.length > 0 && targetHostUrl === this.hostUrl) {
+      this.sendHttpJson(client, 400, 'Bad Request', '{"ok":false,"error":"不能邀请本机连接自己"}')
+      return
+    }
+    const roomCode = normalizeSyncCode(strField(body, 'roomCode'))
+    const hostName = strField(body, 'hostName').trim().slice(0, 32)
+    const listenTogether = body['listenTogether'] === true
+    if (this.callbacks) {
+      const cmd: SyncIncomingCommand = {
+        action: 'followHost',
+        hostUrl: targetHostUrl,
+        quickToken: roomCode,
+        hostName: hostName,
+        listenTogether: listenTogether
+      }
+      const peer: SyncPeerDto = {
+        id: 'invite-' + client.remoteIp,
+        name: hostName || '同账号设备',
+        platform: 'desktop',
+        listenTogether: listenTogether,
+        rttMs: 0,
+        hostUrl: targetHostUrl,
+        quickToken: roomCode
+      }
+      this.callbacks.onCommand(cmd, peer)
+    }
+    this.sendHttpJson(client, 200, 'OK', JSON.stringify({ ok: true, hostName: this.hostName }))
   }
 
   private drainFrames(client: WsClientConn): void {
@@ -801,6 +999,7 @@ export class HarmonySyncHost {
             ip: ip,
             port: port,
             quickToken: this.allowLanQuickJoin ? this.roomCode : '',
+            accountTag: this.accountTag,
             trackTitle: this.latestState && this.latestState.track ? this.latestState.track.title : '',
             playing: this.latestState ? this.latestState.playing : false
           })

@@ -50,6 +50,7 @@ export interface SyncDiscoveredHostDto {
   port: number
   wsUrl: string
   quickToken: string
+  accountTag?: string
   trackTitle: string
   playing: boolean
   lastSeenMs: number
@@ -103,6 +104,11 @@ export interface SyncClientCallbacks {
 
 export function normalizeSyncCode(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)
+}
+
+export function normalizeSyncAccountTag(raw: string): string {
+  const clean = raw.trim().toLowerCase()
+  return /^[0-9a-f]{24}$/.test(clean) ? clean : ''
 }
 
 function lanOrigin(rawUrl: string): string | null {
@@ -440,6 +446,7 @@ export class HarmonySyncClient {
           const hostName = strVal(parsed, 'hostName') || ip
           const platform = strVal(parsed, 'platform') || 'desktop'
           const quickToken = normalizeSyncCode(strVal(parsed, 'quickToken'))
+          const accountTag = normalizeSyncAccountTag(strVal(parsed, 'accountTag'))
           const host: SyncDiscoveredHostDto = {
             hostId: hostId,
             hostName: hostName,
@@ -448,6 +455,7 @@ export class HarmonySyncClient {
             port: port,
             wsUrl: `ws://${ip}:${port}/sync`,
             quickToken: quickToken,
+            accountTag: accountTag,
             trackTitle: strVal(parsed, 'trackTitle'),
             playing: boolVal(parsed, 'playing'),
             lastSeenMs: Date.now()
