@@ -19,6 +19,9 @@ export interface MobileMixPlan {
   bpmIn: number
   outKey: string
   inKey: string
+  bassSwapProgress: number
+  vocalClash: number
+  vocalDuck: boolean
 }
 
 export interface MixGains {
@@ -62,6 +65,8 @@ export class MixDeck {
   stemFd: number = -1
   stemWavPath: string = ''
   stemActive: boolean = false
+  stemIsBridge: boolean = false
+  stemAi: boolean = false
 
   constructor(index: number, id: number, player: media.AVPlayer, quality: AudioQuality) {
     this.index = index
@@ -231,11 +236,15 @@ export async function planMobileMix(
     const bpmOut = Number(parts[6])
     const bpmIn = Number(parts[7])
     if (!Number.isFinite(outStartSec) || !Number.isFinite(durationSec) || durationSec < 1.5) return null
+    const bassSwap = parts.length > 10 ? Number(parts[10]) : 0.5
+    const vocalClash = parts.length > 11 ? Number(parts[11]) : 0
+    const vocalDuck = parts.length > 12 ? (parts[12].trim() === '1' || parts[12].trim() === 'true') : false
+    const exactWinStart = parts.length > 13 ? Number(parts[13]) : outSeg.windowStartSec
     if (onProgress) onProgress(100, 'AutoMix 已就位')
     return {
       kind: kind,
       outStartMs: Math.max(0, Math.round(outStartSec * 1000)),
-      outWindowStartMs: Math.max(0, Math.round(outSeg.windowStartSec * 1000)),
+      outWindowStartMs: Math.max(0, Math.round((Number.isFinite(exactWinStart) ? exactWinStart : outSeg.windowStartSec) * 1000)),
       inStartMs: Math.max(0, Math.round(inStartSec * 1000)),
       durationMs: Math.max(1500, Math.round(durationSec * 1000)),
       outPlaybackRate: Number.isFinite(outPlaybackRate) ? Math.max(0.88, Math.min(1.12, outPlaybackRate)) : 1,
@@ -243,7 +252,10 @@ export async function planMobileMix(
       bpmOut: Number.isFinite(bpmOut) ? bpmOut : 0,
       bpmIn: Number.isFinite(bpmIn) ? bpmIn : 0,
       outKey: parts.length > 8 ? parts[8].trim() : '',
-      inKey: parts.length > 9 ? parts[9].trim() : ''
+      inKey: parts.length > 9 ? parts[9].trim() : '',
+      bassSwapProgress: Number.isFinite(bassSwap) ? Math.max(0.25, Math.min(0.75, bassSwap)) : 0.5,
+      vocalClash: Number.isFinite(vocalClash) ? Math.max(0, Math.min(1, vocalClash)) : 0,
+      vocalDuck: vocalDuck
     }
   } catch {
     return null
@@ -287,6 +299,60 @@ export async function separateHarmonyStemWav(
     const pcmBuf = decoded.buffer.slice(decoded.byteOffset, decoded.byteOffset + decoded.byteLength) as ArrayBuffer
     const vocalFadeSec = Math.min(Math.max(1.2, (plan.durationMs / 1000) * 0.42), 3.2)
     const statsJson = await capture.separateStemWav(modelPath, pcmBuf, vocalFadeSec, outWavPath)
+    if (!active()) return null
+    return statsJson
+  } catch {
+    return null
+  }
+}
+
+export async function renderHarmonyFourStemBridgeWav(
+  controller: webview.WebviewController,
+  plan: MobileMixPlan,
+  modelPath: string,
+  outWavPath: string,
+  active: () => boolean
+): Promise<string | null> {
+  if (!outWavPath || !active()) return null
+  try {
+    const durSec = Math.min(14.0, Math.max(1.5, plan.durationMs / 1000))
+    const tailSec = 0.5
+    const rate = Math.max(0.88, Math.min(1.12, plan.outPlaybackRate))
+    const outLocalStartSec = Math.max(0, (plan.outStartMs - plan.outWindowStartMs) / 1000)
+    const outNeededSec = Math.min(15.0, durSec * rate + 0.2)
+    const inStartSec = Math.max(0, plan.inStartMs / 1000)
+    const inNeededSec = Math.min(15.5, durSec + tailSec + 0.15)
+
+    const outB64 = await audioEval(
+      controller,
+      `extractOutgoingPcm44k(${outLocalStartSec.toFixed(3)}, ${outNeededSec.toFixed(3)})`,
+      active
+    )
+    if (!active() || !outB64 || outB64 === 'none') return null
+    const inB64 = await audioEval(
+      controller,
+      `extractIncomingPcm44k(${inStartSec.toFixed(3)}, ${inNeededSec.toFixed(3)})`,
+      active
+    )
+    if (!active() || !inB64 || inB64 === 'none') return null
+
+    const helper = new util.Base64Helper()
+    const outDecoded = helper.decodeSync(outB64)
+    const inDecoded = helper.decodeSync(inB64)
+    if (!active() || outDecoded.byteLength < 44100 * 2 || inDecoded.byteLength < 44100 * 2) return null
+
+    const outBuf = outDecoded.buffer.slice(outDecoded.byteOffset, outDecoded.byteOffset + outDecoded.byteLength) as ArrayBuffer
+    const inBuf = inDecoded.buffer.slice(inDecoded.byteOffset, inDecoded.byteOffset + inDecoded.byteLength) as ArrayBuffer
+    const planSpec = [
+      plan.kind,
+      durSec.toFixed(3),
+      rate.toFixed(4),
+      plan.bassSwapProgress.toFixed(3),
+      plan.loudnessRatio.toFixed(4),
+      plan.vocalClash.toFixed(3),
+      plan.vocalDuck ? '1' : '0'
+    ].join(',')
+    const statsJson = await capture.renderFourStemBridgeWav(modelPath, outBuf, inBuf, planSpec, tailSec, outWavPath)
     if (!active()) return null
     return statsJson
   } catch {

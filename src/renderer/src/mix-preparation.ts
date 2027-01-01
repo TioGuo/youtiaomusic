@@ -8,6 +8,7 @@ import {
   type TrackMixFeature,
 } from '../../shared/automix'
 import { MDX_MAX_SECONDS, MDX_SAMPLE_RATE } from '../../shared/mdx-stft'
+import type { FourStemBuffers, FourStemRole } from '../../shared/stem-four'
 import type { AnalysisInput } from './mix-worker'
 
 createStretch.moduleUrl = stretchUrl
@@ -26,6 +27,13 @@ interface SeparationResult {
   instRight: Float32Array
 }
 
+export interface FourStemAudioBuffers {
+  drums: AudioBuffer
+  bass: AudioBuffer
+  vocals: AudioBuffer
+  other: AudioBuffer
+}
+
 export interface PreparedMix extends AnalysisResult {
   outgoing: AudioBuffer
   offset: number
@@ -33,7 +41,10 @@ export interface PreparedMix extends AnalysisResult {
   rampSec?: number
   outgoingInstrumental?: AudioBuffer
   outgoingVocals?: AudioBuffer
+  outgoingStems?: FourStemAudioBuffers
+  incomingStems?: FourStemAudioBuffers
   stem?: boolean
+  stemMode?: 'ai-4stem' | 'dsp-4stem'
 }
 
 interface WorkerResponse {
@@ -46,6 +57,9 @@ interface WorkerResponse {
   vocalsRight?: Float32Array
   instLeft?: Float32Array
   instRight?: Float32Array
+  outStems?: FourStemBuffers
+  inStems?: FourStemBuffers
+  aiVocals?: boolean
   error?: string
 }
 
@@ -77,7 +91,7 @@ function getWorker(): Worker {
       return
     }
     if (response.ai) workerSessionsReady = true
-    if (response.vocalsLeft) workerStemReady = true
+    if (response.vocalsLeft || response.aiVocals) workerStemReady = true
     pending.resolve(response)
   }
   worker.onerror = event => resetWorker(new Error(event.message || 'AutoMix worker crashed'))
@@ -230,8 +244,128 @@ async function stereoToBuffer(
   return resampleBuffer(raw, 0, raw.duration, targetRate)
 }
 
-// Stage 2 (opt-in): separate up to 16 s of the outgoing overlap into vocals + instrumental
-// using cached UVR_MDXNET_3_9662.onnx so Track A's vocals exit cleanly before Track B enters.
+async function assembleFourStemBuffers(
+  context: AudioContext,
+  original: AudioBuffer,
+  stems: FourStemBuffers,
+  sliceStart: number,
+  sourceRate: number,
+  signal: AbortSignal,
+): Promise<FourStemAudioBuffers> {
+  const sr = original.sampleRate
+  const roles: FourStemRole[] = ['drums', 'bass', 'vocals', 'other']
+  const resampled = await Promise.all(
+    roles.map(role => stereoToBuffer(context, stems[role].left, stems[role].right, sourceRate, sr)),
+  )
+  signal.throwIfAborted()
+
+  const fullLen = original.length
+  const insertAt = Math.max(0, Math.min(fullLen, Math.round(sliceStart * sr)))
+  const sliceLen = Math.min(resampled[0].length, fullLen - insertAt)
+  const blendLen = Math.min(Math.round(0.05 * sr), Math.floor(sliceLen / 4))
+  const out = roles.map(() => context.createBuffer(2, fullLen, sr))
+
+  for (let ch = 0; ch < 2; ch++) {
+    const src = original.getChannelData(Math.min(ch, original.numberOfChannels - 1))
+    const dstDrums = out[0].getChannelData(ch)
+    const dstBass = out[1].getChannelData(ch)
+    const dstVocals = out[2].getChannelData(ch)
+    const dstOther = out[3].getChannelData(ch)
+    const sDrums = resampled[0].getChannelData(ch)
+    const sBass = resampled[1].getChannelData(ch)
+    const sVocals = resampled[2].getChannelData(ch)
+    const sOther = resampled[3].getChannelData(ch)
+
+    // Before sliceStart (where all 4 gains are 1.0): full unmodified mix in other, 0 in drums/bass/vocals.
+    if (insertAt > 0) dstOther.set(src.subarray(0, insertAt), 0)
+
+    for (let i = 0; i < sliceLen; i++) {
+      let t = 1
+      if (insertAt > 0 && i < blendLen) t = i / Math.max(1, blendLen)
+      const tailRemain = sliceLen - 1 - i
+      if (insertAt + sliceLen < fullLen && tailRemain < blendLen) {
+        t = Math.min(t, tailRemain / Math.max(1, blendLen))
+      }
+      dstDrums[insertAt + i] = sDrums[i] * t
+      dstBass[insertAt + i] = sBass[i] * t
+      dstVocals[insertAt + i] = sVocals[i] * t
+      dstOther[insertAt + i] = src[insertAt + i] * (1 - t) + sOther[i] * t
+    }
+
+    const tailAt = insertAt + sliceLen
+    if (tailAt < fullLen) dstOther.set(src.subarray(tailAt), tailAt)
+  }
+
+  return { drums: out[0], bass: out[1], vocals: out[2], other: out[3] }
+}
+
+// Stage 2 (progressive): decompose both outgoing and incoming overlap windows into 4 independent stems
+// (drums / bass / vocals / other). Uses cached UVR_MDXNET_3_9662.onnx AI vocal isolation when available,
+// and falls back seamlessly to fast built-in STFT HPSS + Mid-Side 4-stem DSP so 4-stem AutoMix always works.
+export async function separateFourStems(
+  context: AudioContext,
+  mix: PreparedMix,
+  signal: AbortSignal,
+): Promise<'ai-4stem' | 'dsp-4stem' | false> {
+  const stemFiles = workerStemReady ? null : await window.music.stemModels?.().catch(() => null)
+  signal.throwIfAborted()
+  const hasAiModel = workerStemReady || !!(stemFiles?.length)
+
+  const outSliceStart = Math.max(0, mix.offset - 0.08)
+  const inSliceStart = Math.max(0, mix.plan.inStartSec)
+  const wantedDur = Math.min(MDX_MAX_SECONDS, mix.plan.durationSec + 0.16)
+  const outAvail = Math.max(0, mix.outgoing.duration - outSliceStart)
+  const inAvail = Math.max(0, mix.incoming.duration - inSliceStart)
+  const sliceDur = Math.min(wantedDur, outAvail, inAvail)
+  if (sliceDur < 1.2) return false
+
+  const workRate = hasAiModel ? MDX_SAMPLE_RATE : Math.min(44100, mix.outgoing.sampleRate)
+  const [outResampled, inResampled] = await Promise.all([
+    resampleBuffer(mix.outgoing, outSliceStart, sliceDur, workRate),
+    resampleBuffer(mix.incoming, inSliceStart, sliceDur, workRate),
+  ])
+  signal.throwIfAborted()
+
+  const outLeft = Float32Array.from(outResampled.getChannelData(0))
+  const outRight = Float32Array.from(outResampled.getChannelData(outResampled.numberOfChannels > 1 ? 1 : 0))
+  const inLeft = Float32Array.from(inResampled.getChannelData(0))
+  const inRight = Float32Array.from(inResampled.getChannelData(inResampled.numberOfChannels > 1 ? 1 : 0))
+  const stemModel = stemFiles?.[0] ? new Uint8Array(stemFiles[0]) : null
+  const transfer: Transferable[] = [outLeft.buffer, outRight.buffer, inLeft.buffer, inRight.buffer]
+  if (stemModel) transfer.push(stemModel.buffer)
+
+  const res = await callWorker(
+    {
+      type: 'separate4',
+      outLeft,
+      outRight,
+      inLeft,
+      inRight,
+      sampleRate: workRate,
+      stemModel,
+      runAiOnIncoming: sliceDur <= 9.5,
+    },
+    transfer,
+    signal,
+  )
+  signal.throwIfAborted()
+  if (!res.outStems || !res.inStems) return false
+
+  const [outgoingStems, incomingStems] = await Promise.all([
+    assembleFourStemBuffers(context, mix.outgoing, res.outStems, outSliceStart, workRate, signal),
+    assembleFourStemBuffers(context, mix.incoming, res.inStems, inSliceStart, workRate, signal),
+  ])
+  signal.throwIfAborted()
+
+  const mode: 'ai-4stem' | 'dsp-4stem' = res.aiVocals ? 'ai-4stem' : 'dsp-4stem'
+  mix.outgoingStems = outgoingStems
+  mix.incomingStems = incomingStems
+  mix.stem = true
+  mix.stemMode = mode
+  return mode
+}
+
+// Legacy 2-stem helper kept for compatibility.
 export async function separateOutgoingStems(
   context: AudioContext,
   mix: PreparedMix,

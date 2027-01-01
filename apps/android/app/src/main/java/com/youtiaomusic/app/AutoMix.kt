@@ -22,7 +22,11 @@ internal data class MobileMixPlan(
   val bpmOut: Float,
   val bpmIn: Float,
   val outKey: String = "",
-  val inKey: String = ""
+  val inKey: String = "",
+  val bassSwapProgress: Float = 0.5f,
+  val vocalClash: Float = 0f,
+  val vocalDuck: Boolean = false,
+  val bridgeWavBytes: ByteArray? = null
 )
 
 internal data class TrackMixFeature(
@@ -246,8 +250,8 @@ internal suspend fun planMobileMix(
 ): MobileMixPlan? = runCatching {
   val outSeg = readAudioSegment(outUri, tail = true, durationSec = outDurationSec) ?: return null
   val inSeg = readAudioSegment(inUri, tail = false, durationSec = inDurationSec) ?: return null
-  val raw = withTimeout(9000) {
-    planMixScript(context, outSeg.first, outSeg.second, outDurationSec.coerceAtLeast(30.0), inSeg.first, inDurationSec.coerceAtLeast(30.0), fadeSec.coerceAtLeast(2))
+  val (raw, bridgeWav) = withTimeout(18000) {
+    planAndRenderFourStemMixScript(context, outSeg.first, outSeg.second, outDurationSec.coerceAtLeast(30.0), inSeg.first, inDurationSec.coerceAtLeast(30.0), fadeSec.coerceAtLeast(2))
   }
   if (raw == "none") return null
   val parts = raw.split(",")
@@ -266,7 +270,11 @@ internal suspend fun planMobileMix(
     bpmOut = parts[6].toFloatOrNull() ?: 0f,
     bpmIn = parts[7].toFloatOrNull() ?: 0f,
     outKey = parts.getOrNull(8)?.trim().orEmpty(),
-    inKey = parts.getOrNull(9)?.trim().orEmpty()
+    inKey = parts.getOrNull(9)?.trim().orEmpty(),
+    bassSwapProgress = (parts.getOrNull(10)?.toFloatOrNull() ?: 0.5f).coerceIn(0.25f, 0.75f),
+    vocalClash = (parts.getOrNull(11)?.toFloatOrNull() ?: 0f).coerceIn(0f, 1f),
+    vocalDuck = parts.getOrNull(12)?.trim() == "1",
+    bridgeWavBytes = bridgeWav
   )
 }.getOrNull()
 
@@ -284,6 +292,9 @@ internal class MixDeck(val index: Int, val song: Song, val uri: Uri, val quality
   var inSeekApplied = false
   var lastAppliedRate = 1f
   var startAtOutMs = 0L
+  var bridgePlayer: ExoPlayer? = null
+  var bridgeFile: File? = null
+  var bridgeActive = false
 
   init {
     val meta = MediaMetadata.Builder().setTitle(song.title).setArtist(song.artists).setAlbumTitle(song.album)
@@ -291,5 +302,23 @@ internal class MixDeck(val index: Int, val song: Song, val uri: Uri, val quality
     player.volume = 0f
     player.setMediaItem(MediaItem.Builder().setMediaId(song.id).setUri(uri).setMediaMetadata(meta.build()).build())
     player.prepare()
+  }
+
+  fun attachBridgeFile(context: Context, file: File) {
+    releaseBridge()
+    bridgeFile = file
+    val bp = ExoPlayer.Builder(context).setHandleAudioBecomingNoisy(true).build()
+    bp.volume = 0f
+    bp.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+    bp.prepare()
+    bridgePlayer = bp
+  }
+
+  fun releaseBridge() {
+    bridgeActive = false
+    bridgePlayer?.release()
+    bridgePlayer = null
+    bridgeFile?.delete()
+    bridgeFile = null
   }
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Stream } from '../../shared/music'
 import { MixEngine } from './mix-engine'
 import { recordMixFeature } from './mix-features'
-import { prepareMix, separateOutgoingStems } from './mix-preparation'
+import { prepareMix, separateFourStems } from './mix-preparation'
 
 const labels = { beatmatch: '保音调对拍', bridge: '回声扫频衔接', crossfade: '等功率交叉淡化' }
 
@@ -94,12 +94,13 @@ export function useAutoMix({
         if (audio.currentSrc !== current.url || audio.paused || mixer.active) return
         mixer.schedule(mix, seconds => !signal.aborted && onAdvance.current(next, seconds), setMixing)
       }, 200)
-      // Stage 2 (progressive, opt-in): if user downloaded the Stem ONNX model and the mix
-      // hasn't started yet, separate outgoing overlap vocals in background.
-      if (mix.plan.kind !== 'crossfade' && !mixer.active) {
-        void separateOutgoingStems(mixer.context, mix, signal).then(upgraded => {
-          if (upgraded && !signal.aborted) {
-            setMessage(`${basePrefix} + Stem · ${labels[mix.plan.kind]}`)
+      // Stage 2 (progressive): decompose outgoing & incoming overlaps into 4 independent stems
+      // (drums / bass / vocals / other), upgrading to AI vocal separation when the ONNX model is cached.
+      if (!mixer.active) {
+        void separateFourStems(mixer.context, mix, signal).then(mode => {
+          if (mode && !signal.aborted) {
+            const tag = mode === 'ai-4stem' ? 'AI 四轨分轨' : '四轨分轨'
+            setMessage(`${basePrefix} + ${tag} · ${labels[mix.plan.kind]}`)
           }
         }).catch(() => {})
       }

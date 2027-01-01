@@ -86,11 +86,11 @@ test('samplesAt8k mixes down stereo audio instead of dropping the right channel'
   assert.ok(Math.abs(mono[0] - 0.4) < 0.001)
 })
 
-test('mobile fingerprint bundle runs shared AutoMix planner end-to-end', async () => {
+test('mobile fingerprint bundle runs shared AutoMix planner and 4-stem core end-to-end', async () => {
   execFileSync(process.execPath, ['scripts/mobile-audio.mjs'])
   const html = readFileSync('apps/harmony/entry/src/main/resources/rawfile/fingerprint.html', 'utf8')
   const scripts = [...html.matchAll(/<script>\n([\s\S]*?)\n<\/script>/g)].map(m => m[1])
-  assert.equal(scripts.length, 4)
+  assert.equal(scripts.length, 5)
   const makeBeatSignal = (bpm: number, seconds: number, amp = 0.7) => {
     const rate = 22050
     const samples = new Float32Array(rate * seconds)
@@ -110,11 +110,14 @@ test('mobile fingerprint bundle runs shared AutoMix planner end-to-end', async (
     OfflineAudioContext: class {
       async decodeAudioData() {
         const data = signals[decodeIdx++]
-        return { numberOfChannels: 1, length: data.length, getChannelData: () => data }
+        return { numberOfChannels: 1, length: data.length, duration: data.length / 22050, getChannelData: () => data }
       }
     },
   })
   for (const script of scripts) runInContext(script, context)
+  assert.equal(typeof runInContext('globalThis.StemFourCore.separateFourStemsDsp', context), 'function')
+  assert.equal(typeof runInContext('globalThis.StemFourCore.renderFourStemBridgePcm', context), 'function')
+  assert.equal(typeof runInContext('renderFourStemBridgeWav', context), 'function')
   const waitAnswer = async () => {
     for (let i = 0; i < 100; i++) {
       await sleep(10)
@@ -129,10 +132,11 @@ test('mobile fingerprint bundle runs shared AutoMix planner end-to-end', async (
   context.appendAudio(Buffer.from([5, 6, 7, 8]).toString('base64'))
   context.planMix(180, 4)
   const plan = (await waitAnswer()).split(',')
-  assert.equal(plan.length, 10)
+  assert.equal(plan.length, 14)
   assert.ok(['beatmatch', 'bridge', 'crossfade'].includes(plan[0]))
   assert.ok(Number(plan[3]) >= 2)
   assert.ok(Number(plan[5]) > 0.5 && Number(plan[5]) < 2)
   assert.match(plan[8], /^(\d{1,2}[AB])?$/)
   assert.match(plan[9], /^(\d{1,2}[AB])?$/)
+  assert.ok(Number(plan[10]) >= 0.25 && Number(plan[10]) <= 0.75)
 })

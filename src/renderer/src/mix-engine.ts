@@ -1,6 +1,7 @@
 import { mixLoudnessGains, type AutoMixPlan } from '../../shared/automix.ts'
+import { computeFourStemHandoverGains, type FourStemRole } from '../../shared/stem-four.ts'
 import { LoudnessAnalyzer } from './loudness-normalizer.ts'
-import type { PreparedMix } from './mix-preparation'
+import type { FourStemAudioBuffers, PreparedMix } from './mix-preparation'
 
 function attachVocalDuck(
   context: AudioContext,
@@ -114,6 +115,95 @@ function deck(context: AudioContext, buffer: AudioBuffer, plan: AutoMixPlan, sta
   return { source, gain, cleanup: () => { for (const fn of extraCleanup) fn() } }
 }
 
+const FOUR_STEM_ROLES: readonly FourStemRole[] = ['drums', 'bass', 'vocals', 'other']
+
+function fourStemDeck(
+  context: AudioContext,
+  stems: FourStemAudioBuffers,
+  plan: AutoMixPlan,
+  start: number,
+  incoming: boolean,
+) {
+  const bus = context.createGain()
+  const sources: AudioBufferSourceNode[] = []
+  const extraCleanup: (() => void)[] = []
+  let primary: AudioBufferSourceNode | undefined
+
+  for (const role of FOUR_STEM_ROLES) {
+    const source = context.createBufferSource()
+    source.buffer = stems[role]
+    const gain = context.createGain()
+    const curve = Float32Array.from({ length: 257 }, (_, i) => {
+      const gains = computeFourStemHandoverGains(plan, i / 256)
+      return incoming ? gains.in[role] : gains.out[role]
+    })
+    gain.gain.value = incoming ? 0 : 1
+    gain.gain.setValueCurveAtTime(curve, start, plan.durationSec)
+
+    if (!incoming && plan.kind === 'bridge' && role === 'other') {
+      const swap = start + plan.bassSwapProgress * plan.durationSec
+      const end = start + plan.durationSec
+      const hpf = context.createBiquadFilter()
+      hpf.type = 'highpass'
+      hpf.frequency.value = 40
+      if (hpf.Q) hpf.Q.value = 0.8
+      hpf.frequency.setValueAtTime(40, start)
+      if (typeof hpf.frequency.exponentialRampToValueAtTime === 'function') {
+        hpf.frequency.exponentialRampToValueAtTime(200, Math.max(start + 0.1, swap))
+        hpf.frequency.exponentialRampToValueAtTime(1600, Math.max(swap + 0.1, end))
+      } else {
+        hpf.frequency.linearRampToValueAtTime(200, Math.max(start + 0.1, swap))
+        hpf.frequency.linearRampToValueAtTime(1600, Math.max(swap + 0.1, end))
+      }
+      source.connect(hpf).connect(gain)
+
+      if (typeof context.createDelay === 'function') {
+        const beatSec = 60 / Math.max(60, Math.min(200, plan.bpmOut || 120))
+        const echoTime = Math.max(0.15, Math.min(0.45, beatSec * 0.5))
+        const delay = context.createDelay(1)
+        delay.delayTime.value = echoTime
+        const damp = context.createBiquadFilter()
+        damp.type = 'lowpass'
+        damp.frequency.value = 2400
+        const feedback = context.createGain()
+        feedback.gain.value = 0.30
+        const send = context.createGain()
+        send.gain.value = 0
+        send.gain.setValueAtTime(0, start)
+        send.gain.linearRampToValueAtTime(0.28, Math.max(start + 0.1, swap))
+        send.gain.linearRampToValueAtTime(0, Math.max(swap + 0.1, end - 0.15))
+        const wet = context.createGain()
+        wet.gain.value = 1
+        wet.gain.setValueAtTime(1, Math.max(start, end - 0.25))
+        wet.gain.linearRampToValueAtTime(0, end)
+        hpf.connect(send).connect(delay).connect(damp).connect(wet).connect(gain)
+        damp.connect(feedback).connect(delay)
+        extraCleanup.push(() => {
+          feedback.disconnect()
+          delay.disconnect()
+          wet.disconnect()
+        })
+      }
+    } else {
+      source.connect(gain)
+    }
+
+    gain.connect(bus)
+    sources.push(source)
+    if (role === 'other') primary = source
+  }
+
+  return {
+    sources,
+    primary: primary!,
+    gain: bus,
+    cleanup: () => {
+      for (const fn of extraCleanup) fn()
+      bus.disconnect()
+    },
+  }
+}
+
 function limiter(context: AudioContext) {
   const input = context.createGain()
   input.gain.value = 0.5
@@ -221,38 +311,67 @@ export class MixEngine {
     const takeover = context.currentTime + delay
     const start = takeover + ramp
     const end = start + plan.durationSec
-    const useStems = !!(mix.outgoingInstrumental && mix.outgoingVocals)
-    const outgoing = deck(context, useStems ? mix.outgoingInstrumental! : mix.outgoing, plan, start, false)
-    const incoming = deck(context, mix.incoming, plan, start, true)
+    const useFourStems = !!(mix.outgoingStems && mix.incomingStems)
+    const useStems = !useFourStems && !!(mix.outgoingInstrumental && mix.outgoingVocals)
     const blend = limiter(context)
     const takeOver = context.createGain()
     const release = context.createGain()
-    outgoing.gain.connect(takeOver).connect(blend.input)
-    incoming.gain.connect(release).connect(blend.input)
     blend.shape.connect(this.output)
 
-    // When Stem separation is ready, play outgoing vocals on a parallel synchronized deck
-    // that cleanly exits before the midpoint swap while the instrumental keeps grooving.
-    let vocalSource: AudioBufferSourceNode | undefined
-    if (useStems) {
-      vocalSource = context.createBufferSource()
-      vocalSource.buffer = mix.outgoingVocals!
-      const vocalGain = context.createGain()
-      const vocalExitEnd = start + Math.max(0.4, Math.min(plan.durationSec * 0.42, 3.2))
-      vocalGain.gain.value = 1
-      vocalGain.gain.setValueAtTime(1, start)
-      vocalGain.gain.linearRampToValueAtTime(0, vocalExitEnd)
-      vocalSource.connect(vocalGain).connect(takeOver)
-      vocalSource.start(takeover - 0.15, mix.offset - ramp - 0.15, ramp + plan.durationSec + 0.15)
+    const allOutgoingSources: AudioBufferSourceNode[] = []
+    const allIncomingSources: AudioBufferSourceNode[] = []
+    let primaryIncoming: AudioBufferSourceNode
+    let cleanupDecks: () => void
+
+    if (useFourStems) {
+      const outDeck = fourStemDeck(context, mix.outgoingStems!, plan, start, false)
+      const inDeck = fourStemDeck(context, mix.incomingStems!, plan, start, true)
+      outDeck.gain.connect(takeOver).connect(blend.input)
+      inDeck.gain.connect(release).connect(blend.input)
+      allOutgoingSources.push(...outDeck.sources)
+      allIncomingSources.push(...inDeck.sources)
+      primaryIncoming = inDeck.primary
+      cleanupDecks = () => {
+        outDeck.cleanup()
+        inDeck.cleanup()
+      }
+    } else {
+      const outgoing = deck(context, useStems ? mix.outgoingInstrumental! : mix.outgoing, plan, start, false)
+      const incoming = deck(context, mix.incoming, plan, start, true)
+      outgoing.gain.connect(takeOver).connect(blend.input)
+      incoming.gain.connect(release).connect(blend.input)
+      allOutgoingSources.push(outgoing.source)
+      allIncomingSources.push(incoming.source)
+      primaryIncoming = incoming.source
+      if (useStems) {
+        const vocalSource = context.createBufferSource()
+        vocalSource.buffer = mix.outgoingVocals!
+        const vocalGain = context.createGain()
+        const vocalExitEnd = start + Math.max(0.4, Math.min(plan.durationSec * 0.42, 3.2))
+        vocalGain.gain.value = 1
+        vocalGain.gain.setValueAtTime(1, start)
+        vocalGain.gain.linearRampToValueAtTime(0, vocalExitEnd)
+        vocalSource.connect(vocalGain).connect(takeOver)
+        allOutgoingSources.push(vocalSource)
+      }
+      cleanupDecks = () => {
+        outgoing.cleanup()
+        incoming.cleanup()
+      }
     }
+
     // Ease from the normal stream to the buffered tail at 1.0x speed before any tempo ramp.
     takeOver.gain.value = 0
     takeOver.gain.setValueAtTime(0, takeover - 0.12)
     takeOver.gain.linearRampToValueAtTime(1, takeover - 0.02)
     media.gain.setValueAtTime(1, takeover - 0.12)
     media.gain.linearRampToValueAtTime(0, takeover - 0.02)
-    outgoing.source.start(takeover - 0.15, mix.offset - ramp - 0.15, ramp + plan.durationSec + 0.15)
-    incoming.source.start(start, plan.inStartSec)
+    for (const src of allOutgoingSources) {
+      src.start(takeover - 0.15, mix.offset - ramp - 0.15, ramp + plan.durationSec + 0.15)
+    }
+    for (const src of allIncomingSources) {
+      src.start(start, plan.inStartSec)
+    }
 
     let releasing = false
     // Scheduling starts early and the stream can keep catching up after the overlap.
@@ -298,20 +417,18 @@ export class MixEngine {
       release.gain.linearRampToValueAtTime(0, now + 0.08)
       media.gain.setValueAtTime(0, now)
       media.gain.linearRampToValueAtTime(1, now + 0.08)
-      incoming.source.stop(now + 0.1)
+      for (const src of allIncomingSources) src.stop(now + 0.1)
     }, 40)
-    incoming.source.onended = () => this.cancel()
+    primaryIncoming.onended = () => this.cancel()
     this.cleanup = () => {
       this.cleanup = undefined
       this.clock = undefined
       setMixing(false)
       clearInterval(timer)
-      incoming.source.onended = null
-      incoming.source.stop()
-      outgoing.source.stop()
-      vocalSource?.stop()
-      outgoing.cleanup()
-      incoming.cleanup()
+      primaryIncoming.onended = null
+      for (const src of allIncomingSources) src.stop()
+      for (const src of allOutgoingSources) src.stop()
+      cleanupDecks()
       blend.shape.disconnect()
       media.gain.cancelScheduledValues(0)
       media.gain.value = 1

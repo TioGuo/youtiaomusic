@@ -91,8 +91,8 @@ function BeatModelDownload() {
         triggerDownload={window.music.downloadBeatModels}
       />
       <ModelDownloadCard
-        title="Stem 人声分离模型"
-        hint="可选 · 16 秒曲尾人声分离"
+        title="Stem AI 人声增强模型"
+        hint="可选 · 已内置四轨分轨，下载后叠加 AI 人声分离"
         getStatus={window.music.stemModelStatus}
         onStatus={window.music.onStemModelStatus}
         triggerDownload={window.music.downloadStemModels}

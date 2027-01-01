@@ -218,6 +218,7 @@ final class Player: ObservableObject {
   private func cancelMix() {
     mixTask?.cancel()
     mixTask = nil
+    deck?.releaseBridge()
     deck?.player.pause()
     deck = nil
     mixing = false
@@ -227,8 +228,9 @@ final class Player: ObservableObject {
   private func tickMix() -> Bool {
     let left = duration - elapsed
     let window = Double(fadeWindow)
+    let bridgeRunning = deck?.bridgeActive == true
     guard autoMix, left <= 34, duration >= 30, !isTrialStream, playMode != .repeatOne,
-          queue.count > 1, sleepMode != "track", audio.timeControlStatus == .playing,
+          queue.count > 1, sleepMode != "track", (audio.timeControlStatus == .playing || bridgeRunning),
           let source = (audio.currentItem?.asset as? AVURLAsset)?.url else {
       if mixTask != nil { cancelMix() }
       return false
@@ -262,6 +264,9 @@ final class Player: ObservableObject {
             next.inSeekApplied = true
             await next.player.seek(to: CMTime(seconds: planned.inStartSec, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
           }
+          if let wav = planned.bridgeWav, wav.count > 44, next.window == 0, !Task.isCancelled {
+            next.attachBridge(wavData: wav)
+          }
           return
         }
         guard let a = await MixDeck.grid(source), !Task.isCancelled,
@@ -279,11 +284,45 @@ final class Player: ObservableObject {
     let shouldStart = plan != nil ? (elapsed >= plan!.outStartSec || left <= window) : (left <= window + next.shift)
     if next.window == 0 {
       guard shouldStart, next.player.currentItem?.status == .readyToPlay, left > 0.7 else { return false }
-      next.window = plan != nil ? min(plan!.durationSec, left) : left
+      let hasBridge = next.bridgePlayer?.currentItem?.status == .readyToPlay
+      next.window = plan != nil ? (hasBridge ? min(plan!.durationSec, 14.0) : min(plan!.durationSec, left)) : left
       next.startAtOutSec = elapsed
-      let initRate = plan != nil ? computeBridgeRate(outPlaybackRate: plan!.outPlaybackRate, progress: 0) : next.rate
-      next.lastAppliedRate = initRate
-      next.player.playImmediately(atRate: playbackSpeed * initRate)
+      if hasBridge, let bp = next.bridgePlayer {
+        next.bridgeActive = true
+        next.lastAppliedRate = 1
+        audio.volume = 0
+        bp.volume = 1
+        next.player.volume = 0
+        bp.playImmediately(atRate: playbackSpeed)
+        next.player.playImmediately(atRate: playbackSpeed)
+      } else {
+        let initRate = plan != nil ? computeBridgeRate(outPlaybackRate: plan!.outPlaybackRate, progress: 0) : next.rate
+        next.lastAppliedRate = initRate
+        next.player.playImmediately(atRate: playbackSpeed * initRate)
+      }
+    }
+    if next.bridgeActive {
+      let bpTime = next.bridgePlayer?.currentTime().seconds ?? 0
+      let elapsedMix = (bpTime.isFinite && bpTime > 0) ? bpTime : max(0, elapsed - next.startAtOutSec)
+      let progress = max(0, min(1, elapsedMix / max(next.window, 0.001)))
+      mixing = (next.bridgePlayer?.timeControlStatus == .playing || next.player.timeControlStatus == .playing) && progress > 0
+      audio.volume = 0
+      if progress < 0.94 {
+        next.bridgePlayer?.volume = 1
+        next.player.volume = 0
+      } else {
+        let u = Float(max(0, min(1, (progress - 0.94) / 0.06)))
+        next.bridgePlayer?.volume = 1 - u
+        next.player.volume = u
+      }
+      if progress >= 0.995 && mixing {
+        next.player.volume = 1
+        next.player.rate = playbackSpeed
+        next.releaseBridge()
+        deck = nil
+        playAt(next.index, resumeSeconds: next.player.currentTime().seconds, promoted: next)
+      }
+      return true
     }
     let progress = plan != nil
       ? max(0, min(1, (elapsed - next.startAtOutSec) / max(next.window, 0.001)))

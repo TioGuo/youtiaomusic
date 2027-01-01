@@ -6,7 +6,8 @@ import {
   type TrackMixFeature,
   type TrackSegmentAnalysis,
 } from '../../shared/automix'
-import { MDX_DIM_F, MDX_DIM_T, separateVocalChunks } from '../../shared/mdx-stft'
+import { MDX_DIM_F, MDX_DIM_T, MDX_SAMPLE_RATE, separateVocalChunks } from '../../shared/mdx-stft'
+import { separateFourStemsDsp } from '../../shared/stem-four'
 
 env.wasm.numThreads = 1
 env.wasm.wasmPaths = { wasm: new URL(wasmUrl, self.location.href).href }
@@ -64,7 +65,19 @@ type SeparateJob = {
   stemModel: Uint8Array | null
 }
 
-type WorkerJob = AnalyzeJob | SeparateJob
+type SeparateFourJob = {
+  type: 'separate4'
+  id: number
+  outLeft: Float32Array
+  outRight: Float32Array
+  inLeft: Float32Array
+  inRight: Float32Array
+  sampleRate: number
+  stemModel: Uint8Array | null
+  runAiOnIncoming?: boolean
+}
+
+type WorkerJob = AnalyzeJob | SeparateJob | SeparateFourJob
 
 let cachedSessions: Promise<InferenceSession[]> | null = null
 let cachedStemSession: Promise<InferenceSession> | null = null
@@ -151,6 +164,43 @@ async function analyzeOne(
 
 self.onmessage = async ({ data }: MessageEvent<WorkerJob>) => {
   try {
+    if (data.type === 'separate4') {
+      const session = await getStemSession(data.stemModel)
+      let outPreVocals: { left: Float32Array; right: Float32Array } | undefined
+      let inPreVocals: { left: Float32Array; right: Float32Array } | undefined
+      if (session && data.sampleRate === MDX_SAMPLE_RATE) {
+        const inputName = session.inputNames[0]
+        const outputName = session.outputNames[0]
+        const runChunk = async (spec: Float32Array) => {
+          const out = await session.run({ [inputName]: new Tensor('float32', spec, [1, 4, MDX_DIM_F, MDX_DIM_T]) })
+          return out[outputName].data as Float32Array
+        }
+        const outSep = await separateVocalChunks(data.outLeft, data.outRight, runChunk)
+        outPreVocals = { left: outSep.vocalsLeft, right: outSep.vocalsRight }
+        if (data.runAiOnIncoming && data.inLeft.length <= MDX_SAMPLE_RATE * 10) {
+          const inSep = await separateVocalChunks(data.inLeft, data.inRight, runChunk)
+          inPreVocals = { left: inSep.vocalsLeft, right: inSep.vocalsRight }
+        }
+      }
+      const outStems = separateFourStemsDsp(data.outLeft, data.outRight, data.sampleRate, outPreVocals)
+      const inStems = separateFourStemsDsp(data.inLeft, data.inRight, data.sampleRate, inPreVocals)
+      const transfer: Transferable[] = [
+        outStems.drums.left.buffer, outStems.drums.right.buffer,
+        outStems.bass.left.buffer, outStems.bass.right.buffer,
+        outStems.vocals.left.buffer, outStems.vocals.right.buffer,
+        outStems.other.left.buffer, outStems.other.right.buffer,
+        inStems.drums.left.buffer, inStems.drums.right.buffer,
+        inStems.bass.left.buffer, inStems.bass.right.buffer,
+        inStems.vocals.left.buffer, inStems.vocals.right.buffer,
+        inStems.other.left.buffer, inStems.other.right.buffer,
+      ]
+      self.postMessage(
+        { id: data.id, outStems, inStems, aiVocals: !!outPreVocals },
+        { transfer },
+      )
+      return
+    }
+
     if (data.type === 'separate') {
       const session = await getStemSession(data.stemModel)
       if (!session) {

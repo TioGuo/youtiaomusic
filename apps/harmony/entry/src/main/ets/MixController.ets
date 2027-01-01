@@ -2,7 +2,7 @@ import { audio } from '@kit.AudioKit'
 import { fileIo } from '@kit.CoreFileKit'
 import { media } from '@kit.MediaKit'
 import { webview } from '@kit.ArkWeb'
-import { beatGrid, computeBridgeRate, computeMixGains, MixDeck, MobileMixPlan, planMobileMix, separateHarmonyStemWav } from './AutoMix'
+import { beatGrid, computeBridgeRate, computeMixGains, MixDeck, MobileMixPlan, planMobileMix, renderHarmonyFourStemBridgeWav } from './AutoMix'
 import { AudioQuality, DownloadedItem, resolveStream, Song } from './Catalog'
 import { diagnostics } from './Diagnostics'
 import { LocalStore } from './Storage'
@@ -122,6 +122,8 @@ export class MixController {
     next.stemFd = -1
     next.stemWavPath = ''
     next.stemActive = false
+    next.stemIsBridge = false
+    next.stemAi = false
     const store = this.host.getStore()
     if (sp) {
       sp.release().catch(() => {}).finally(() => {
@@ -148,13 +150,14 @@ export class MixController {
     const store = this.host.getStore()
     const cacheDir = store.getCacheDir() || store.getFilesDir()
     if (!cacheDir) return
-    const wavPath = `${cacheDir}/stem_out_${this.mixId}.wav`
-    const statsJson = await separateHarmonyStemWav(this.host.getMixWeb(), plan, modelPath, wavPath, active)
+    const wavPath = `${cacheDir}/stem4_bridge_${this.mixId}.wav`
+    const statsJson = await renderHarmonyFourStemBridgeWav(this.host.getMixWeb(), plan, modelPath, wavPath, active)
     if (!statsJson || !active() || this.deck !== next || next.window > 0) {
       try { if (fileIo.accessSync(wavPath)) fileIo.unlinkSync(wavPath) } catch {}
       return
     }
-    diagnostics.record('automix', `Harmony Stem ready: ${statsJson}`)
+    diagnostics.record('automix', `Harmony 4-Stem bridge ready: ${statsJson}`)
+    const usedAi = statsJson.indexOf('"ai":true') >= 0
     const opened = store.openLocalFdUrl(wavPath)
     if (!opened) {
       try { if (fileIo.accessSync(wavPath)) fileIo.unlinkSync(wavPath) } catch {}
@@ -171,6 +174,8 @@ export class MixController {
     next.stemPlayer = sp
     next.stemFd = opened.fd
     next.stemWavPath = wavPath
+    next.stemIsBridge = true
+    next.stemAi = usedAi
     sp.on('error', () => {
       if (this.deck === next) this.releaseStemDeck(next)
     })
@@ -184,7 +189,8 @@ export class MixController {
       } else if (state === 'prepared') {
         sp.setVolume(0)
         if (next.window === 0) {
-          this.host.onStateUpdate('ready', 100, `已就位 · Stem 人声分离 + ${baseLabel}`, false)
+          const prefix = next.stemAi ? 'AI 四轨分轨' : '四轨分轨'
+          this.host.onStateUpdate('ready', 100, `已就位 · ${prefix} + ${baseLabel}`, false)
         }
       }
     })
@@ -297,8 +303,12 @@ export class MixController {
         }
       }
       const stemModelPath = this.host.getStemModelPath ? this.host.getStemModelPath() : ''
-      if (stemModelPath && plan.kind !== 'crossfade' && next.window === 0) {
-        const shortLabel = plan.kind === 'beatmatch' ? `保音调对拍${bpmLabel}` : `桥接变速${bpmLabel}`
+      if (next.window === 0) {
+        const shortLabel = plan.kind === 'beatmatch'
+          ? `保音调对拍${bpmLabel}`
+          : plan.kind === 'bridge'
+            ? `桥接变速${bpmLabel}`
+            : '等功率交叉淡化'
         this.prepareStemTrack(next, plan, stemModelPath, shortLabel, active).catch((err: Object) => {
           diagnostics.record('automix', 'prepareStemTrack failed', err)
         })
@@ -330,7 +340,8 @@ export class MixController {
     const current = this.host.getPlayer()
     if (this.deck !== next) return
     const queue = this.host.getQueue()
-    if (!current || current.state !== 'playing' || queue[next.index]?.id !== next.id ||
+    const bridgeRunning = next.stemActive && next.stemIsBridge
+    if (!current || (!bridgeRunning && current.state !== 'playing') || queue[next.index]?.id !== next.id ||
       this.host.getSleepMode() === 'track' || this.host.getPlayMode() === 'repeat') {
       this.cancel()
       return
@@ -352,24 +363,33 @@ export class MixController {
       : (left <= this.fadeWindow() * 1000 + next.shift)
     if (next.window === 0) {
       if (!shouldStart || left < 700) return
-      next.window = plan ? Math.min(plan.durationMs, left) : left
+      const hasBridge = !!(next.stemPlayer && next.stemPlayer.state === 'prepared' && next.stemIsBridge)
+      next.window = plan ? (hasBridge ? Math.min(plan.durationMs, 14000) : Math.min(plan.durationMs, left)) : left
       next.startAtOutMs = nowMs
       this.sessionActivation = this.activateSession()
-      const initRate = plan ? computeBridgeRate(plan.outPlaybackRate, 0) : next.rate
-      next.lastAppliedRate = initRate
-      try { p.setPlaybackRate(playbackSpeed * initRate) } catch {
-        try { p.setSpeed(this.host.speedToEnum(playbackSpeed)) } catch (err) {
-          diagnostics.record('automix', 'set mix deck speed failed', err)
-        }
-      }
-      if (next.stemPlayer && next.stemPlayer.state === 'prepared') {
+      if (hasBridge && next.stemPlayer) {
         next.stemActive = true
+        next.lastAppliedRate = 1
+        try { p.setPlaybackRate(playbackSpeed) } catch {
+          try { p.setSpeed(this.host.speedToEnum(playbackSpeed)) } catch {}
+        }
+        try { next.stemPlayer.setPlaybackRate(playbackSpeed) } catch {
+          try { next.stemPlayer.setSpeed(this.host.speedToEnum(playbackSpeed)) } catch {}
+        }
+        try { p.setVolume(0) } catch {}
         try { next.stemPlayer.setVolume(1) } catch {}
-        try { next.stemPlayer.setSpeed(this.host.speedToEnum(playbackSpeed)) } catch {}
         next.stemPlayer.play().catch(() => {
           next.stemActive = false
         })
         try { current.setVolume(0) } catch {}
+      } else {
+        const initRate = plan ? computeBridgeRate(plan.outPlaybackRate, 0) : next.rate
+        next.lastAppliedRate = initRate
+        try { p.setPlaybackRate(playbackSpeed * initRate) } catch {
+          try { p.setSpeed(this.host.speedToEnum(playbackSpeed)) } catch (err) {
+            diagnostics.record('automix', 'set mix deck speed failed', err)
+          }
+        }
       }
       p.play().catch((err: Object) => {
         diagnostics.record('automix', 'start mix deck play failed', err)
@@ -378,12 +398,41 @@ export class MixController {
       return
     }
     if (p.state !== 'playing') return
+    if (next.stemActive && next.stemIsBridge && next.stemPlayer) {
+      const bridgeTime = next.stemPlayer.currentTime
+      const elapsedMix = bridgeTime > 0 ? bridgeTime : Math.max(0, nowMs - next.startAtOutMs)
+      const progress = Math.max(0, Math.min(1, elapsedMix / Math.max(next.window, 1)))
+      if (progress > 0) {
+        this.host.onStateUpdate('mixing', 100, next.stemAi ? '正在 AI 四轨分轨混音…' : '正在四轨分轨混音…', true)
+      }
+      try {
+        current.setVolume(0)
+        if (progress < 0.94) {
+          next.stemPlayer.setVolume(1)
+          p.setVolume(0)
+        } else {
+          const u = Math.max(0, Math.min(1, (progress - 0.94) / 0.06))
+          next.stemPlayer.setVolume(1 - u)
+          p.setVolume(u)
+        }
+      } catch (err) {
+        diagnostics.record('automix', 'apply 4-stem bridge gains failed', err)
+        this.cancel()
+        return
+      }
+      if (progress >= 0.995 || next.stemPlayer.state === 'completed') {
+        try { p.setVolume(1) } catch {}
+        try { p.setPlaybackRate(playbackSpeed) } catch {}
+        this.promote(next)
+      }
+      return
+    }
     const progress = plan
       ? Math.max(0, Math.min(1, (nowMs - next.startAtOutMs) / Math.max(next.window, 1)))
       : Math.max(0, Math.min(1, 1 - left / Math.max(next.window, 1)))
     const phase = progress * Math.PI / 2
     if (progress > 0) {
-      this.host.onStateUpdate('mixing', 100, next.stemActive ? '正在 Stem 人声分离混音…' : '正在 AutoMix 混音衔接…', true)
+      this.host.onStateUpdate('mixing', 100, '正在 AutoMix 混音衔接…', true)
     }
     if (plan && Math.abs(plan.outPlaybackRate - 1) > 0.004) {
       const targetRate = computeBridgeRate(plan.outPlaybackRate, progress)
@@ -395,12 +444,7 @@ export class MixController {
     const gains = computeMixGains(plan ? plan.loudnessRatio : 1, progress)
     try {
       const outVol = Math.max(0, Math.min(1, gains.outGain * Math.cos(phase)))
-      if (next.stemActive && next.stemPlayer) {
-        current.setVolume(0)
-        next.stemPlayer.setVolume(outVol)
-      } else {
-        current.setVolume(outVol)
-      }
+      current.setVolume(outVol)
       p.setVolume(Math.max(0, Math.min(1, gains.inGain * Math.sin(phase))))
     } catch (err) {
       diagnostics.record('automix', 'apply mix gains failed', err)

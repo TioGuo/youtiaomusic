@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [master]
-    paths: ['.github/workflows/mobile-smoke.yml', '.github/workflows/android-preview.yml', '.github/workflows/ios-preview.yml', 'apps/shared/**', 'src/shared/automix.ts', 'scripts/mobile-audio.mjs', 'scripts/android-smoke.py', 'apps/android/**', 'apps/ios/**']
+    paths: ['.github/workflows/mobile-smoke.yml', '.github/workflows/android-preview.yml', '.github/workflows/ios-preview.yml', 'apps/shared/**', 'src/shared/automix.ts', 'src/shared/stem-four.ts', 'scripts/mobile-audio.mjs', 'scripts/android-smoke.py', 'apps/android/**', 'apps/ios/**']
 
 permissions:
   contents: read

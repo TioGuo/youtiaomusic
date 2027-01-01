@@ -123,6 +123,7 @@ function beats(rate) {
 
 let outgoingAudio = null
 let outgoingRawBytes = null
+let incomingRawBytes = null
 
 async function samplesAtRate(targetRate) {
   const bytes = new Uint8Array(chunks.reduce((n, chunk) => n + chunk.length, 0))
@@ -155,6 +156,7 @@ function storeOutgoing(windowStartSec, trackDurationSec) {
   }
   chunks = []
   outgoingRawBytes = bytes
+  incomingRawBytes = null
   const copy = bytes.slice()
   const context = new OfflineAudioContext(1, 1, 22050)
   context.decodeAudioData(copy.buffer).then(audio => {
@@ -170,16 +172,21 @@ function storeOutgoing(windowStartSec, trackDurationSec) {
       }
       for (let i = 0; i < mono.length; i++) mono[i] /= channels
     }
+    const decodedDur = audio.duration || (mono.length / 22050)
+    const trackDur = Math.max(30, Number(trackDurationSec) || 180)
+    const hintStart = Math.max(0, Number(windowStartSec) || 0)
+    const exactStart = hintStart > 0 ? Math.max(0, trackDur - decodedDur) : 0
     outgoingAudio = {
       samples: mono,
-      windowStartSec: Math.max(0, Number(windowStartSec) || 0),
-      trackDurationSec: Math.max(30, Number(trackDurationSec) || 180),
-      decodedDurationSec: audio.duration || (mono.length / 22050),
+      windowStartSec: exactStart,
+      trackDurationSec: trackDur,
+      decodedDurationSec: decodedDur,
     }
     answer = 'ok'
   }).catch(() => {
     outgoingAudio = null
     outgoingRawBytes = null
+    incomingRawBytes = null
     answer = 'error'
   })
 }
@@ -196,41 +203,115 @@ function bytesToBase64(bytes) {
   return out
 }
 
-function extractOutgoingPcm44k(sliceStartSec, sliceDurSec) {
-  answer = ''
-  const raw = outgoingRawBytes
-  outgoingRawBytes = null
-  if (!raw || raw.byteLength === 0) {
-    answer = 'none'
-    return
-  }
+async function decodeStereoSlice44k(raw, sliceStartSec, sliceDurSec, maxSec) {
+  if (!raw || raw.byteLength === 0) return null
   const targetRate = 44100
   const decoder = new OfflineAudioContext(2, 1, targetRate)
-  decoder.decodeAudioData(raw.slice().buffer).then(async decoded => {
-    const start = Math.max(0, Number(sliceStartSec) || 0)
-    const avail = Math.max(0, decoded.duration - start)
-    const dur = Math.min(12.5, Math.max(0, Number(sliceDurSec) || 0), avail)
-    if (dur < 1.5) {
+  const decoded = await decoder.decodeAudioData(raw.slice().buffer)
+  const start = Math.max(0, Number(sliceStartSec) || 0)
+  const avail = Math.max(0, decoded.duration - start)
+  const dur = Math.min(maxSec, Math.max(0, Number(sliceDurSec) || 0), avail)
+  if (dur < 1.0) return null
+  const frames = Math.max(1, Math.floor(dur * targetRate))
+  const resampler = new OfflineAudioContext(2, frames, targetRate)
+  const src = resampler.createBufferSource()
+  src.buffer = decoded
+  src.connect(resampler.destination)
+  src.start(0, start, dur)
+  const rendered = await resampler.startRendering()
+  const left = rendered.getChannelData(0)
+  const right = rendered.getChannelData(rendered.numberOfChannels > 1 ? 1 : 0)
+  return { left, right, frames }
+}
+
+function stereoFloatToInt16Base64(left, right, frames) {
+  const pcm = new Int16Array(frames * 2)
+  for (let i = 0; i < frames; i++) {
+    const l = Math.max(-1, Math.min(1, left[i]))
+    const r = Math.max(-1, Math.min(1, right[i]))
+    pcm[i * 2] = l < 0 ? Math.round(l * 32768) : Math.round(l * 32767)
+    pcm[i * 2 + 1] = r < 0 ? Math.round(r * 32768) : Math.round(r * 32767)
+  }
+  return bytesToBase64(new Uint8Array(pcm.buffer))
+}
+
+function extractOutgoingPcm44k(sliceStartSec, sliceDurSec) {
+  answer = ''
+  decodeStereoSlice44k(outgoingRawBytes, sliceStartSec, sliceDurSec, 15.0).then(slice => {
+    if (!slice) {
       answer = 'none'
       return
     }
-    const frames = Math.max(1, Math.floor(dur * targetRate))
-    const resampler = new OfflineAudioContext(2, frames, targetRate)
-    const src = resampler.createBufferSource()
-    src.buffer = decoded
-    src.connect(resampler.destination)
-    src.start(0, start, dur)
-    const rendered = await resampler.startRendering()
-    const left = rendered.getChannelData(0)
-    const right = rendered.getChannelData(rendered.numberOfChannels > 1 ? 1 : 0)
-    const pcm = new Int16Array(frames * 2)
-    for (let i = 0; i < frames; i++) {
-      const l = Math.max(-1, Math.min(1, left[i]))
-      const r = Math.max(-1, Math.min(1, right[i]))
-      pcm[i * 2] = l < 0 ? Math.round(l * 32768) : Math.round(l * 32767)
-      pcm[i * 2 + 1] = r < 0 ? Math.round(r * 32768) : Math.round(r * 32767)
+    answer = stereoFloatToInt16Base64(slice.left, slice.right, slice.frames)
+  }).catch(() => {
+    answer = 'none'
+  })
+}
+
+function extractIncomingPcm44k(sliceStartSec, sliceDurSec) {
+  answer = ''
+  decodeStereoSlice44k(incomingRawBytes, sliceStartSec, sliceDurSec, 15.5).then(slice => {
+    if (!slice) {
+      answer = 'none'
+      return
     }
-    answer = bytesToBase64(new Uint8Array(pcm.buffer))
+    answer = stereoFloatToInt16Base64(slice.left, slice.right, slice.frames)
+  }).catch(() => {
+    answer = 'none'
+  })
+}
+
+function renderFourStemBridgeWav(
+  outLocalStartSec,
+  inStartSec,
+  durationSec,
+  tailSec,
+  kind,
+  outPlaybackRate,
+  bassSwapProgress,
+  loudnessRatio,
+  vocalClash,
+  vocalDuck,
+) {
+  answer = ''
+  if (!globalThis.StemFourCore || !outgoingRawBytes || !incomingRawBytes) {
+    answer = 'none'
+    return
+  }
+  const dur = Math.min(14.0, Math.max(1.2, Number(durationSec) || 4))
+  const tail = Math.min(0.8, Math.max(0.15, Number(tailSec) || 0.5))
+  const rate = Math.max(0.88, Math.min(1.12, Number(outPlaybackRate) || 1))
+  const outNeeded = dur * rate + 0.15
+  const inNeeded = dur + tail + 0.1
+  Promise.all([
+    decodeStereoSlice44k(outgoingRawBytes, outLocalStartSec, outNeeded, 15.5),
+    decodeStereoSlice44k(incomingRawBytes, inStartSec, inNeeded, 15.5),
+  ]).then(([outSlice, inSlice]) => {
+    if (!outSlice || !inSlice) {
+      answer = 'none'
+      return
+    }
+    const pcm = globalThis.StemFourCore.renderFourStemBridgePcm(
+      { left: outSlice.left, right: outSlice.right },
+      { left: inSlice.left, right: inSlice.right },
+      44100,
+      {
+        kind: kind === 'beatmatch' || kind === 'bridge' ? kind : 'crossfade',
+        durationSec: dur,
+        outPlaybackRate: rate,
+        bassSwapProgress: Number(bassSwapProgress) || 0.5,
+        loudnessRatio: Number(loudnessRatio) || 1,
+        vocalClash: Number(vocalClash) || 0,
+        vocalDuck: !!vocalDuck,
+      },
+      tail,
+    )
+    if (!pcm || pcm.length < 44100) {
+      answer = 'none'
+      return
+    }
+    const wav = globalThis.StemFourCore.encodeStereoWav16(pcm, 44100)
+    answer = bytesToBase64(wav)
   }).catch(() => {
     answer = 'none'
   })
@@ -238,7 +319,28 @@ function extractOutgoingPcm44k(sliceStartSec, sliceDurSec) {
 
 function planMix(inTrackDurationSec, fadeSec) {
   answer = ''
-  samplesAtRate(22050).then(incomingSamples => {
+  const rawIn = new Uint8Array(chunks.reduce((n, chunk) => n + chunk.length, 0))
+  let offset = 0
+  for (const chunk of chunks) {
+    rawIn.set(chunk, offset)
+    offset += chunk.length
+  }
+  chunks = []
+  incomingRawBytes = rawIn
+  const context = new OfflineAudioContext(1, 1, 22050)
+  context.decodeAudioData(rawIn.slice().buffer).then(audio => {
+    const channels = audio.numberOfChannels || 1
+    let incomingSamples
+    if (channels <= 1) {
+      incomingSamples = audio.getChannelData(0)
+    } else {
+      incomingSamples = new Float32Array(audio.length)
+      for (let c = 0; c < channels; c++) {
+        const data = audio.getChannelData(c)
+        for (let i = 0; i < incomingSamples.length; i++) incomingSamples[i] += data[i]
+      }
+      for (let i = 0; i < incomingSamples.length; i++) incomingSamples[i] /= channels
+    }
     const out = outgoingAudio
     outgoingAudio = null
     if (!out || !out.samples || !incomingSamples || !globalThis.AutoMixCore) {
@@ -273,6 +375,10 @@ function planMix(inTrackDurationSec, fadeSec) {
       plan.bpmIn.toFixed(1),
       outgoing.key ? outgoing.key.label : '',
       incoming.key ? incoming.key.label : '',
+      (plan.bassSwapProgress ?? 0.5).toFixed(3),
+      (plan.vocalClash ?? 0).toFixed(3),
+      plan.vocalDuck ? '1' : '0',
+      out.windowStartSec.toFixed(3),
     ].join(',')
   }).catch(() => {
     outgoingAudio = null

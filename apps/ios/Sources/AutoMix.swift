@@ -11,6 +11,10 @@ struct MobileMixPlan {
   let bpmIn: Float
   let outKey: String
   let inKey: String
+  let bassSwapProgress: Float
+  let vocalClash: Float
+  let vocalDuck: Bool
+  let bridgeWav: Data?
 }
 
 struct TrackMixFeature: Codable, Equatable {
@@ -286,6 +290,9 @@ final class MixDeck {
   var inSeekApplied = false
   var lastAppliedRate: Float = 1
   var startAtOutSec = 0.0
+  var bridgePlayer: AVPlayer?
+  var bridgeFileURL: URL?
+  var bridgeActive = false
 
   init(index: Int, id: Int64, url: URL, quality: AudioQuality) {
     self.index = index
@@ -295,6 +302,32 @@ final class MixDeck {
     player = AVPlayer(url: url)
     player.volume = 0
     player.automaticallyWaitsToMinimizeStalling = false
+  }
+
+  func attachBridge(wavData: Data) {
+    releaseBridge()
+    let fileURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("mix_4stem_\(UUID().uuidString).wav")
+    do {
+      try wavData.write(to: fileURL, options: .atomic)
+      let bp = AVPlayer(url: fileURL)
+      bp.volume = 0
+      bp.automaticallyWaitsToMinimizeStalling = false
+      bridgeFileURL = fileURL
+      bridgePlayer = bp
+    } catch {
+      try? FileManager.default.removeItem(at: fileURL)
+    }
+  }
+
+  func releaseBridge() {
+    bridgeActive = false
+    bridgePlayer?.pause()
+    bridgePlayer = nil
+    if let url = bridgeFileURL {
+      bridgeFileURL = nil
+      try? FileManager.default.removeItem(at: url)
+    }
   }
 
   private static func readSegment(_ url: URL, tail: Bool, durationSec: Double) async -> (Data, Double)? {
@@ -349,7 +382,7 @@ final class MixDeck {
             !Task.isCancelled,
             let (inBytes, _) = await readSegment(inUrl, tail: false, durationSec: inDurationSec),
             !Task.isCancelled else { return nil }
-      let raw = try await planMixScript(
+      let (raw, bridgeWav) = try await planAndRenderFourStemMixScript(
         outData: outBytes,
         outWindowStartSec: outWinStart,
         outDurationSec: max(30, outDurationSec),
@@ -373,7 +406,11 @@ final class MixDeck {
         bpmOut: Float(parts[6]) ?? 0,
         bpmIn: Float(parts[7]) ?? 0,
         outKey: parts.count > 8 ? parts[8].trimmingCharacters(in: .whitespacesAndNewlines) : "",
-        inKey: parts.count > 9 ? parts[9].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        inKey: parts.count > 9 ? parts[9].trimmingCharacters(in: .whitespacesAndNewlines) : "",
+        bassSwapProgress: parts.count > 10 ? max(0.25, min(0.75, Float(parts[10]) ?? 0.5)) : 0.5,
+        vocalClash: parts.count > 11 ? max(0, min(1, Float(parts[11]) ?? 0)) : 0,
+        vocalDuck: parts.count > 12 && parts[12].trimmingCharacters(in: .whitespacesAndNewlines) == "1",
+        bridgeWav: bridgeWav
       )
     } catch {
       return nil

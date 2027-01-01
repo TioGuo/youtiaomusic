@@ -242,7 +242,12 @@ struct SettingsSheet: View {
           Toggle("显示罗马音", isOn: Binding(get: { model.showRomanization }, set: { _ in model.toggleRomanization() }))
         }
         Section("播放体验") {
-          Toggle("AutoMix 智能衔接", isOn: $model.autoMix)
+          Toggle(isOn: $model.autoMix) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("AutoMix 智能衔接")
+              Text("内置四轨分轨（鼓/贝斯/人声/其他）独立换手").font(.caption2).foregroundStyle(AppTheme.textMuted)
+            }
+          }
           Toggle("自动顺滑排歌", isOn: Binding(get: { model.autoSmartOrder }, set: { model.setAutoSmartOrder($0) }))
           Picker("平滑淡入淡出", selection: Binding(get: { model.fadeWindow }, set: { model.setFadeSeconds($0) })) {
             if !model.autoMix { Text("关闭").tag(0) }

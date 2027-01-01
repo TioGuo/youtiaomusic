@@ -218,4 +218,31 @@ test('smooth tempo ramp takes over before the downbeat and bridge uses HPF sweep
   assert.ok(f3.engine.schedule(stemMix, () => true))
   assert.equal(f3.sources.length, 3)
   f3.engine.cancel()
+
+  const f4 = fixture()
+  const fourStemMix: PreparedMix = {
+    ...mix,
+    plan: { ...mix.plan, kind: 'bridge', outPlaybackRate: 1, bpmOut: 120, bpmIn: 140, durationSec: 4 },
+    outgoingStems: {
+      drums: {} as AudioBuffer,
+      bass: {} as AudioBuffer,
+      vocals: {} as AudioBuffer,
+      other: {} as AudioBuffer,
+    },
+    incomingStems: {
+      drums: {} as AudioBuffer,
+      bass: {} as AudioBuffer,
+      vocals: {} as AudioBuffer,
+      other: {} as AudioBuffer,
+    },
+    stem: true,
+    stemMode: 'dsp-4stem',
+  }
+  assert.ok(f4.engine.schedule(fourStemMix, () => true))
+  // 4 outgoing stems + 4 incoming stems = 8 synchronized deck sources
+  assert.equal(f4.sources.length, 8)
+  // Bridge mode attaches HPF + echo-out to outgoing `other` stem
+  assert.ok(f4.filters.some(f => f.type === 'highpass'))
+  assert.equal(f4.delays.length, 1)
+  f4.engine.cancel()
 })

@@ -192,6 +192,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   private fun cancelMix() {
     mixTask?.cancel()
     mixTask = null
+    deck?.releaseBridge()
     deck?.player?.release()
     deck = null
     mixing = false
@@ -199,7 +200,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   }
 
   private fun tickMix(ctrl: MediaController): Boolean {
-    if (!autoMix || !playing || isTrialStream || sleepMode == "track" ||
+    val bridgeRunning = deck?.bridgeActive == true
+    if (!autoMix || (!playing && !bridgeRunning) || isTrialStream || sleepMode == "track" ||
       playMode == PlayMode.REPEAT || queue.size < 2 || durationMs < 30000 || playJob?.isActive == true) {
       if (mixTask != null) cancelMix()
       return false
@@ -239,6 +241,20 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
             next.inSeekApplied = true
             next.player.seekTo(planned.inStartMs)
           }
+          val wavBytes = planned.bridgeWavBytes
+          if (wavBytes != null && wavBytes.size > 44 && next.windowMs == 0L) {
+            val file = withContext(Dispatchers.IO) {
+              runCatching {
+                File(app.cacheDir, "mix_4stem_${System.nanoTime()}.wav").apply { writeBytes(wavBytes) }
+              }.getOrNull()
+            }
+            ensureActive()
+            if (file != null && deck === next && next.windowMs == 0L) {
+              next.attachBridgeFile(app, file)
+            } else {
+              file?.delete()
+            }
+          }
           return@launch
         }
         val a = beatGrid(app, source) ?: return@launch
@@ -266,12 +282,47 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val shouldStart = if (plan != null) (elapsedMs >= plan.outStartMs || left <= window) else (left <= window + next.shiftMs)
     if (next.windowMs == 0L) {
       if (!shouldStart || p.playbackState != Player.STATE_READY || left < 700L) return false
-      next.windowMs = if (plan != null) minOf(plan.durationMs, left) else left
+      val bp = next.bridgePlayer
+      val hasBridge = bp != null && bp.playbackState == Player.STATE_READY
+      next.windowMs = if (plan != null) (if (hasBridge) minOf(plan.durationMs, 14000L) else minOf(plan.durationMs, left)) else left
       next.startAtOutMs = elapsedMs
-      val initRate = if (plan != null) computeBridgeRate(plan.outPlaybackRate, 0f) else next.rate
-      next.lastAppliedRate = initRate
-      p.setPlaybackSpeed(playbackSpeed * initRate)
-      p.play()
+      if (hasBridge && bp != null) {
+        next.bridgeActive = true
+        next.lastAppliedRate = 1f
+        p.setPlaybackSpeed(playbackSpeed)
+        p.volume = 0f
+        bp.setPlaybackSpeed(playbackSpeed)
+        bp.volume = 1f
+        ctrl.volume = 0f
+        bp.play()
+        p.play()
+      } else {
+        val initRate = if (plan != null) computeBridgeRate(plan.outPlaybackRate, 0f) else next.rate
+        next.lastAppliedRate = initRate
+        p.setPlaybackSpeed(playbackSpeed * initRate)
+        p.play()
+      }
+    }
+    if (next.bridgeActive) {
+      val bp = next.bridgePlayer
+      val bpPos = bp?.currentPosition ?: 0L
+      val elapsedMix = if (bpPos > 0L) bpPos else (elapsedMs - next.startAtOutMs).coerceAtLeast(0L)
+      val progress = (elapsedMix.toDouble() / next.windowMs.coerceAtLeast(1L)).coerceIn(0.0, 1.0)
+      mixing = (bp?.isPlaying == true || p.isPlaying) && progress > 0.0
+      ctrl.volume = 0f
+      if (progress < 0.94) {
+        bp?.volume = 1f
+        p.volume = 0f
+      } else {
+        val u = ((progress - 0.94) / 0.06).toFloat().coerceIn(0f, 1f)
+        bp?.volume = 1f - u
+        p.volume = u
+      }
+      if ((progress >= 0.995 || bp?.playbackState == Player.STATE_ENDED) && mixing) {
+        p.volume = 1f
+        promoteMix()
+      }
+      return true
     }
     val progress = if (plan != null) {
       ((elapsedMs - next.startAtOutMs).toDouble() / next.windowMs.coerceAtLeast(1L)).coerceIn(0.0, 1.0)
@@ -298,6 +349,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val next = deck ?: return false
     if (!mixing || !next.player.isPlaying || queue.getOrNull(next.index)?.id != next.song.id) return false
     val service = PlaybackService.current ?: return false
+    next.releaseBridge()
     deck = null
     mixing = false
     mixTask?.cancel()

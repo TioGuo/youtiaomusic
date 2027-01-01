@@ -77,6 +77,77 @@ func planMixScript(
   return try await awaitAnswer()
 }
 
+@MainActor
+func planAndRenderFourStemMixScript(
+  outData: Data,
+  outWindowStartSec: Double,
+  outDurationSec: Double,
+  inData: Data,
+  inDurationSec: Double,
+  fadeSec: Int
+) async throws -> (String, Data?) {
+  let web = WKWebView()
+  guard let page = Bundle.main.url(forResource: "fingerprint", withExtension: "html") else { throw URLError(.fileDoesNotExist) }
+  web.loadFileURL(page, allowingReadAccessTo: page)
+  defer { web.stopLoading() }
+  for _ in 0..<120 {
+    try await Task.sleep(for: .milliseconds(50))
+    if (try? await web.evaluateJavaScript("typeof planMix") as? String) == "function" { break }
+  }
+  func push(_ data: Data) async throws {
+    _ = try await web.evaluateJavaScript("chunks = []; answer = ''")
+    for offset in stride(from: 0, to: data.count, by: 65536) {
+      try Task.checkCancellation()
+      let chunk = data.subdata(in: offset..<min(offset + 65536, data.count)).base64EncodedString()
+      _ = try await web.evaluateJavaScript("appendAudio('\(chunk)')")
+    }
+  }
+  func awaitAnswer(maxPolls: Int = 200) async throws -> String {
+    for _ in 0..<maxPolls {
+      try await Task.sleep(for: .milliseconds(80))
+      if let result = try await web.evaluateJavaScript("answer") as? String, !result.isEmpty { return result }
+    }
+    throw URLError(.timedOut)
+  }
+  try await push(outData)
+  _ = try await web.evaluateJavaScript("storeOutgoing(\(outWindowStartSec), \(outDurationSec))")
+  guard try await awaitAnswer() == "ok" else { return ("none", nil) }
+  try await push(inData)
+  _ = try await web.evaluateJavaScript("planMix(\(inDurationSec), \(fadeSec))")
+  let rawPlan = try await awaitAnswer()
+  guard rawPlan != "none" else { return ("none", nil) }
+
+  let parts = rawPlan.split(separator: ",").map(String.init)
+  guard parts.count >= 8,
+        let outStart = Double(parts[1]),
+        let inStart = Double(parts[2]),
+        let dur = Double(parts[3]), dur >= 1.5 else {
+    return (rawPlan, nil)
+  }
+  let rate = Double(parts[4]) ?? 1.0
+  let loudness = Double(parts[5]) ?? 1.0
+  let bassSwap = parts.count > 10 ? (Double(parts[10]) ?? 0.5) : 0.5
+  let vocalClash = parts.count > 11 ? (Double(parts[11]) ?? 0.0) : 0.0
+  let vocalDuck = parts.count > 12 && parts[12].trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+  let exactWinStart = parts.count > 13 ? (Double(parts[13]) ?? outWindowStartSec) : outWindowStartSec
+  let outLocalStart = max(0, outStart - exactWinStart)
+  let safeKind = (parts[0] == "beatmatch" || parts[0] == "bridge") ? parts[0] : "crossfade"
+
+  var bridgeWav: Data? = nil
+  do {
+    _ = try await web.evaluateJavaScript(
+      "renderFourStemBridgeWav(\(outLocalStart), \(inStart), \(dur), 0.5, '\(safeKind)', \(rate), \(bassSwap), \(loudness), \(vocalClash), \(vocalDuck ? 1 : 0))"
+    )
+    let b64 = try await awaitAnswer(maxPolls: 110)
+    if b64 != "none", b64.count >= 128 {
+      bridgeWav = Data(base64Encoded: b64)
+    }
+  } catch {
+    bridgeWav = nil
+  }
+  return (rawPlan, bridgeWav)
+}
+
 struct RecognitionButton: View {
   @ObservedObject var model: Player
   @State private var open = false

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches: [master]
-    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'scripts/mobile-audio.mjs', '.github/workflows/harmony-preview.yml']
+    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'src/shared/stem-four.ts', 'scripts/mobile-audio.mjs', '.github/workflows/harmony-preview.yml']
   pull_request:
-    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'scripts/mobile-audio.mjs', '.github/workflows/harmony-preview.yml']
+    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'src/shared/stem-four.ts', 'scripts/mobile-audio.mjs', '.github/workflows/harmony-preview.yml']
 
 permissions:
   contents: read

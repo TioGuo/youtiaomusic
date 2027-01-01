@@ -8,3 +8,11 @@ export const separateStemWav: (
   vocalFadeSec: number,
   outWavPath: string
 ) => Promise<string>
+export const renderFourStemBridgeWav: (
+  modelPath: string,
+  outPcm44kStereo: ArrayBuffer,
+  inPcm44kStereo: ArrayBuffer,
+  planSpec: string,
+  tailSec: number,
+  outWavPath: string
+) => Promise<string>

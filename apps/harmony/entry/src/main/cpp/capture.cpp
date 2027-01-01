@@ -104,9 +104,10 @@ napi_value Init(napi_env env, napi_value exports) {
     {"poll", nullptr, Poll, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"stemAvailable", nullptr, StemAvailable, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"separateStemWav", nullptr, SeparateStemWav, nullptr, nullptr, nullptr, napi_default, nullptr}
+    {"separateStemWav", nullptr, SeparateStemWav, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"renderFourStemBridgeWav", nullptr, RenderFourStemBridgeWav, nullptr, nullptr, nullptr, napi_default, nullptr}
   };
-  napi_define_properties(env, exports, 5, methods);
+  napi_define_properties(env, exports, 6, methods);
   return exports;
 }
 napi_module module = {1, 0, nullptr, Init, "capture", nullptr, {0}};

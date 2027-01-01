@@ -317,7 +317,10 @@ internal fun SettingsDialog(model: MusicModel, accent: Color, dockTint: Color) {
       }
 
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("AutoMix 智能衔接", color = appColors().textPrimary, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+          Text("AutoMix 智能衔接", color = appColors().textPrimary)
+          Text("内置四轨分轨（鼓/贝斯/人声/其他）独立换手", color = appColors().textMuted, fontSize = 11.sp)
+        }
         Switch(checked = model.autoMix, onCheckedChange = model::enableAutoMix)
       }
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -618,22 +618,22 @@ export struct SettingsSheet {
                     .fontSize(14)
                     .fontColor([this.stemModelState === 'ready' ? this.colors.statusSuccess : this.accent])
                   Column({ space: 2 }) {
-                    Text('Stem 人声分离模型（可选）')
+                    Text('Stem AI 人声增强模型（可选）')
                       .fontSize(12)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(this.colors.textPrimary)
                     Text(
                       !this.stemNativeAvailable
-                        ? '当前安装包未启用原生 ARM64 推理引擎'
+                        ? '已内置原生四轨分轨（鼓/贝斯/人声/其他）'
                         : this.stemModelState === 'downloading'
                           ? `下载中 ${Math.round((this.stemModelReceived / Math.max(1, this.stemModelTotal)) * 100)}% · ${(this.stemModelReceived / 1048576).toFixed(1)} / ${(this.stemModelTotal / 1048576).toFixed(1)} MB`
                           : this.stemModelState === 'verifying'
                             ? '正在校验 SHA-256…'
                             : this.stemModelState === 'ready'
-                              ? `已下载 · ${(this.stemModelTotal / 1048576).toFixed(1)} MB · 切歌前自动分离人声`
+                              ? `已下载 · ${(this.stemModelTotal / 1048576).toFixed(1)} MB · 四轨分轨叠加 AI 人声分离`
                               : this.stemModelState === 'failed'
                                 ? '下载或校验失败，可点右侧重试'
-                                : `约 ${(this.stemModelTotal / 1048576).toFixed(1)} MB · 鸿蒙原生 ARM64 加速推理`
+                                : `已内置四轨分轨 · 约 ${(this.stemModelTotal / 1048576).toFixed(1)} MB 叠加 AI 人声分离`
                     )
                       .fontSize(11)
                       .fontColor(this.stemModelState === 'ready' ? this.colors.statusSuccess : this.colors.textMuted)

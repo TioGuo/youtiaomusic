@@ -183,6 +183,73 @@ internal suspend fun planMixScript(
   }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
+internal suspend fun planAndRenderFourStemMixScript(
+  context: Context,
+  outBytes: ByteArray,
+  outWindowStartSec: Double,
+  outDurationSec: Double,
+  inBytes: ByteArray,
+  inDurationSec: Double,
+  fadeSec: Int
+): Pair<String, ByteArray?> {
+  val browser = WebView(context)
+  try {
+    browser.settings.javaScriptEnabled = true
+    browser.settings.blockNetworkLoads = true
+    browser.loadUrl("file:///android_asset/fingerprint.html")
+    while (browser.js("typeof planMix") != "\"function\"") delay(60)
+    suspend fun push(data: ByteArray) {
+      browser.js("chunks = []; answer = ''")
+      var offset = 0
+      while (offset < data.size) {
+        val count = minOf(65536, data.size - offset)
+        val chunk = Base64.encodeToString(data, offset, count, Base64.NO_WRAP)
+        browser.js("appendAudio('$chunk')")
+        offset += count
+      }
+    }
+    suspend fun awaitAnswer(): String {
+      while (true) {
+        delay(80)
+        val value = JSONTokener(browser.js("answer")).nextValue() as? String
+        if (!value.isNullOrEmpty()) return value
+      }
+    }
+    push(outBytes)
+    browser.js("storeOutgoing($outWindowStartSec, $outDurationSec)")
+    if (awaitAnswer() != "ok") return "none" to null
+    push(inBytes)
+    browser.js("planMix($inDurationSec, $fadeSec)")
+    val rawPlan = awaitAnswer()
+    if (rawPlan == "none") return "none" to null
+    val parts = rawPlan.split(",")
+    if (parts.size < 8) return rawPlan to null
+    val kind = parts[0]
+    val outStart = parts[1].toDoubleOrNull() ?: return rawPlan to null
+    val inStart = parts[2].toDoubleOrNull() ?: return rawPlan to null
+    val dur = parts[3].toDoubleOrNull() ?: return rawPlan to null
+    val rate = parts[4].toDoubleOrNull() ?: 1.0
+    val loudness = parts[5].toDoubleOrNull() ?: 1.0
+    val bassSwap = parts.getOrNull(10)?.toDoubleOrNull() ?: 0.5
+    val vocalClash = parts.getOrNull(11)?.toDoubleOrNull() ?: 0.0
+    val vocalDuck = parts.getOrNull(12)?.trim() == "1"
+    val exactWinStart = parts.getOrNull(13)?.toDoubleOrNull() ?: outWindowStartSec
+    val outLocalStart = (outStart - exactWinStart).coerceAtLeast(0.0)
+    val safeKind = if (kind == "beatmatch" || kind == "bridge") kind else "crossfade"
+    val bridgeWav = withTimeoutOrNull(8500L) {
+      browser.js(
+        "renderFourStemBridgeWav($outLocalStart, $inStart, $dur, 0.5, '$safeKind', $rate, $bassSwap, $loudness, $vocalClash, ${if (vocalDuck) 1 else 0})"
+      )
+      val b64 = awaitAnswer()
+      if (b64 == "none" || b64.length < 128) null else runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+    }
+    return rawPlan to bridgeWav
+  } finally {
+    browser.destroy()
+  }
+}
+
 @Composable
 fun RecognitionButton(model: MusicModel, accent: Color) {
   val context = LocalContext.current

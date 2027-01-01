@@ -37,7 +37,7 @@
 
 ## 移动端预览
 
-除了 Windows / macOS / Linux 桌面端，油条音乐同时提供原生 **HarmonyOS（ArkTS）**、**Android（Jetpack Compose）** 与 **iOS（SwiftUI）** 客户端，共享封面动态取色、AMLL 逐字歌词与间奏动效、12 秒听歌识曲和双轨 AutoMix 规划引擎。详见[移动端构建与复测说明](docs/mobile-audio.md)。
+除了 Windows / macOS / Linux 桌面端，油条音乐同时提供原生 **HarmonyOS（ArkTS）**、**Android（Jetpack Compose）** 与 **iOS（SwiftUI）** 客户端，共享封面动态取色、AMLL 逐字歌词与间奏动效、12 秒听歌识曲和跨端四轨 AutoMix 规划引擎。详见[移动端构建与复测说明](docs/mobile-audio.md)。
 
 <div align="center">
   <table>
@@ -97,7 +97,7 @@
 
 AutoMix 默认关闭。在 **设置 → 播放 → Beat This! 节拍模型** 中可以提前下载约 15 MB 的[模型文件](https://huggingface.co/nilsbc/beat-this-onnx)，也可以等开启 AutoMix 后首次遇到适合混音的曲目时自动下载。
 
-如需进一步消除两首歌人声撞车，可在 **设置 → 播放 → Stem 人声分离模型（可选）**（桌面端与鸿蒙端均支持）中手动下载约 28 MB 的 [UVR5 MDX-Net 模型](https://huggingface.co/notabilia/uvr5-models)（默认不会自动下载）。下载后，播放器会在后台将前曲尾段衔接音频分离为「人声 + 伴奏」两轨，切歌时让前曲人声提前收尾、伴奏继续托底承接下一首。
+AutoMix 默认使用内置 DSP 将衔接窗口实时分成「鼓 / 贝斯 / 人声 / 其他」四轨，桌面端、HarmonyOS、Android 与 iOS 使用同一套交接增益和桥接 WAV 核心。桌面端与 HarmonyOS 还可在 **设置 → 播放 → Stem AI 人声增强模型** 中手动下载约 28 MB 的 [UVR5 MDX-Net 模型](https://huggingface.co/notabilia/uvr5-models)，下载后会优先增强人声分离，未下载时仍使用本地四轨 DSP。
 
 下载时可查看进度条、百分比和已接收的 MB 数。关闭设置不会中断下载。文件保存并通过校验后，显示绿色勾选和「已下载」。失败时可点「重试」，已经校验通过的文件会保留。
 
@@ -160,7 +160,7 @@ v0.2.0 的六端内部构建不走单独发布 Windows 的流程。查看[验收
 
 ## 致谢
 
-AutoMix 使用 [Beat This!](https://github.com/CPJKU/beat_this)、[Ultimate Vocal Remover MDX-Net](https://github.com/Anjok07/ultimatevocalremovergui) 和 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 进行拍点分析与可选人声分离，通过 [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 保音调变速。详见[许可说明](src/renderer/public/automix-licenses.txt)。
+AutoMix 使用 [Beat This!](https://github.com/CPJKU/beat_this)、本地频谱节拍分析、内置四轨 DSP，以及可选的 [Ultimate Vocal Remover MDX-Net](https://github.com/Anjok07/ultimatevocalremovergui) 和 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 人声增强，通过 [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 保音调变速。四轨分离与交接增益由 `src/shared/stem-four.ts` 共享到桌面端、HarmonyOS、Android 与 iOS。详见[许可说明](src/renderer/public/automix-licenses.txt)。
 
 感谢 [NeteaseCloudMusicApi (MFC-Creations)](https://github.com/MFC-Creations/NeteaseCloudMusicApi) 提供接口封装，[AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) 社区贡献逐字歌词，以及 [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) 提供音频标签读写支持。
 

@@ -38,6 +38,7 @@ struct FftTables {
   float tw1Re[kSub], tw1Im[kSub];
   float tw2Re[kSub], tw2Im[kSub];
   float hann[kNFft];
+  float hann2048[kSub];
 
   FftTables() {
     for (int i = 0; i < kSub; i++) {
@@ -63,6 +64,9 @@ struct FftTables {
     }
     for (int i = 0; i < kNFft; i++) {
       hann[i] = static_cast<float>(0.5 - 0.5 * std::cos((2.0 * kPi * i) / kNFft));
+    }
+    for (int i = 0; i < kSub; i++) {
+      hann2048[i] = static_cast<float>(0.5 - 0.5 * std::cos((2.0 * kPi * i) / kSub));
     }
   }
 };
@@ -273,6 +277,408 @@ bool WriteStereoWav(const std::string& path, const std::vector<int16_t>& pcm, in
   return std::rename(tmp.c_str(), path.c_str()) == 0;
 }
 
+inline float Clamp01(float v) {
+  return v <= 0.0f ? 0.0f : (v >= 1.0f ? 1.0f : v);
+}
+
+inline float SmoothCos(float edge0, float edge1, float x) {
+  if (edge1 <= edge0) return x >= edge1 ? 1.0f : 0.0f;
+  float t = Clamp01((x - edge0) / (edge1 - edge0));
+  return 0.5f * (1.0f - std::cos(static_cast<float>(kPi) * t));
+}
+
+inline float SoftLimit(float x) {
+  float scaled = x * 0.94f;
+  float over = std::abs(scaled) - 0.85f;
+  if (over <= 0.0f) return scaled;
+  float s = scaled < 0.0f ? -1.0f : 1.0f;
+  return s * (0.85f + 0.15f * std::tanh(over / 0.15f));
+}
+
+struct FourStemGainSet {
+  float drums;
+  float bass;
+  float vocals;
+  float other;
+};
+
+struct FourStemHandover {
+  FourStemGainSet out;
+  FourStemGainSet in;
+};
+
+struct FourStemPlanSpec {
+  std::string kind = "crossfade";
+  double durationSec = 4.0;
+  double outPlaybackRate = 1.0;
+  double bassSwapProgress = 0.5;
+  double loudnessRatio = 1.0;
+  double vocalClash = 0.0;
+  bool vocalDuck = false;
+};
+
+FourStemPlanSpec ParsePlanSpec(const std::string& raw) {
+  FourStemPlanSpec spec;
+  std::vector<std::string> parts;
+  size_t start = 0;
+  while (start <= raw.size()) {
+    size_t comma = raw.find(',', start);
+    if (comma == std::string::npos) {
+      parts.push_back(raw.substr(start));
+      break;
+    }
+    parts.push_back(raw.substr(start, comma - start));
+    start = comma + 1;
+  }
+  if (!parts.empty() && !parts[0].empty()) spec.kind = parts[0];
+  if (parts.size() > 1) spec.durationSec = std::max(1.2, std::min(14.5, std::atof(parts[1].c_str())));
+  if (parts.size() > 2) spec.outPlaybackRate = std::max(0.88, std::min(1.12, std::atof(parts[2].c_str())));
+  if (parts.size() > 3) spec.bassSwapProgress = std::max(0.25, std::min(0.75, std::atof(parts[3].c_str())));
+  if (parts.size() > 4) spec.loudnessRatio = std::max(0.5, std::min(2.0, std::atof(parts[4].c_str())));
+  if (parts.size() > 5) spec.vocalClash = std::max(0.0, std::min(1.0, std::atof(parts[5].c_str())));
+  if (parts.size() > 6) spec.vocalDuck = (parts[6] == "1" || parts[6] == "true");
+  return spec;
+}
+
+FourStemHandover ComputeFourStemHandover(const FourStemPlanSpec& plan, float progress) {
+  float p = Clamp01(progress);
+  float r = static_cast<float>(std::max(0.5, std::min(2.0, plan.loudnessRatio)));
+  float outGain = 1.0f + (std::min(r, 1.0f) - 1.0f) * p;
+  float rPrime = std::max(r, 1.0f);
+  float inGain = (1.0f / rPrime) + (1.0f - 1.0f / rPrime) * p;
+  float swap = static_cast<float>(std::max(0.25, std::min(0.75, plan.bassSwapProgress)));
+  bool highVocalClash = plan.vocalClash >= 0.24 || plan.vocalDuck;
+
+  float outVoc = 0.0f, inVoc = 0.0f;
+  float outBass = 0.0f, inBass = 0.0f;
+  float outDrums = 0.0f, inDrums = 0.0f;
+  float outOther = std::cos(p * static_cast<float>(kPi * 0.5));
+  float inOther = std::sin(p * static_cast<float>(kPi * 0.5));
+
+  if (plan.kind == "beatmatch") {
+    outVoc = 1.0f - SmoothCos(0.0f, highVocalClash ? 0.28f : 0.38f, p);
+    inVoc = SmoothCos(highVocalClash ? 0.36f : 0.30f, highVocalClash ? 0.64f : 0.58f, p);
+    outBass = 1.0f - SmoothCos(swap - 0.10f, swap + 0.08f, p);
+    inBass = SmoothCos(swap - 0.08f, swap + 0.10f, p);
+    outDrums = 1.0f - SmoothCos(swap - 0.08f, std::min(0.92f, swap + 0.28f), p);
+    inDrums = SmoothCos(std::max(0.12f, swap - 0.26f), swap + 0.10f, p);
+  } else if (plan.kind == "bridge") {
+    outVoc = 1.0f - SmoothCos(0.0f, highVocalClash ? 0.24f : 0.32f, p);
+    inVoc = SmoothCos(std::max(0.34f, swap - 0.04f), std::min(0.76f, swap + 0.26f), p);
+    outDrums = 1.0f - SmoothCos(swap - 0.06f, swap + 0.04f, p);
+    inDrums = SmoothCos(swap - 0.04f, swap + 0.06f, p);
+    outBass = 1.0f - SmoothCos(swap - 0.08f, swap + 0.04f, p);
+    inBass = SmoothCos(swap - 0.04f, swap + 0.08f, p);
+  } else {
+    outVoc = 1.0f - SmoothCos(0.04f, highVocalClash ? 0.42f : 0.56f, p);
+    inVoc = SmoothCos(highVocalClash ? 0.42f : 0.34f, 0.82f, p);
+    outBass = 1.0f - SmoothCos(0.28f, 0.64f, p);
+    inBass = SmoothCos(0.36f, 0.72f, p);
+    outDrums = outOther;
+    inDrums = inOther;
+  }
+
+  return {
+    { outGain * outDrums, outGain * outBass, outGain * outVoc, outGain * outOther },
+    { inGain * inDrums, inGain * inBass, inGain * inVoc, inGain * inOther }
+  };
+}
+
+float MedianSmall(float* buf, int len) {
+  for (int i = 1; i < len; i++) {
+    float v = buf[i];
+    int k = i - 1;
+    while (k >= 0 && buf[k] > v) {
+      buf[k + 1] = buf[k];
+      k--;
+    }
+    buf[k + 1] = v;
+  }
+  return buf[len >> 1];
+}
+
+struct FourStemAudio {
+  std::vector<float> drumsL, drumsR;
+  std::vector<float> bassL, bassR;
+  std::vector<float> vocalsL, vocalsR;
+  std::vector<float> otherL, otherR;
+};
+
+void SeparateFourStemsDspCpp(
+    const float* left,
+    const float* right,
+    int total,
+    const float* preVocL,
+    const float* preVocR,
+    FourStemAudio& out) {
+  constexpr int kFft = FftTables::kSub; // 2048
+  constexpr int kHop4 = 512;
+  constexpr int kBins = kFft / 2 + 1;   // 1025
+  constexpr int kHalf = kFft / 2;
+  const auto& tables = GetTables();
+
+  out.drumsL.assign(total, 0.0f);
+  out.drumsR.assign(total, 0.0f);
+  out.bassL.assign(total, 0.0f);
+  out.bassR.assign(total, 0.0f);
+  out.vocalsL.assign(total, 0.0f);
+  out.vocalsR.assign(total, 0.0f);
+  out.otherL.assign(total, 0.0f);
+  out.otherR.assign(total, 0.0f);
+  if (total <= 0) return;
+
+  bool usePreVocals = (preVocL != nullptr && preVocR != nullptr);
+  std::vector<float> srcL(total), srcR(total);
+  if (usePreVocals) {
+    for (int i = 0; i < total; i++) {
+      out.vocalsL[i] = preVocL[i];
+      out.vocalsR[i] = preVocR[i];
+      srcL[i] = left[i] - preVocL[i];
+      srcR[i] = right[i] - preVocR[i];
+    }
+  } else {
+    std::memcpy(srcL.data(), left, total * sizeof(float));
+    std::memcpy(srcR.data(), right, total * sizeof(float));
+  }
+
+  const int pad = kHalf;
+  const int paddedLen = total + 2 * pad;
+  const int numFrames = std::max(1, (paddedLen - kFft) / kHop4 + 1);
+  const size_t totalBins = static_cast<size_t>(numFrames) * kBins;
+
+  std::vector<float> lReAll(totalBins), lImAll(totalBins);
+  std::vector<float> rReAll(totalBins), rImAll(totalBins);
+  std::vector<float> magAll(totalBins);
+  std::vector<float> re(kFft), im(kFft);
+
+  auto readSample = [&](const std::vector<float>& arr, int pos) -> float {
+    int idx = pos - pad;
+    return (idx >= 0 && idx < total) ? arr[idx] : 0.0f;
+  };
+
+  for (int t = 0; t < numFrames; t++) {
+    int origin = t * kHop4;
+    size_t base = static_cast<size_t>(t) * kBins;
+    for (int i = 0; i < kFft; i++) {
+      re[i] = readSample(srcL, origin + i) * tables.hann2048[i];
+      im[i] = 0.0f;
+    }
+    Fft2048(re.data(), im.data(), false);
+    for (int b = 0; b < kBins; b++) {
+      lReAll[base + b] = re[b];
+      lImAll[base + b] = im[b];
+    }
+    for (int i = 0; i < kFft; i++) {
+      re[i] = readSample(srcR, origin + i) * tables.hann2048[i];
+      im[i] = 0.0f;
+    }
+    Fft2048(re.data(), im.data(), false);
+    for (int b = 0; b < kBins; b++) {
+      float rRe = re[b];
+      float rIm = im[b];
+      rReAll[base + b] = rRe;
+      rImAll[base + b] = rIm;
+      float lRe = lReAll[base + b];
+      float lIm = lImAll[base + b];
+      magAll[base + b] = std::sqrt(lRe * lRe + lIm * lIm + rRe * rRe + rIm * rIm);
+    }
+  }
+
+  std::vector<float> bassW(kBins), drumW(kBins), vocW(kBins);
+  const float binHz = static_cast<float>(kSampleRate) / static_cast<float>(kFft);
+  for (int b = 0; b < kBins; b++) {
+    float hz = b * binHz;
+    bassW[b] = 1.0f - SmoothCos(150.0f, 230.0f, hz);
+    drumW[b] = SmoothCos(30.0f, 50.0f, hz) * (1.0f - SmoothCos(14000.0f, 17500.0f, hz));
+    vocW[b] = SmoothCos(220.0f, 320.0f, hz) * (1.0f - SmoothCos(3400.0f, 4800.0f, hz));
+  }
+
+  std::vector<float> accDrumsL(paddedLen, 0.0f), accDrumsR(paddedLen, 0.0f);
+  std::vector<float> accBassL(paddedLen, 0.0f), accBassR(paddedLen, 0.0f);
+  std::vector<float> accVoc(usePreVocals ? 0 : paddedLen, 0.0f);
+  std::vector<float> norm(paddedLen, 0.0f);
+
+  std::vector<float> dReL(kBins), dImL(kBins), dReR(kBins), dImR(kBins);
+  std::vector<float> bReL(kBins), bImL(kBins), bReR(kBins), bImR(kBins);
+  std::vector<float> vRe(usePreVocals ? 0 : kBins), vIm(usePreVocals ? 0 : kBins);
+  float winBuf[9];
+
+  auto synthAndAdd = [&](const std::vector<float>& specRe, const std::vector<float>& specIm,
+                         std::vector<float>& acc, int origin) {
+    re[0] = specRe[0];
+    im[0] = 0.0f;
+    re[kHalf] = specRe[kHalf];
+    im[kHalf] = 0.0f;
+    for (int b = 1; b < kHalf; b++) {
+      float sr = specRe[b];
+      float si = specIm[b];
+      re[b] = sr;
+      im[b] = si;
+      re[kFft - b] = sr;
+      im[kFft - b] = -si;
+    }
+    Fft2048(re.data(), im.data(), true);
+    for (int i = 0; i < kFft; i++) {
+      int pos = origin + i;
+      if (pos < paddedLen) acc[pos] += re[i] * tables.hann2048[i];
+    }
+  };
+
+  for (int t = 0; t < numFrames; t++) {
+    size_t base = static_cast<size_t>(t) * kBins;
+    int origin = t * kHop4;
+    for (int i = 0; i < kFft; i++) {
+      int pos = origin + i;
+      if (pos < paddedLen) norm[pos] += tables.hann2048[i] * tables.hann2048[i];
+    }
+    for (int b = 0; b < kBins; b++) {
+      int tCount = 0;
+      for (int dt = -4; dt <= 4; dt++) {
+        int ti = t + dt;
+        if (ti >= 0 && ti < numFrames) winBuf[tCount++] = magAll[static_cast<size_t>(ti) * kBins + b];
+      }
+      float harm = MedianSmall(winBuf, tCount);
+      int fCount = 0;
+      for (int df = -4; df <= 4; df++) {
+        int fi = b + df;
+        if (fi >= 0 && fi < kBins) winBuf[fCount++] = magAll[base + fi];
+      }
+      float perc = MedianSmall(winBuf, fCount);
+      float h2 = harm * harm;
+      float p2 = perc * perc;
+      float mPerc = p2 / (h2 + p2 + 1e-12f);
+      float mHarm = 1.0f - mPerc;
+
+      float lRe = lReAll[base + b], lIm = lImAll[base + b];
+      float rRe = rReAll[base + b], rIm = rImAll[base + b];
+
+      if (!usePreVocals) {
+        float midRe = 0.5f * (lRe + rRe);
+        float midIm = 0.5f * (lIm + rIm);
+        float sideRe = 0.5f * (lRe - rRe);
+        float sideIm = 0.5f * (lIm - rIm);
+        float midPow = midRe * midRe + midIm * midIm;
+        float sidePow = sideRe * sideRe + sideIm * sideIm;
+        float centerMask = Clamp01((midPow - 0.35f * sidePow) / (midPow + sidePow + 1e-12f));
+        float wVoc = mHarm * vocW[b] * centerMask;
+        float vr = midRe * wVoc;
+        float vi = midIm * wVoc;
+        vRe[b] = vr;
+        vIm[b] = vi;
+        lRe -= vr;
+        lIm -= vi;
+        rRe -= vr;
+        rIm -= vi;
+      }
+
+      float wB = mHarm * bassW[b];
+      float wD = mPerc * drumW[b];
+      bReL[b] = lRe * wB; bImL[b] = lIm * wB;
+      bReR[b] = rRe * wB; bImR[b] = rIm * wB;
+      dReL[b] = lRe * wD; dImL[b] = lIm * wD;
+      dReR[b] = rRe * wD; dImR[b] = rIm * wD;
+    }
+
+    synthAndAdd(dReL, dImL, accDrumsL, origin);
+    synthAndAdd(dReR, dImR, accDrumsR, origin);
+    synthAndAdd(bReL, bImL, accBassL, origin);
+    synthAndAdd(bReR, bImR, accBassR, origin);
+    if (!usePreVocals) synthAndAdd(vRe, vIm, accVoc, origin);
+  }
+
+  for (int i = 0; i < total; i++) {
+    float d = norm[i + pad];
+    float inv = d > 1e-8f ? 1.0f / d : 0.0f;
+    float dl = accDrumsL[i + pad] * inv;
+    float dr = accDrumsR[i + pad] * inv;
+    float bl = accBassL[i + pad] * inv;
+    float br = accBassR[i + pad] * inv;
+    out.drumsL[i] = dl;
+    out.drumsR[i] = dr;
+    out.bassL[i] = bl;
+    out.bassR[i] = br;
+    if (!usePreVocals) {
+      float v = accVoc[i + pad] * inv;
+      out.vocalsL[i] = v;
+      out.vocalsR[i] = v;
+    }
+    out.otherL[i] = left[i] - out.vocalsL[i] - dl - bl;
+    out.otherR[i] = right[i] - out.vocalsR[i] - dr - br;
+  }
+}
+
+void WsolaTimeStretchStereoCpp(
+    const std::vector<float>& inL,
+    const std::vector<float>& inR,
+    double rate,
+    std::vector<float>& outL,
+    std::vector<float>& outR) {
+  int srcLen = static_cast<int>(std::min(inL.size(), inR.size()));
+  if (srcLen <= 0 || std::abs(rate - 1.0) <= 0.002) {
+    outL.assign(inL.begin(), inL.begin() + srcLen);
+    outR.assign(inR.begin(), inR.begin() + srcLen);
+    return;
+  }
+  double clamped = std::max(0.85, std::min(1.18, rate));
+  int outLen = std::max(1, static_cast<int>(std::lround(srcLen / clamped)));
+  int winSize = std::max(256, static_cast<int>(std::lround(kSampleRate * 0.028)) & ~1);
+  int synHop = winSize >> 1;
+  int searchRadius = std::max(32, static_cast<int>(std::lround(kSampleRate * 0.007)));
+
+  std::vector<float> win(winSize);
+  for (int i = 0; i < winSize; i++) {
+    win[i] = static_cast<float>(0.5 - 0.5 * std::cos((2.0 * kPi * i) / (winSize - 1)));
+  }
+
+  outL.assign(outLen, 0.0f);
+  outR.assign(outLen, 0.0f);
+  std::vector<float> norm(outLen, 0.0f);
+  std::vector<float> mono(srcLen);
+  for (int i = 0; i < srcLen; i++) mono[i] = 0.5f * (inL[i] + inR[i]);
+
+  int prevNaturalEnd = 0;
+  for (int outPos = 0; outPos < outLen; outPos += synHop) {
+    int targetIn = static_cast<int>(std::lround(outPos * clamped));
+    int bestIn = std::max(0, std::min(srcLen - winSize, targetIn));
+    if (outPos > 0 && prevNaturalEnd + synHop < srcLen && srcLen >= winSize) {
+      int minCand = std::max(0, targetIn - searchRadius);
+      int maxCand = std::min(srcLen - winSize, targetIn + searchRadius);
+      float bestScore = -1e30f;
+      for (int cand = minCand; cand <= maxCand; cand += 2) {
+        float dot = 0.0f, eA = 1e-9f, eB = 1e-9f;
+        for (int k = 0; k < synHop; k += 2) {
+          int refIdx = prevNaturalEnd + k;
+          if (refIdx >= srcLen) break;
+          float a = mono[refIdx];
+          float b = mono[cand + k];
+          dot += a * b;
+          eA += a * a;
+          eB += b * b;
+        }
+        float score = dot / std::sqrt(eA * eB);
+        if (score > bestScore) {
+          bestScore = score;
+          bestIn = cand;
+        }
+      }
+    }
+    prevNaturalEnd = std::min(srcLen - 1, bestIn + synHop);
+    int copy = std::min(winSize, std::min(outLen - outPos, srcLen - bestIn));
+    for (int k = 0; k < copy; k++) {
+      float w = win[k];
+      outL[outPos + k] += inL[bestIn + k] * w;
+      outR[outPos + k] += inR[bestIn + k] * w;
+      norm[outPos + k] += w;
+    }
+  }
+  for (int i = 0; i < outLen; i++) {
+    if (norm[i] > 1e-6f) {
+      outL[i] /= norm[i];
+      outR[i] /= norm[i];
+    }
+  }
+}
+
 #ifdef HAS_ONNXRUNTIME
 std::mutex gOrtMutex;
 void* gOrtHandle = nullptr;
@@ -462,6 +868,236 @@ void CompleteStemJob(napi_env env, napi_status status, void* data) {
 }
 #endif
 
+#ifdef HAS_ONNXRUNTIME
+bool RunMdxVocals(
+    const std::string& modelPath,
+    const std::vector<float>& origL,
+    const std::vector<float>& origR,
+    std::vector<float>& vocL,
+    std::vector<float>& vocR,
+    long long& inferMs) {
+  int frames = static_cast<int>(std::min(origL.size(), origR.size()));
+  if (frames < kSampleRate || modelPath.empty()) return false;
+  vocL.assign(frames, 0.0f);
+  vocR.assign(frames, 0.0f);
+  std::vector<float> wAcc(frames, 0.0f);
+  std::vector<float> spec(4 * kDimF * kDimT);
+  std::vector<float> re(kNFft), im(kNFft), scratch(6 * FftTables::kSub);
+  std::vector<float> chunkVocL, chunkVocR;
+  const std::vector<int64_t> shape = {1, 4, kDimF, kDimT};
+  const char* inNames[] = {"input"};
+  const char* outNames[] = {"output"};
+
+  std::lock_guard<std::mutex> lock(gOrtMutex);
+  if (!EnsureOrtApiLocked()) return false;
+  if (!gOrtSession || gLoadedModelPath != modelPath) {
+    if (!gOrtEnv) gOrtEnv = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "youtiao-stem");
+    Ort::SessionOptions opts;
+    opts.SetIntraOpNumThreads(4);
+    opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    gOrtSession = std::make_unique<Ort::Session>(*gOrtEnv, modelPath.c_str(), opts);
+    gLoadedModelPath = modelPath;
+  }
+  auto mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+  const int step = kChunkSize - kChunkOverlap;
+  for (int offset = 0; offset < frames; offset += step) {
+    int len = std::min(kChunkSize, frames - offset);
+    MdxStftChunk(origL.data() + offset, origR.data() + offset, len, spec, re, im, scratch);
+    auto ti0 = std::chrono::steady_clock::now();
+    auto inTensor = Ort::Value::CreateTensor<float>(mem, spec.data(), spec.size(), shape.data(), shape.size());
+    auto outs = gOrtSession->Run(Ort::RunOptions{nullptr}, inNames, &inTensor, 1, outNames, 1);
+    auto ti1 = std::chrono::steady_clock::now();
+    inferMs += std::chrono::duration_cast<std::chrono::milliseconds>(ti1 - ti0).count();
+    const float* outSpec = outs[0].GetTensorData<float>();
+    MdxIstftChunk(outSpec, chunkVocL, chunkVocR, re, im, scratch);
+
+    bool hasLeft = offset > 0;
+    bool hasRight = offset + kChunkSize < frames;
+    for (int i = 0; i < len; i++) {
+      float w = 1.0f;
+      if (hasLeft && i < kChunkOverlap) {
+        w = 0.5f * (1.0f - std::cos(static_cast<float>(kPi) * i / kChunkOverlap));
+      } else if (hasRight && i >= len - kChunkOverlap) {
+        int r = len - 1 - i;
+        w = 0.5f * (1.0f - std::cos(static_cast<float>(kPi) * r / kChunkOverlap));
+      }
+      vocL[offset + i] += chunkVocL[i] * w;
+      vocR[offset + i] += chunkVocR[i] * w;
+      wAcc[offset + i] += w;
+    }
+    if (offset + kChunkSize >= frames) break;
+  }
+  for (int i = 0; i < frames; i++) {
+    float invW = wAcc[i] > 1e-8f ? 1.0f / wAcc[i] : 1.0f;
+    vocL[i] *= invW;
+    vocR[i] *= invW;
+  }
+  return true;
+}
+#endif
+
+struct FourStemBridgeJob {
+  napi_async_work work = nullptr;
+  napi_deferred deferred = nullptr;
+  std::string modelPath;
+  std::string planSpec;
+  std::string outWavPath;
+  double tailSec = 0.5;
+  std::vector<int16_t> outPcmIn;
+  std::vector<int16_t> inPcmIn;
+  std::string resultJson;
+  std::string error;
+};
+
+void ExecuteFourStemBridgeJob(napi_env, void* data) {
+  auto* job = static_cast<FourStemBridgeJob*>(data);
+  try {
+    auto tStart = std::chrono::steady_clock::now();
+    int outFramesRaw = static_cast<int>(job->outPcmIn.size() / 2);
+    int inFramesRaw = static_cast<int>(job->inPcmIn.size() / 2);
+    if (outFramesRaw < kSampleRate / 2 || inFramesRaw < kSampleRate / 2) {
+      job->error = "Audio segment too short for 4-stem bridge";
+      return;
+    }
+
+    FourStemPlanSpec plan = ParsePlanSpec(job->planSpec);
+    constexpr float inv32768 = 1.0f / 32768.0f;
+    std::vector<float> outL(outFramesRaw), outR(outFramesRaw);
+    for (int i = 0; i < outFramesRaw; i++) {
+      outL[i] = job->outPcmIn[i * 2] * inv32768;
+      outR[i] = job->outPcmIn[i * 2 + 1] * inv32768;
+    }
+    std::vector<float> inL(inFramesRaw), inR(inFramesRaw);
+    for (int i = 0; i < inFramesRaw; i++) {
+      inL[i] = job->inPcmIn[i * 2] * inv32768;
+      inR[i] = job->inPcmIn[i * 2 + 1] * inv32768;
+    }
+
+    std::vector<float> outStretchedL, outStretchedR;
+    WsolaTimeStretchStereoCpp(outL, outR, plan.outPlaybackRate, outStretchedL, outStretchedR);
+
+    int wantedMix = std::max(1, static_cast<int>(std::lround(plan.durationSec * kSampleRate)));
+    int mixFrames = std::min(wantedMix, std::min(static_cast<int>(outStretchedL.size()), inFramesRaw));
+    if (mixFrames < kSampleRate / 2) {
+      job->error = "Insufficient overlap frames for 4-stem bridge";
+      return;
+    }
+    outStretchedL.resize(mixFrames);
+    outStretchedR.resize(mixFrames);
+
+    bool aiUsed = false;
+    long long inferMs = 0;
+    std::vector<float> outPreVocL, outPreVocR, inPreVocL, inPreVocR;
+#ifdef HAS_ONNXRUNTIME
+    if (!job->modelPath.empty()) {
+      try {
+        aiUsed = RunMdxVocals(job->modelPath, outStretchedL, outStretchedR, outPreVocL, outPreVocR, inferMs);
+        if (aiUsed && mixFrames <= kSampleRate * 10) {
+          std::vector<float> inMixL(inL.begin(), inL.begin() + mixFrames);
+          std::vector<float> inMixR(inR.begin(), inR.begin() + mixFrames);
+          RunMdxVocals(job->modelPath, inMixL, inMixR, inPreVocL, inPreVocR, inferMs);
+        }
+      } catch (...) {
+        aiUsed = false;
+        outPreVocL.clear();
+        outPreVocR.clear();
+        inPreVocL.clear();
+        inPreVocR.clear();
+      }
+    }
+#endif
+
+    FourStemAudio outStems, inStems;
+    SeparateFourStemsDspCpp(
+        outStretchedL.data(),
+        outStretchedR.data(),
+        mixFrames,
+        (aiUsed && static_cast<int>(outPreVocL.size()) == mixFrames) ? outPreVocL.data() : nullptr,
+        (aiUsed && static_cast<int>(outPreVocR.size()) == mixFrames) ? outPreVocR.data() : nullptr,
+        outStems);
+    SeparateFourStemsDspCpp(
+        inL.data(),
+        inR.data(),
+        mixFrames,
+        (aiUsed && static_cast<int>(inPreVocL.size()) == mixFrames) ? inPreVocL.data() : nullptr,
+        (aiUsed && static_cast<int>(inPreVocR.size()) == mixFrames) ? inPreVocR.data() : nullptr,
+        inStems);
+
+    int extraTail = std::max(0, std::min(static_cast<int>(std::lround(job->tailSec * kSampleRate)), inFramesRaw - mixFrames));
+    int totalFrames = mixFrames + extraTail;
+    std::vector<int16_t> pcmOut(totalFrames * 2);
+    float denom = static_cast<float>(std::max(1, mixFrames - 1));
+
+    for (int i = 0; i < mixFrames; i++) {
+      float p = static_cast<float>(i) / denom;
+      FourStemHandover g = ComputeFourStemHandover(plan, p);
+      float mixL =
+          outStems.drumsL[i] * g.out.drums +
+          outStems.bassL[i] * g.out.bass +
+          outStems.vocalsL[i] * g.out.vocals +
+          outStems.otherL[i] * g.out.other +
+          inStems.drumsL[i] * g.in.drums +
+          inStems.bassL[i] * g.in.bass +
+          inStems.vocalsL[i] * g.in.vocals +
+          inStems.otherL[i] * g.in.other;
+      float mixR =
+          outStems.drumsR[i] * g.out.drums +
+          outStems.bassR[i] * g.out.bass +
+          outStems.vocalsR[i] * g.out.vocals +
+          outStems.otherR[i] * g.out.other +
+          inStems.drumsR[i] * g.in.drums +
+          inStems.bassR[i] * g.in.bass +
+          inStems.vocalsR[i] * g.in.vocals +
+          inStems.otherR[i] * g.in.other;
+      float sl = SoftLimit(mixL);
+      float sr = SoftLimit(mixR);
+      pcmOut[i * 2] = static_cast<int16_t>(sl < 0.0f ? std::lround(sl * 32768.0f) : std::lround(sl * 32767.0f));
+      pcmOut[i * 2 + 1] = static_cast<int16_t>(sr < 0.0f ? std::lround(sr * 32768.0f) : std::lround(sr * 32767.0f));
+    }
+
+    for (int i = 0; i < extraTail; i++) {
+      float sl = SoftLimit(inL[mixFrames + i]);
+      float sr = SoftLimit(inR[mixFrames + i]);
+      int idx = (mixFrames + i) * 2;
+      pcmOut[idx] = static_cast<int16_t>(sl < 0.0f ? std::lround(sl * 32768.0f) : std::lround(sl * 32767.0f));
+      pcmOut[idx + 1] = static_cast<int16_t>(sr < 0.0f ? std::lround(sr * 32768.0f) : std::lround(sr * 32767.0f));
+    }
+
+    if (!WriteStereoWav(job->outWavPath, pcmOut, totalFrames)) {
+      job->error = "Failed to write 4-stem bridge WAV";
+      return;
+    }
+
+    auto tEnd = std::chrono::steady_clock::now();
+    long long totalMs = std::chrono::duration_cast<std::chrono::milliseconds>(tEnd - tStart).count();
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+                  "{\"ok\":true,\"ai\":%s,\"inferMs\":%lld,\"totalMs\":%lld,\"mixFrames\":%d,\"totalFrames\":%d}",
+                  aiUsed ? "true" : "false", inferMs, totalMs, mixFrames, totalFrames);
+    job->resultJson = buf;
+  } catch (const std::exception& e) {
+    job->error = e.what();
+  } catch (...) {
+    job->error = "Unknown native 4-stem bridge error";
+  }
+}
+
+void CompleteFourStemBridgeJob(napi_env env, napi_status status, void* data) {
+  auto* job = static_cast<FourStemBridgeJob*>(data);
+  if (status != napi_ok || !job->error.empty()) {
+    napi_value msg;
+    std::string err = job->error.empty() ? "4-stem bridge job failed" : job->error;
+    napi_create_string_utf8(env, err.c_str(), err.size(), &msg);
+    napi_reject_deferred(env, job->deferred, msg);
+  } else {
+    napi_value res;
+    napi_create_string_utf8(env, job->resultJson.c_str(), job->resultJson.size(), &res);
+    napi_resolve_deferred(env, job->deferred, res);
+  }
+  napi_delete_async_work(env, job->work);
+  delete job;
+}
+
 std::string ReadStringArg(napi_env env, napi_value val) {
   size_t len = 0;
   if (napi_get_value_string_utf8(env, val, nullptr, 0, &len) != napi_ok) return "";
@@ -533,4 +1169,57 @@ napi_value SeparateStemWav(napi_env env, napi_callback_info info) {
   napi_queue_async_work(env, job->work);
   return promise;
 #endif
+}
+
+napi_value RenderFourStemBridgeWav(napi_env env, napi_callback_info info) {
+  napi_deferred deferred = nullptr;
+  napi_value promise = nullptr;
+  napi_create_promise(env, &deferred, &promise);
+
+  size_t argc = 6;
+  napi_value args[6];
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc < 6) {
+    napi_value msg;
+    const char* err = "Expected (modelPath, outPcmBuf, inPcmBuf, planSpec, tailSec, outWavPath)";
+    napi_create_string_utf8(env, err, std::strlen(err), &msg);
+    napi_reject_deferred(env, deferred, msg);
+    return promise;
+  }
+
+  void* outRaw = nullptr;
+  size_t outLen = 0;
+  void* inRaw = nullptr;
+  size_t inLen = 0;
+  if (napi_get_arraybuffer_info(env, args[1], &outRaw, &outLen) != napi_ok || !outRaw || outLen < 4 ||
+      napi_get_arraybuffer_info(env, args[2], &inRaw, &inLen) != napi_ok || !inRaw || inLen < 4) {
+    napi_value msg;
+    const char* err = "Invalid stereo PCM ArrayBuffer";
+    napi_create_string_utf8(env, err, std::strlen(err), &msg);
+    napi_reject_deferred(env, deferred, msg);
+    return promise;
+  }
+
+  double tailSec = 0.5;
+  napi_get_value_double(env, args[4], &tailSec);
+  if (!std::isfinite(tailSec) || tailSec < 0.1 || tailSec > 1.0) tailSec = 0.5;
+
+  auto* job = new FourStemBridgeJob();
+  job->deferred = deferred;
+  job->modelPath = ReadStringArg(env, args[0]);
+  job->planSpec = ReadStringArg(env, args[3]);
+  job->tailSec = tailSec;
+  job->outWavPath = ReadStringArg(env, args[5]);
+
+  size_t outSamples = (outLen / 4) * 2;
+  size_t inSamples = (inLen / 4) * 2;
+  job->outPcmIn.resize(outSamples);
+  job->inPcmIn.resize(inSamples);
+  std::memcpy(job->outPcmIn.data(), outRaw, outSamples * sizeof(int16_t));
+  std::memcpy(job->inPcmIn.data(), inRaw, inSamples * sizeof(int16_t));
+
+  napi_value workName;
+  napi_create_string_utf8(env, "YoutiaoFourStemBridge", NAPI_AUTO_LENGTH, &workName);
+  napi_create_async_work(env, nullptr, workName, ExecuteFourStemBridgeJob, CompleteFourStemBridgeJob, job, &job->work);
+  napi_queue_async_work(env, job->work);
+  return promise;
 }
