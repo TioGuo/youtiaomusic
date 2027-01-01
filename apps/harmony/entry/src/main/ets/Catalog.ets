@@ -3,6 +3,34 @@ import { http } from '@kit.NetworkKit'
 export type AudioQuality = 'standard' | 'exhigh' | 'lossless' | 'hires'
 export type LyricSourcePref = 'auto' | 'netease'
 export type SearchKind = 'tracks' | 'artists' | 'playlists'
+export type PersonalFmMode = 'DEFAULT' | 'FAMILIAR' | 'EXPLORE' | 'SCENE_RCMD'
+export type PersonalFmSubMode = 'FOCUS' | 'EXERCISE' | 'NIGHT_EMO'
+
+export interface FmChannelOption {
+  id: string
+  label: string
+  description: string
+  mode: PersonalFmMode
+  subMode?: PersonalFmSubMode
+}
+
+export const FM_CHANNELS: FmChannelOption[] = [
+  { id: 'default', label: '默认推荐', description: '日常随心漫游', mode: 'DEFAULT' },
+  { id: 'familiar', label: '熟悉', description: '常听的红心口味', mode: 'FAMILIAR' },
+  { id: 'explore', label: '探索', description: '发现新歌与小众好曲', mode: 'EXPLORE' },
+  { id: 'focus', label: '专注', description: '学习与工作背景音', mode: 'SCENE_RCMD', subMode: 'FOCUS' },
+  { id: 'exercise', label: '运动', description: '高能量节奏驱动', mode: 'SCENE_RCMD', subMode: 'EXERCISE' },
+  { id: 'night', label: '深夜', description: '夜间氛围与情绪电台', mode: 'SCENE_RCMD', subMode: 'NIGHT_EMO' }
+]
+
+export function findFmChannel(id?: string): FmChannelOption {
+  if (id) {
+    for (let i = 0; i < FM_CHANNELS.length; i++) {
+      if (FM_CHANNELS[i].id === id) return FM_CHANNELS[i]
+    }
+  }
+  return FM_CHANNELS[0]
+}
 
 export interface QualityOption {
   key: AudioQuality
@@ -361,6 +389,11 @@ interface HeartbeatItem {
 
 interface HeartbeatResponse {
   data?: HeartbeatItem[]
+}
+
+interface PersonalFmResponse {
+  code?: number
+  data?: RawTrack[]
 }
 
 interface ArtistProfileResponse {
@@ -1008,6 +1041,55 @@ export async function fetchHeartbeatTracks(seedSongId: number, likedPlaylistId: 
     }
   }
   return songs
+}
+
+export async function fetchPersonalFm(mode: PersonalFmMode = 'DEFAULT', subMode?: PersonalFmSubMode): Promise<Song[]> {
+  const seen = new Set<number>()
+  const songs: Song[] = []
+  const body = mode === 'SCENE_RCMD' && subMode
+    ? `mode=${encodeURIComponent(mode)}&submode=${encodeURIComponent(subMode)}&limit=6`
+    : `mode=${encodeURIComponent(mode)}&limit=6`
+  for (let attempt = 0; attempt < 2 && songs.length < 3; attempt++) {
+    try {
+      const box = await requestFull(
+        `https://music.163.com/api/v1/radio/get?timestamp=${Date.now()}`,
+        true,
+        12000,
+        http.RequestMethod.POST,
+        body
+      )
+      const parsed = JSON.parse(box.body) as PersonalFmResponse
+      const items = parsed.data ?? []
+      for (let i = 0; i < items.length; i++) {
+        const normalized = normalizeTrack(items[i])
+        if (normalized && !seen.has(normalized.id)) {
+          seen.add(normalized.id)
+          songs.push(normalized)
+        }
+      }
+    } catch {
+      if (songs.length > 0) break
+    }
+  }
+  return songs
+}
+
+export async function trashPersonalFmSong(songId: number): Promise<boolean> {
+  if (!sessionCookie || songId <= 0) return false
+  try {
+    const body = `songId=${songId}&alg=RT&time=25`
+    const box = await requestFull(
+      `https://music.163.com/api/radio/trash/add?timestamp=${Date.now()}`,
+      true,
+      10000,
+      http.RequestMethod.POST,
+      body
+    )
+    const parsed = JSON.parse(box.body) as GenericCodeResponse
+    return parsed.code === 200
+  } catch {
+    return false
+  }
 }
 
 // --- Discovery, Search & Artist APIs ---

@@ -56,10 +56,12 @@ import {
   fetchLikedIds,
   fetchLyrics,
   fetchNewSongs,
+  fetchPersonalFm,
   fetchPlaylistDetail,
   fetchRecommendedPlaylists,
   fetchTopCharts,
   fetchUserPlaylists,
+  findFmChannel,
   formatPlayCount,
   formatSize,
   formatTime,
@@ -84,7 +86,8 @@ import {
   sendSmsCaptcha,
   setCloudLiked,
   setSessionCookie,
-  Song
+  Song,
+  trashPersonalFmSong
 } from '../Catalog'
 import { BackgroundMediaController } from '../BackgroundMedia'
 import { CoverPalette, DEFAULT_PALETTE, extractCoverPalette } from '../CoverTheme'
@@ -170,6 +173,9 @@ struct Index {
   @State private dailySongs: Song[] = []
   @State private userPlaylists: PlaylistSummary[] = []
   @State private heartbeatActive: boolean = false
+  @State private fmActive: boolean = false
+  @State private fmLoading: boolean = false
+  @State private fmChannelId: string = 'default'
 
   // Discovery, playlist & artist detail
   @State private homeLoading: boolean = true
@@ -258,6 +264,8 @@ struct Index {
   private searchId: number = 0
   private playId: number = 0
   private playlistReqId: number = 0
+  private fmReqId: number = 0
+  private fmRefillInFlight: boolean = false
   private artistReqId: number = 0
   private themeReqId: number = 0
   private qrPollTimer: number = -1
@@ -966,15 +974,88 @@ struct Index {
         this.showBanner('暂时无法获取心动推荐列表')
         return
       }
+      this.fmActive = false
       this.heartbeatActive = true
       this.playMode = 'loop'
       this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), 'loop').catch(() => {})
-      this.playFromList(tracks, 0, false, true)
+      this.playFromList(tracks, 0, false, true, false)
       this.publishSyncHostState()
       this.showBanner(`心动模式已开启 · ${tracks.length} 首`)
     } catch {
       this.showBanner('心动模式加载失败')
     }
+  }
+
+  private async startPersonalFm(channelId?: string): Promise<void> {
+    const channel = findFmChannel(channelId ?? this.fmChannelId)
+    this.fmChannelId = channel.id
+    this.store.saveString('fmChannelId', channel.id).catch(() => {})
+    const token = ++this.fmReqId
+    this.fmLoading = true
+    try {
+      const tracks = await fetchPersonalFm(channel.mode, channel.subMode)
+      if (token !== this.fmReqId) return
+      if (tracks.length === 0) {
+        this.showBanner('暂时无法获取私人 FM 推荐，请稍后重试')
+        return
+      }
+      if (this.isSyncClientActive()) {
+        this.playFromList(tracks, 0, false)
+        this.showBanner(`已将私人 FM · ${channel.label} 推送到主设备`)
+        return
+      }
+      this.heartbeatActive = false
+      this.fmActive = true
+      this.playMode = 'sequential'
+      this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), 'sequential').catch(() => {})
+      this.playFromList(tracks, 0, false, false, true)
+      this.publishSyncHostState()
+      this.showBanner(`私人 FM · ${channel.label}`)
+    } catch {
+      if (token === this.fmReqId) this.showBanner('私人 FM 加载失败')
+    } finally {
+      if (token === this.fmReqId) this.fmLoading = false
+    }
+  }
+
+  private ensureFmRefill(activeIndex: number): void {
+    if (!this.fmActive || this.fmRefillInFlight) return
+    if (this.queue.length - 1 - activeIndex > 2) return
+    const channel = findFmChannel(this.fmChannelId)
+    this.fmRefillInFlight = true
+    fetchPersonalFm(channel.mode, channel.subMode).then((fetched: Song[]) => {
+      if (!this.fmActive || this.fmChannelId !== channel.id || fetched.length === 0) return
+      const recentIds = new Set<number>()
+      const start = Math.max(0, this.queue.length - 30)
+      for (let i = start; i < this.queue.length; i++) recentIds.add(this.queue[i].id)
+      const fresh: Song[] = []
+      for (let i = 0; i < fetched.length; i++) {
+        if (!recentIds.has(fetched[i].id)) fresh.push(fetched[i])
+      }
+      const appendList = fresh.length > 0 ? fresh : fetched
+      const nextQueue: Song[] = []
+      for (let i = 0; i < this.queue.length; i++) nextQueue.push(this.queue[i])
+      for (let i = 0; i < appendList.length; i++) nextQueue.push(appendList[i])
+      this.syncQueue(nextQueue)
+      this.publishSyncHostState()
+    }).catch(() => {}).finally(() => {
+      this.fmRefillInFlight = false
+    })
+  }
+
+  private async trashCurrentFmSong(): Promise<void> {
+    if (!this.fmActive || !this.song) return
+    const targetId = this.song.id
+    if (this.account) {
+      trashPersonalFmSong(targetId).catch(() => {})
+    }
+    this.showBanner('已跳过，将减少类似推荐')
+    const next = this.nextIndex(1, true)
+    if (next >= 0) {
+      this.playAt(next)
+      return
+    }
+    await this.startPersonalFm(this.fmChannelId)
   }
 
   // --- Discovery, Playlist & Artist ---
@@ -2685,6 +2766,10 @@ struct Index {
       this.showBanner('心动模式下锁定列表循环')
       return
     }
+    if (this.fmActive) {
+      this.showBanner('私人 FM 模式下锁定顺序漫游')
+      return
+    }
     let nextMode: PlayMode = 'loop'
     if (this.playMode === 'sequential') {
       nextMode = 'loop'
@@ -2757,7 +2842,7 @@ struct Index {
     this.store.saveBool('showRomanization', this.showRomanization).catch(() => {})
   }
 
-  private playFromList(songs: Song[], startIndex: number, shuffleStart: boolean = false, keepHeartbeat: boolean = false): void {
+  private playFromList(songs: Song[], startIndex: number, shuffleStart: boolean = false, keepHeartbeat: boolean = false, keepFm: boolean = false): void {
     if (songs.length === 0) return
     if (this.isSyncClientActive()) {
       const idx = shuffleStart ? Math.floor(Math.random() * songs.length) : Math.max(0, Math.min(songs.length - 1, startIndex))
@@ -2766,11 +2851,12 @@ struct Index {
       return
     }
     if (!keepHeartbeat) this.heartbeatActive = false
+    if (!keepFm) this.fmActive = false
     const copy: Song[] = []
     for (let i = 0; i < songs.length; i++) copy.push(songs[i])
     this.syncQueue(copy)
     if (shuffleStart) {
-      if (!keepHeartbeat) this.playMode = 'shuffle'
+      if (!keepHeartbeat && !keepFm) this.playMode = 'shuffle'
       const randomIdx = Math.floor(Math.random() * copy.length)
       this.playAt(randomIdx)
     } else {
@@ -2781,13 +2867,13 @@ struct Index {
   private nextIndex(step: number, automatic: boolean = false): number {
     const count = this.queue.length
     if (count === 0) return -1
-    if (count === 1) return automatic && this.playMode === 'sequential' ? -1 : 0
-    if (this.playMode === 'shuffle' && !this.heartbeatActive && !this.autoSmartOrder) {
+    if (count === 1) return automatic && (this.playMode === 'sequential' || this.fmActive) ? -1 : 0
+    if (this.playMode === 'shuffle' && !this.heartbeatActive && !this.fmActive && !this.autoSmartOrder) {
       let pick = Math.floor(Math.random() * count)
       if (pick === this.currentIndex) pick = (pick + 1) % count
       return pick
     }
-    if (automatic && this.playMode === 'sequential' && !this.heartbeatActive) {
+    if (automatic && (this.playMode === 'sequential' || this.fmActive) && !this.heartbeatActive) {
       const next = this.currentIndex + step
       return next >= 0 && next < count ? next : -1
     }
@@ -3201,7 +3287,7 @@ struct Index {
       this.showBanner('已播完本首，定时暂停生效')
       return
     }
-    if (this.playMode === 'repeat' && !this.heartbeatActive) {
+    if (this.playMode === 'repeat' && !this.heartbeatActive && !this.fmActive) {
       player.seek(0)
       player.play().catch(() => this.handlePlayFailure(token, song))
       return
@@ -3209,6 +3295,24 @@ struct Index {
     const next = this.nextIndex(1, true)
     if (next >= 0) {
       this.playAt(next)
+    } else if (this.fmActive) {
+      const channel = findFmChannel(this.fmChannelId)
+      fetchPersonalFm(channel.mode, channel.subMode).then((fetched: Song[]) => {
+        if (!this.fmActive || fetched.length === 0) {
+          this.playing = false
+          this.bgMedia.updatePlaybackState(false, this.duration).catch(() => {})
+          return
+        }
+        const nextIdx = this.queue.length
+        const nextQueue: Song[] = []
+        for (let i = 0; i < this.queue.length; i++) nextQueue.push(this.queue[i])
+        for (let i = 0; i < fetched.length; i++) nextQueue.push(fetched[i])
+        this.syncQueue(nextQueue)
+        this.playAt(nextIdx)
+      }).catch(() => {
+        this.playing = false
+        this.bgMedia.updatePlaybackState(false, this.duration).catch(() => {})
+      })
     } else {
       this.playing = false
       this.bgMedia.updatePlaybackState(false, this.duration).catch(() => {})
@@ -3223,7 +3327,10 @@ struct Index {
     const song = this.queue[index]
     this.currentIndex = index
     this.song = song
-    if (this.autoSmartOrder) {
+    if (this.fmActive) {
+      this.ensureFmRefill(index)
+    }
+    if (this.autoSmartOrder && !this.fmActive) {
       this.applyAutoSmartOrder(false)
     }
     this.playing = false
@@ -3443,6 +3550,9 @@ struct Index {
       recognizeText: this.recognizeText,
       dailySongs: this.dailySongs,
       heartbeatActive: this.heartbeatActive,
+      fmActive: this.fmActive,
+      fmLoading: this.fmLoading,
+      fmChannelId: this.fmChannelId,
       homeLoading: this.homeLoading,
       homeError: this.homeError,
       recommendedPlaylists: this.recommendedPlaylists,
@@ -3491,6 +3601,8 @@ struct Index {
       },
       onOpenDaily: () => { this.openDailyPlaylist() },
       onStartHeartbeat: () => { this.startHeartbeatMode() },
+      onSelectFmChannel: (channelId: string) => { this.startPersonalFm(channelId) },
+      onTrashFm: () => { this.trashCurrentFmSong() },
       onReloadHome: () => { this.loadHome() },
       onOpenPlaylist: (pl: PlaylistSummary) => { this.openPlaylist(pl) },
       onOpenArtist: (id: number, name: string, cover: string) => { this.openArtist(id, name, cover) },

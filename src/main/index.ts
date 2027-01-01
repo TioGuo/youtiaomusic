@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, session as electronSession, Tray, type IpcMainInvokeEvent } from 'electron'
 import { BeatModelStore, MixStreams, stemModelBaseUrl, stemModels, streamSegment } from './mix-assets'
-import { beatModelEvent, channels, PAGE_SIZE, stemModelEvent, syncCommandEvent, syncStatusEvent, type MusicApi, type SearchKind } from '../shared/music'
+import { beatModelEvent, channels, PAGE_SIZE, stemModelEvent, syncCommandEvent, syncStatusEvent, type MusicApi, type PersonalFmMode, type PersonalFmSubMode, type SearchKind, type Track } from '../shared/music'
 import { SyncManager } from './sync-server'
 import { windowChannels } from '../shared/window'
 import { recognizeAudio } from './audio-match'
@@ -248,6 +248,51 @@ const endpoints: MusicApi = {
     })
     if (!tracks.length) throw new Error('暂时无法生成心动歌单，请稍后重试。')
     return cache.remember(tracks)
+  },
+  async personalFmTracks(mode = 'DEFAULT', subMode) {
+    const validModes = new Set<PersonalFmMode>(['DEFAULT', 'FAMILIAR', 'EXPLORE', 'SCENE_RCMD'])
+    const validSubModes = new Set<PersonalFmSubMode>(['FOCUS', 'EXERCISE', 'NIGHT_EMO'])
+    const safeMode: PersonalFmMode = typeof mode === 'string' && validModes.has(mode as PersonalFmMode)
+      ? mode as PersonalFmMode
+      : 'DEFAULT'
+    const safeSubMode: PersonalFmSubMode | undefined = safeMode === 'SCENE_RCMD'
+      ? (typeof subMode === 'string' && validSubModes.has(subMode as PersonalFmSubMode) ? subMode as PersonalFmSubMode : 'FOCUS')
+      : undefined
+    const auth = currentCookie()
+    const cache = catalogFor(currentAccount())
+    const seen = new Set<string>()
+    const collected: Track[] = []
+
+    const fetchBatch = async (endpoint: 'personal_fm_mode' | 'personal_fm') => {
+      const query: Record<string, unknown> = endpoint === 'personal_fm_mode'
+        ? { mode: safeMode, ...(safeSubMode ? { submode: safeSubMode } : {}), limit: 6 }
+        : {}
+      const response = await callNetease(endpoint, query, auth)
+      const body = bodyOf(response, '暂时无法获取私人 FM 推荐，请稍后重试。')
+      for (const item of list(body.data)) {
+        const entry = record(item)
+        const track = trackOf(entry.songInfo ?? entry)
+        if (!track || seen.has(track.id)) continue
+        seen.add(track.id)
+        collected.push(track)
+      }
+    }
+
+    await fetchBatch('personal_fm_mode')
+    if (collected.length < 3) {
+      await fetchBatch('personal_fm_mode').catch(() => {})
+    }
+    if (!collected.length && safeMode === 'DEFAULT') {
+      await fetchBatch('personal_fm').catch(() => {})
+    }
+    if (!collected.length) throw new Error('暂时无法获取私人 FM 推荐，请稍后重试。')
+    return cache.remember(collected)
+  },
+  async personalFmTrash(id) {
+    const { auth } = requireSession('登录后可使用私人 FM 不喜欢反馈。')
+    const songId = idOf(id)
+    const response = await callNetease('fm_trash', { id: songId, time: 25 }, auth)
+    bodyOf(response, '提交不喜欢反馈失败，请稍后重试。')
   },
   async search(query, kind: SearchKind, offset) {
     if (typeof query !== 'string' || !query.trim() || query.length > 100) throw new Error('请输入有效的搜索词。')

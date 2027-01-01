@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import type { Track } from '../src/shared/music.ts'
+import { findPersonalFmChannel, personalFmChannels, type Track } from '../src/shared/music.ts'
 import {
   activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, clampFadeSeconds, createLatestRequest,
   easeFade, effectivePlaybackMode, emptyQueue, endFadeFactor, extendQueue, lyricWordProgress, moveQueue, parseLyrics,
@@ -104,6 +104,30 @@ test('playback modes handle the end of a list and keep manual next available on 
   assert.equal(effectivePlaybackMode('repeat', true), 'loop')
   assert.equal(effectivePlaybackMode('shuffle', true), 'loop')
   assert.equal(effectivePlaybackMode('sequential', false), 'sequential')
+  assert.equal(effectivePlaybackMode('repeat', false, true), 'sequential')
+  assert.equal(effectivePlaybackMode('shuffle', false, true), 'sequential')
+  assert.equal(effectivePlaybackMode('loop', false, true), 'sequential')
+})
+
+test('personal FM channels resolve modes and scene subModes with default fallback', () => {
+  assert.equal(personalFmChannels.length, 6)
+  assert.equal(findPersonalFmChannel('default').mode, 'DEFAULT')
+  assert.equal(findPersonalFmChannel('familiar').mode, 'FAMILIAR')
+  assert.equal(findPersonalFmChannel('explore').mode, 'EXPLORE')
+  assert.deepEqual(
+    { mode: findPersonalFmChannel('focus').mode, subMode: findPersonalFmChannel('focus').subMode },
+    { mode: 'SCENE_RCMD', subMode: 'FOCUS' },
+  )
+  assert.deepEqual(
+    { mode: findPersonalFmChannel('exercise').mode, subMode: findPersonalFmChannel('exercise').subMode },
+    { mode: 'SCENE_RCMD', subMode: 'EXERCISE' },
+  )
+  assert.deepEqual(
+    { mode: findPersonalFmChannel('night').mode, subMode: findPersonalFmChannel('night').subMode },
+    { mode: 'SCENE_RCMD', subMode: 'NIGHT_EMO' },
+  )
+  assert.equal(findPersonalFmChannel('unknown-scene').id, 'default')
+  assert.equal(findPersonalFmChannel().id, 'default')
 })
 
 test('shuffle start index picks randomly and avoids immediate repeat while non-shuffle starts at zero', () => {

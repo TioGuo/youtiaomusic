@@ -45,8 +45,9 @@ export const playbackModes = {
 
 export type PlaybackMode = keyof typeof playbackModes
 
-export function effectivePlaybackMode(mode: PlaybackMode, heartbeat: boolean): PlaybackMode {
-  // 心动模式沿用服务端推荐序列循环播放，不受单曲循环或随机播放影响。
+export function effectivePlaybackMode(mode: PlaybackMode, heartbeat: boolean, fmActive = false): PlaybackMode {
+  // 心动模式沿用服务端推荐序列循环播放，私人 FM 按流式顺序持续推进。
+  if (fmActive) return 'sequential'
   return heartbeat ? 'loop' : mode
 }
 

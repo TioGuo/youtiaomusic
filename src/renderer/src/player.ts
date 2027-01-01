@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { diagnostics } from '../../shared/diagnostics'
-import type { AudioQuality, Stream, Track } from '../../shared/music'
+import { findPersonalFmChannel, type AudioQuality, type PersonalFmChannel, type Stream, type Track } from '../../shared/music'
 import { useMediaSession, type PlayerStatus } from './media-session'
 import { getMixFeature } from './mix-features'
 import { useStreamPreload } from './stream-preload'
@@ -27,6 +27,7 @@ export function usePlayer(accountId?: string) {
   const [requests] = useState(createLatestRequest)
   const [playlistRequests] = useState(createLatestRequest)
   const [heartbeatRequests] = useState(createLatestRequest)
+  const [fmRequests] = useState(createLatestRequest)
   const [queueError, setQueueError] = useState('')
   const pendingTracks = useRef<string[]>([])
   const [queue, setQueue] = useState(emptyQueue)
@@ -57,9 +58,22 @@ export function usePlayer(accountId?: string) {
   const [heartbeat, setHeartbeat] = useState(false)
   const [heartbeatLoading, setHeartbeatLoading] = useState(false)
   const isHeartbeat = useRef(false)
+  const [fmActive, setFmActive] = useState(false)
+  const [fmLoading, setFmLoading] = useState(false)
+  const [fmChannel, setFmChannel] = useState<PersonalFmChannel>(() => {
+    try {
+      return findPersonalFmChannel(localStorage.getItem('youtiao:fm-channel') ?? undefined)
+    } catch {
+      return findPersonalFmChannel()
+    }
+  })
+  const isFm = useRef(false)
+  const fmChannelRef = useRef(fmChannel)
+  fmChannelRef.current = fmChannel
+  const fmRefillInFlight = useRef(false)
   const shuffle = useRef<number[]>([])
-  const activeMode = effectivePlaybackMode(mode, heartbeat)
-  const order = useMemo(() => queueOrder(queue, !heartbeat && mode === 'shuffle' ? shuffle.current : null), [queue, mode, heartbeat])
+  const activeMode = effectivePlaybackMode(mode, heartbeat, fmActive)
+  const order = useMemo(() => queueOrder(queue, !heartbeat && !fmActive && mode === 'shuffle' ? shuffle.current : null), [queue, mode, heartbeat, fmActive])
   const sections = useMemo(() => queueSections(order, queue.index), [order, queue.index])
 
   const mixEngineRef = useRef<{ current: { position?: number; active?: boolean; cancel: () => void; setVolume: (level: number) => void } | null }>({ current: null })
@@ -92,20 +106,29 @@ export function usePlayer(accountId?: string) {
   const setHeartbeatMode = useCallback((active: boolean) => {
     if (active === isHeartbeat.current) return
     isHeartbeat.current = active
-    if (!active && currentMode.current === 'shuffle') {
+    if (!active && !isFm.current && currentMode.current === 'shuffle') {
       shuffle.current = reconcileShuffle(currentQueue.current, [])
     }
     setHeartbeat(active)
   }, [])
 
+  const setFmMode = useCallback((active: boolean) => {
+    if (active === isFm.current) return
+    isFm.current = active
+    if (!active && !isHeartbeat.current && currentMode.current === 'shuffle') {
+      shuffle.current = reconcileShuffle(currentQueue.current, [])
+    }
+    setFmActive(active)
+  }, [])
+
   function updateQueue(next: Queue) {
-    if (!isHeartbeat.current && currentMode.current === 'shuffle') shuffle.current = reconcileShuffle(next, shuffle.current)
+    if (!isHeartbeat.current && !isFm.current && currentMode.current === 'shuffle') shuffle.current = reconcileShuffle(next, shuffle.current)
     currentQueue.current = next
     setQueue(next)
   }
 
   function applySmartReorder(active: Queue, preserveImmediateNext = false): number {
-    if (isHeartbeat.current || currentMode.current === 'repeat' || active.index < 0) return 0
+    if (isHeartbeat.current || isFm.current || currentMode.current === 'repeat' || active.index < 0) return 0
     const { earlier: prevIndices, upcoming: harmonized, knownCount, changed } = smartReorderUpcoming(
       active,
       ordered(active),
@@ -127,7 +150,7 @@ export function usePlayer(accountId?: string) {
   }
 
   function changeMode(next: PlaybackMode) {
-    if (isHeartbeat.current || next === currentMode.current) return
+    if (isHeartbeat.current || isFm.current || next === currentMode.current) return
     currentMode.current = next
     shuffle.current = next === 'shuffle' ? reconcileShuffle(currentQueue.current, []) : []
     setMode(next)
@@ -137,8 +160,29 @@ export function usePlayer(accountId?: string) {
     }
   }
 
-  const currentEffectiveMode = () => effectivePlaybackMode(currentMode.current, isHeartbeat.current)
-  const ordered = (q: Queue) => queueOrder(q, !isHeartbeat.current && currentMode.current === 'shuffle' ? shuffle.current : null)
+  const currentEffectiveMode = () => effectivePlaybackMode(currentMode.current, isHeartbeat.current, isFm.current)
+  const ordered = (q: Queue) => queueOrder(q, !isHeartbeat.current && !isFm.current && currentMode.current === 'shuffle' ? shuffle.current : null)
+
+  function ensureFmQueue() {
+    if (!isFm.current || fmRefillInFlight.current) return
+    const active = currentQueue.current
+    const remaining = active.entries.length - 1 - active.index
+    if (remaining > 2) return
+    const channel = fmChannelRef.current
+    fmRefillInFlight.current = true
+    void window.music.personalFmTracks(channel.mode, channel.subMode).then(fetched => {
+      if (!isFm.current || fmChannelRef.current.id !== channel.id) return
+      const latest = currentQueue.current
+      const recentIds = new Set(latest.entries.slice(-30).map(e => e.track.id))
+      const fresh = fetched.filter(track => !recentIds.has(track.id))
+      const toAppend = fresh.length ? fresh : fetched
+      if (toAppend.length) updateQueue(extendQueue(latest, toAppend))
+    }).catch(reason => {
+      diagnostics.record('player', 'Personal FM refill failed', reason)
+    }).finally(() => {
+      fmRefillInFlight.current = false
+    })
+  }
 
   function stopWith(message: string) {
     engine.current?.cancel()
@@ -251,6 +295,7 @@ export function usePlayer(accountId?: string) {
     updateQueue(next)
     if (autoSmartOrderRef.current) applySmartReorder(currentQueue.current, false)
     void load(entry.track)
+    if (isFm.current) ensureFmQueue()
   }
 
   function finish() {
@@ -260,7 +305,21 @@ export function usePlayer(accountId?: string) {
     const active = currentQueue.current
     const next = adjacentTrack(active, currentEffectiveMode(), ordered(active), 1, true)
     if (next >= 0) select(next)
-    else {
+    else if (isFm.current) {
+      const channel = fmChannelRef.current
+      void window.music.personalFmTracks(channel.mode, channel.subMode).then(fetched => {
+        if (!isFm.current || !fetched.length) return
+        const latest = currentQueue.current
+        const nextQueue = extendQueue(latest, fetched)
+        const nextIdx = latest.entries.length
+        updateQueue(moveQueue(nextQueue, nextIdx))
+        void load(fetched[0])
+      }).catch(() => {
+        shouldPlay.current = false
+        audio.pause()
+        setStatus('paused')
+      })
+    } else {
       shouldPlay.current = false
       audio.pause()
       setStatus('paused')
@@ -336,10 +395,11 @@ export function usePlayer(accountId?: string) {
       requests.invalidate()
       playlistRequests.invalidate()
       heartbeatRequests.invalidate()
+      fmRequests.invalidate()
       cancelFade()
       audio.pause()
     }
-  }, [animateRamp, applyAudioVolume, audio, cancelFade, fadeEnabledRef, fadeSecondsRef, heartbeatRequests, pendingFadeInMs, playlistRequests, record, requests, tailGain])
+  }, [animateRamp, applyAudioVolume, audio, cancelFade, fadeEnabledRef, fadeSecondsRef, fmRequests, heartbeatRequests, pendingFadeInMs, playlistRequests, record, requests, tailGain])
 
   useEffect(() => {
     heartbeatRequests.invalidate()
@@ -461,6 +521,7 @@ export function usePlayer(accountId?: string) {
         || takePreloaded(entry.track.id, requestedQuality.current) !== stream) return false
       updateQueue(moveQueue(active, index))
       void load(entry.track, seconds, false, true, stream)
+      if (isFm.current) ensureFmQueue()
       return true
     },
   })
@@ -476,7 +537,7 @@ export function usePlayer(accountId?: string) {
     replay(track: Track) {
       const active = currentQueue.current
       const next = replayQueue(active, track)
-      if (!isHeartbeat.current && currentMode.current === 'shuffle' && next.nextKey !== active.nextKey) {
+      if (!isHeartbeat.current && !isFm.current && currentMode.current === 'shuffle' && next.nextKey !== active.nextKey) {
         const currentKey = active.entries[active.index]?.key
         shuffle.current.splice(shuffle.current.indexOf(currentKey) + 1, 0, active.nextKey)
       }
@@ -487,13 +548,96 @@ export function usePlayer(accountId?: string) {
     mode,
     heartbeat,
     heartbeatLoading,
+    fmActive,
+    fmLoading,
+    fmChannel,
     changeMode,
+    async startPersonalFm(channel?: PersonalFmChannel) {
+      const chosen = channel ?? fmChannelRef.current
+      fmChannelRef.current = chosen
+      setFmChannel(chosen)
+      try { localStorage.setItem('youtiao:fm-channel', chosen.id) } catch { /* ignore */ }
+      const isCurrent = fmRequests.start()
+      setFmLoading(true)
+      try {
+        const tracks = await window.music.personalFmTracks(chosen.mode, chosen.subMode)
+        if (!isCurrent()) return false
+        heartbeatRequests.invalidate()
+        setHeartbeatLoading(false)
+        setHeartbeatMode(false)
+        playlistRequests.invalidate()
+        pendingTracks.current = []
+        setPlaylistTitle('私人 FM · ' + chosen.label)
+        setQueueError('')
+        setFmMode(true)
+        updateQueue(replaceQueue(currentQueue.current, tracks, 0))
+        void load(tracks[0])
+        if (tracks.length <= 3) ensureFmQueue()
+        return true
+      } finally {
+        if (isCurrent()) setFmLoading(false)
+      }
+    },
+    async switchPersonalFmChannel(channel: PersonalFmChannel) {
+      fmChannelRef.current = channel
+      setFmChannel(channel)
+      try { localStorage.setItem('youtiao:fm-channel', channel.id) } catch { /* ignore */ }
+      const isCurrent = fmRequests.start()
+      setFmLoading(true)
+      try {
+        const tracks = await window.music.personalFmTracks(channel.mode, channel.subMode)
+        if (!isCurrent()) return false
+        heartbeatRequests.invalidate()
+        setHeartbeatLoading(false)
+        setHeartbeatMode(false)
+        playlistRequests.invalidate()
+        pendingTracks.current = []
+        setPlaylistTitle('私人 FM · ' + channel.label)
+        setQueueError('')
+        setFmMode(true)
+        updateQueue(replaceQueue(currentQueue.current, tracks, 0))
+        void load(tracks[0])
+        if (tracks.length <= 3) ensureFmQueue()
+        return true
+      } finally {
+        if (isCurrent()) setFmLoading(false)
+      }
+    },
+    exitPersonalFm() {
+      fmRequests.invalidate()
+      setFmLoading(false)
+      setFmMode(false)
+    },
+    async trashCurrentFmTrack() {
+      const active = currentQueue.current
+      const currentEntry = active.entries[active.index]
+      if (!currentEntry) return false
+      if (accountId) {
+        void window.music.personalFmTrash(currentEntry.track.id).catch(reason => {
+          diagnostics.record('player', 'Personal FM trash failed', reason)
+        })
+      }
+      const nextIndex = adjacentTrack(active, currentEffectiveMode(), ordered(active), 1)
+      if (nextIndex >= 0) {
+        select(nextIndex)
+        return true
+      }
+      const channel = fmChannelRef.current
+      const fetched = await window.music.personalFmTracks(channel.mode, channel.subMode)
+      if (!fetched.length) return false
+      updateQueue(replaceQueue(currentQueue.current, fetched, 0))
+      void load(fetched[0])
+      return true
+    },
     async startHeartbeat(seedTrackId?: string) {
       const isCurrent = heartbeatRequests.start()
       setHeartbeatLoading(true)
       try {
         const tracks = await window.music.heartbeatTracks(seedTrackId)
         if (!isCurrent()) return false
+        fmRequests.invalidate()
+        setFmLoading(false)
+        setFmMode(false)
         playlistRequests.invalidate()
         pendingTracks.current = []
         setPlaylistTitle('心动模式')
@@ -565,6 +709,9 @@ export function usePlayer(accountId?: string) {
       if (!tracks[startIndex]) return
       heartbeatRequests.invalidate()
       setHeartbeatLoading(false)
+      fmRequests.invalidate()
+      setFmLoading(false)
+      setFmMode(false)
       playlistRequests.invalidate()
       pendingTracks.current = currentMode.current === 'shuffle' ? shuffleItems(remainingIds) : remainingIds
       setPlaylistTitle(title)

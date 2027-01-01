@@ -1,4 +1,4 @@
-import { Download, Heart, HeartPulse, History, House, LoaderCircle, Plus } from 'lucide-react'
+import { Download, Heart, HeartPulse, History, House, LoaderCircle, Plus, Radio } from 'lucide-react'
 import type { Playlist } from '../../shared/music'
 import type { Route, useNavigation } from './navigation'
 import { BrandMark, Cover, StatusView, TrackList } from './components'
@@ -68,6 +68,8 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
     <nav>
       <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
         onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
+      <button aria-label="私人 FM" className={route.kind === 'fm' ? 'active' : ''} aria-current={route.kind === 'fm' ? 'page' : undefined}
+        onClick={() => go({ kind: 'fm' }, { fromHome: true })}><Radio size={20} /><span>私人 FM</span></button>
     </nav>
     {signedIn ? <SidebarPlaylists activeId={route.kind === 'playlist' ? route.id : undefined}
       open={playlist => go({ kind: 'playlist', id: playlist.id, summary: playlist }, { fromHome: true })}

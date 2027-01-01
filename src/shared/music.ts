@@ -64,6 +64,29 @@ export const audioQualities = {
 } as const
 
 export type AudioQuality = keyof typeof audioQualities
+export type PersonalFmMode = 'DEFAULT' | 'FAMILIAR' | 'EXPLORE' | 'SCENE_RCMD'
+export type PersonalFmSubMode = 'FOCUS' | 'EXERCISE' | 'NIGHT_EMO'
+
+export interface PersonalFmChannel {
+  id: string
+  label: string
+  description: string
+  mode: PersonalFmMode
+  subMode?: PersonalFmSubMode
+}
+
+export const personalFmChannels: readonly PersonalFmChannel[] = [
+  { id: 'default', label: '默认推荐', description: '结合听歌偏好持续推荐', mode: 'DEFAULT' },
+  { id: 'familiar', label: '熟悉', description: '多放你常听和熟悉的歌', mode: 'FAMILIAR' },
+  { id: 'explore', label: '探索', description: '发现更多新歌与小众曲目', mode: 'EXPLORE' },
+  { id: 'focus', label: '专注', description: '学习与工作场景', mode: 'SCENE_RCMD', subMode: 'FOCUS' },
+  { id: 'exercise', label: '运动', description: '节奏感与活力场景', mode: 'SCENE_RCMD', subMode: 'EXERCISE' },
+  { id: 'night', label: '深夜', description: '夜间氛围与情绪场景', mode: 'SCENE_RCMD', subMode: 'NIGHT_EMO' },
+]
+
+export function findPersonalFmChannel(id?: string): PersonalFmChannel {
+  return personalFmChannels.find(channel => channel.id === id) ?? personalFmChannels[0]
+}
 
 export interface DownloadedSong {
   id: string
@@ -145,6 +168,8 @@ export interface MusicApi {
   discover(): Promise<Playlist[]>
   dailyRecommendations(): Promise<Track[]>
   heartbeatTracks(seedTrackId?: string): Promise<Track[]>
+  personalFmTracks(mode?: PersonalFmMode, subMode?: PersonalFmSubMode): Promise<Track[]>
+  personalFmTrash(id: string): Promise<void>
   search(query: string, kind: SearchKind, offset: number): Promise<SearchPage>
   artist(id: string): Promise<Artist>
   artistTracks(id: string, offset: number): Promise<Page<Track>>
@@ -204,6 +229,8 @@ export const channels = {
   discover: 'music:discover',
   dailyRecommendations: 'music:daily-recommendations',
   heartbeatTracks: 'music:heartbeat-tracks',
+  personalFmTracks: 'music:personal-fm-tracks',
+  personalFmTrash: 'music:personal-fm-trash',
   search: 'music:search',
   artist: 'music:artist',
   artistTracks: 'music:artist-tracks',

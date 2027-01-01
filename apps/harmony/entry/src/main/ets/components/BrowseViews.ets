@@ -4,6 +4,9 @@ import {
   Artist,
   artistText,
   DownloadedItem,
+  findFmChannel,
+  FM_CHANNELS,
+  FmChannelOption,
   mediaUrl,
   PlaylistDetail,
   PlaylistSummary,
@@ -30,6 +33,9 @@ export struct HomeTabView {
   @Prop recognizeText: string = ''
   @Prop dailySongs: Song[] = []
   @Prop heartbeatActive: boolean = false
+  @Prop fmActive: boolean = false
+  @Prop fmLoading: boolean = false
+  @Prop fmChannelId: string = 'default'
   @Prop homeLoading: boolean = false
   @Prop homeError: string = ''
   @Prop recommendedPlaylists: PlaylistSummary[] = []
@@ -59,6 +65,8 @@ export struct HomeTabView {
   onCancelRecognize: () => void = () => {}
   onOpenDaily: () => void = () => {}
   onStartHeartbeat: () => void = () => {}
+  onSelectFmChannel: (channelId: string) => void = () => {}
+  onTrashFm: () => void = () => {}
   onReloadHome: () => void = () => {}
   onOpenPlaylist: (pl: PlaylistSummary) => void = () => {}
   onOpenArtist: (id: number, name: string, cover: string) => void = () => {}
@@ -447,6 +455,75 @@ export struct HomeTabView {
             .backgroundColor(this.heartbeatActive ? this.accent : this.colors.surfaceSubtle)
             .border({ width: 0.7, color: this.heartbeatActive ? Color.Transparent : this.colors.borderSubtle })
             .onClick(() => { this.onStartHeartbeat() })
+          }
+          .width('100%')
+          .padding({ left: this.hLeft(), right: this.hRight() })
+
+          Column() {
+            Column({ space: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
+                  .fontSize(16)
+                  .fontColor([this.fmActive ? this.accent : this.colors.textSecondary])
+                Text('私人 FM')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.colors.textPrimary)
+                Text(this.fmActive ? `· ${findFmChannel(this.fmChannelId).label}` : findFmChannel(this.fmChannelId).description)
+                  .fontSize(11)
+                  .fontColor(this.fmActive ? this.accent : this.colors.textMuted)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                if (this.fmActive) {
+                  Text('不喜欢')
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.textSecondary)
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                    .borderRadius(12)
+                    .backgroundColor(this.colors.surfaceCard)
+                    .onClick(() => { this.onTrashFm() })
+                }
+                Text(this.fmLoading ? '加载中…' : (this.fmActive ? '换一批' : '收听'))
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.fmActive ? this.colors.onAccent : this.accent)
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .borderRadius(12)
+                  .backgroundColor(this.fmActive ? this.accent : this.colors.surfaceCard)
+                  .onClick(() => { this.onSelectFmChannel(this.fmChannelId) })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+
+              Scroll() {
+                Row({ space: 8 }) {
+                  ForEach(FM_CHANNELS, (channel: FmChannelOption) => {
+                    Text(channel.label)
+                      .fontSize(12)
+                      .fontWeight(this.fmChannelId === channel.id && this.fmActive ? FontWeight.Bold : FontWeight.Medium)
+                      .fontColor(this.fmChannelId === channel.id && this.fmActive ? this.colors.onAccent : this.colors.textBody)
+                      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                      .borderRadius(14)
+                      .backgroundColor(this.fmChannelId === channel.id && this.fmActive ? this.accent : this.colors.surfaceCard)
+                      .border({
+                        width: 0.7,
+                        color: this.fmChannelId === channel.id && !this.fmActive ? this.accent : Color.Transparent
+                      })
+                      .onClick(() => { this.onSelectFmChannel(channel.id) })
+                  }, (channel: FmChannelOption) => 'fm-' + channel.id)
+                }
+              }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+              .width('100%')
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+            .borderRadius(16)
+            .backgroundColor(this.colors.surfaceSubtle)
+            .border({ width: 0.7, color: this.fmActive ? this.accent : this.colors.borderSubtle })
           }
           .width('100%')
           .padding({ left: this.hLeft(), right: this.hRight() })

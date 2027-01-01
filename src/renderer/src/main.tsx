@@ -20,6 +20,7 @@ import { errorText } from './view-helpers'
 import { type Route, useNavigation } from './navigation'
 import { DailyPage, Home, useRecommendations } from './recommendations'
 import { ArtistPage, SearchPage } from './search'
+import { PersonalFmPage } from './fm-page'
 import { LibrarySidebar, RecentPage } from './library'
 import { CreatePlaylistDialog, SaveSongButton } from './playlist-dialogs'
 import { PlaylistPage } from './playlist-page'
@@ -214,7 +215,12 @@ function App() {
           <div className="page-view" data-route={route.kind} key={route.kind === 'playlist' ? 'playlist-' + route.id : navigation.index}>
             {route.kind === 'home' && <Home {...discovery} open={open} retry={retryDiscovery}
               daily={daily} signedIn={!!account} openDaily={() => go({ kind: 'daily' })} openLogin={openLogin}
-              heartbeat={heartbeat} />}
+              heartbeat={heartbeat}
+              openFm={() => go({ kind: 'fm' }, { fromHome: true })}
+              fmActive={player.fmActive}
+              fmLabel={player.fmChannel.label} />}
+            {route.kind === 'fm' && <PersonalFmPage player={player} signedIn={!!account}
+              openArtist={openArtist} notify={notify} />}
             {route.kind === 'daily' && <DailyPage daily={daily} signedIn={!!account} player={player} openLogin={openLogin}
               back={() => moveHistory(-1)} retry={retryDaily} />}
             {route.kind === 'search' && <SearchPage query={route.query} kind={route.type} setKind={setSearchKind}

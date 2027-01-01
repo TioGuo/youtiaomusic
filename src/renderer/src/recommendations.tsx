@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, CalendarDays, ChevronRight, Disc3, HeartPulse, LoaderCircle, Play } from 'lucide-react'
+import { ArrowLeft, CalendarDays, ChevronRight, Disc3, HeartPulse, LoaderCircle, Play, Radio } from 'lucide-react'
 import type { Playlist, Track } from '../../shared/music'
 import { Cover, PlaylistGrid, StatusView, TrackList } from './components'
 import type { HeartbeatControl } from './library'
@@ -72,7 +72,7 @@ export function useRecommendations(accountId: string | undefined, page: Route['k
   }
 }
 
-export function Home({ open, playlists, loading, error, retry, daily, signedIn, openDaily, openLogin, heartbeat }: {
+export function Home({ open, playlists, loading, error, retry, daily, signedIn, openDaily, openLogin, heartbeat, openFm, fmActive, fmLabel }: {
   open: (playlist: Playlist) => void
   playlists: Playlist[]
   loading: boolean
@@ -83,6 +83,9 @@ export function Home({ open, playlists, loading, error, retry, daily, signedIn, 
   openDaily: () => void
   openLogin: () => void
   heartbeat: HeartbeatControl
+  openFm: () => void
+  fmActive: boolean
+  fmLabel: string
 }) {
   const dailyDescription = !signedIn ? '登录网易云音乐后，查看为你推荐的歌曲。'
     : daily.loading ? '正在加载今天的推荐歌曲。'
@@ -104,6 +107,12 @@ export function Home({ open, playlists, loading, error, retry, daily, signedIn, 
             {heartbeat.loading ? <LoaderCircle size={16} className="spin" /> : <HeartPulse size={17} />}
             {heartbeat.loading ? '正在开启' : heartbeat.active ? '心动模式中' : '心动模式'}
           </button>}
+          <button type="button"
+            className={'button secondary hero-heartbeat' + (fmActive ? ' is-active' : '')}
+            aria-pressed={fmActive} onClick={openFm}>
+            <Radio size={17} />
+            {fmActive ? `私人 FM · ${fmLabel}` : '私人 FM'}
+          </button>
         </div>
       </div>
       <div className="hero-art" aria-hidden="true">

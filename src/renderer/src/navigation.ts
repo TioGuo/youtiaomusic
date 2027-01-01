@@ -4,6 +4,7 @@ import type { Playlist, SearchKind } from '../../shared/music'
 
 export type Route =
   | { kind: 'home' }
+  | { kind: 'fm' }
   | { kind: 'daily' }
   | { kind: 'recent' }
   | { kind: 'downloads' }
@@ -47,7 +48,7 @@ export function useNavigation() {
 
   function go(next: Route, { animate = true, fromHome = false } = {}) {
     if (route.kind === next.kind && (
-      (route.kind === 'home' || route.kind === 'daily' || route.kind === 'downloads' || route.kind === 'recent')
+      (route.kind === 'home' || route.kind === 'fm' || route.kind === 'daily' || route.kind === 'downloads' || route.kind === 'recent')
       || (route.kind === 'search' && next.kind === 'search' && route.query === next.query)
       || (route.kind === 'playlist' && next.kind === 'playlist' && route.id === next.id)
       || (route.kind === 'artist' && next.kind === 'artist' && route.id === next.id)

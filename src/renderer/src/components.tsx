@@ -123,11 +123,11 @@ export function PlaylistGrid({ playlists, open }: { playlists: Playlist[]; open:
   </div>
 }
 
-function artistNames(track: Track) {
+export function artistNames(track: Track) {
   return track.artists.map(artist => artist.name).join('、') || '未知艺人'
 }
 
-function ArtistLinks({ track, openArtist }: { track: Track; openArtist: (artist: ArtistCredit) => void }) {
+export function ArtistLinks({ track, openArtist }: { track: Track; openArtist: (artist: ArtistCredit) => void }) {
   return <span className="artist-links">{track.artists.length ? track.artists.map((artist, index) =>
     <span key={index}>
       {index > 0 && '、'}
@@ -141,7 +141,7 @@ export interface TrackSelection {
   onToggle: (id: string, index: number, shiftKey: boolean) => void
 }
 
-function ExplicitBadge() {
+export function ExplicitBadge() {
   return <svg className="explicit-badge" viewBox="0 0 16 16" role="img" aria-label="Explicit">
     <title>Explicit / 脏版</title>
     <path
@@ -299,9 +299,12 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
   const playing = player.status === 'playing' || player.status === 'loading'
   const PlaybackIcon = playbackIcons[player.mode]
   const nextMode = playbackOrder[(playbackOrder.indexOf(player.mode) + 1) % playbackOrder.length]
-  const modeLabel = player.heartbeat
-    ? '播放方式 · 心动模式（退出后可切换）'
-    : '播放方式 · ' + playbackModes[player.mode] + '（点击切换）'
+  const modeLocked = player.heartbeat || player.fmActive
+  const modeLabel = player.fmActive
+    ? `播放方式 · 私人 FM（${player.fmChannel.label}）`
+    : player.heartbeat
+      ? '播放方式 · 心动模式（退出后可切换）'
+      : '播放方式 · ' + playbackModes[player.mode] + '（点击切换）'
   return (
     <footer className="player" aria-label="播放器">
       {!lyricsOpen
@@ -310,10 +313,10 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
       <div className={'transport' + (player.mixing ? ' is-mixing' : '')}>
         <div className="transport-buttons">
           <button type="button"
-            className={'icon-button playback-mode-toggle' + (player.heartbeat || player.mode !== 'sequential' ? ' is-active' : '')}
-            aria-label={modeLabel} title={modeLabel} disabled={player.heartbeat}
+            className={'icon-button playback-mode-toggle' + (modeLocked || player.mode !== 'sequential' ? ' is-active' : '')}
+            aria-label={modeLabel} title={modeLabel} disabled={modeLocked}
             onClick={() => player.changeMode(nextMode)}>
-            {player.heartbeat ? <HeartbeatIcon /> : <PlaybackIcon size={18} />}
+            {player.fmActive ? <Radio size={18} /> : player.heartbeat ? <HeartbeatIcon /> : <PlaybackIcon size={18} />}
           </button>
           <button className="icon-button" aria-label="上一首" title="上一首" disabled={!player.canPrevious}
             onClick={player.previous}><SkipBack size={18} fill="currentColor" /></button>

@@ -612,6 +612,8 @@ export function useSync(player: Player, notify: (message: string) => void, likes
       return {
         ...player,
         heartbeat: remote.heartbeat === true,
+        fmActive: false,
+        fmLoading: false,
         ...sendRemoteControls,
       }
     }
@@ -652,6 +654,8 @@ export function useSync(player: Player, notify: (message: string) => void, likes
       actualQuality: remote.quality ?? player.actualQuality,
       heartbeat: remote.heartbeat === true,
       heartbeatLoading: false,
+      fmActive: false,
+      fmLoading: false,
       canNext: mappedTracks.length > 0,
       canPrevious: mappedTracks.length > 0,
       mixing: false,
