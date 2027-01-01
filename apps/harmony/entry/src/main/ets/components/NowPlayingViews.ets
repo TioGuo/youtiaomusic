@@ -874,80 +874,81 @@ export struct NowPlayingStageView {
         this.landscapeContent()
       } else {
         Column({ space: 12 }) {
-          Row({ space: this.fmActive ? 8 : 0 }) {
+          Row() {
             if (!this.isSplitPane) {
               Column() {
                 SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(22).fontColor([this.colors.textPrimary])
               }
-              .width(this.fmActive ? 36 : 38)
-              .height(this.fmActive ? 36 : 38)
+              .width(38)
+              .height(38)
               .borderRadius(19)
               .justifyContent(FlexAlign.Center)
               .backgroundColor(this.colors.bgGlassCard)
               .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
               .border({ width: 0.8, color: this.colors.borderStrong })
               .onClick(() => { this.onCollapse() })
-            } else if (!this.fmActive) {
+            } else {
               Row().width(38).height(38)
             }
 
-            if (!this.fmActive) {
-              Blank()
-            }
-
-            Stack({ alignContent: Alignment.Start }) {
-              Column()
-                .width(this.fmActive ? 48 : 58)
-                .height(28)
-                .borderRadius(14)
-                .backgroundColor(this.colors.textPrimary)
-                .shadow({ radius: 10, color: this.colors.scrimLight, offsetY: 2 })
-                .translate({ x: this.lyricsMode ? (this.fmActive ? 48 : 58) : 0 })
-                .animation({ curve: curves.interpolatingSpring(0, 1, 260, 26) })
-
-              Row() {
-                Text('封面')
-                  .fontSize(this.fmActive ? 12 : 13)
-                  .fontWeight(!this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
-                  .fontColor(!this.lyricsMode ? this.colors.onAccent : this.colors.textBody)
-                  .width(this.fmActive ? 48 : 58)
-                  .height(28)
-                  .textAlign(TextAlign.Center)
-                  .animation({ duration: 200, curve: Curve.EaseInOut })
-                  .onClick(() => { this.onSetLyricsMode(false) })
-
-                Text('歌词')
-                  .fontSize(this.fmActive ? 12 : 13)
-                  .fontWeight(this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
-                  .fontColor(this.lyricsMode ? this.colors.onAccent : this.colors.textBody)
-                  .width(this.fmActive ? 48 : 58)
-                  .height(28)
-                  .textAlign(TextAlign.Center)
-                  .animation({ duration: 200, curve: Curve.EaseInOut })
-                  .onClick(() => { this.onSetLyricsMode(true) })
-              }
-            }
-            .width(this.fmActive ? 104 : 124)
-            .height(36)
-            .padding(4)
-            .borderRadius(18)
-            .backgroundColor(this.colors.bgGlassCard)
-            .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
-            .border({ width: 0.8, color: this.colors.borderStrong })
-
             Blank()
 
-            if (this.fmActive) {
-              this.fmChannelPill(false)
+            Row({ space: 8 }) {
+              Stack({ alignContent: Alignment.Start }) {
+                Column()
+                  .width(this.fmActive ? 46 : 58)
+                  .height(28)
+                  .borderRadius(14)
+                  .backgroundColor(this.colors.textPrimary)
+                  .shadow({ radius: 10, color: this.colors.scrimLight, offsetY: 2 })
+                  .translate({ x: this.lyricsMode ? (this.fmActive ? 46 : 58) : 0 })
+                  .animation({ curve: curves.interpolatingSpring(0, 1, 260, 26) })
+
+                Row() {
+                  Text('封面')
+                    .fontSize(this.fmActive ? 12 : 13)
+                    .fontWeight(!this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(!this.lyricsMode ? this.colors.onAccent : this.colors.textBody)
+                    .width(this.fmActive ? 46 : 58)
+                    .height(28)
+                    .textAlign(TextAlign.Center)
+                    .animation({ duration: 200, curve: Curve.EaseInOut })
+                    .onClick(() => { this.onSetLyricsMode(false) })
+
+                  Text('歌词')
+                    .fontSize(this.fmActive ? 12 : 13)
+                    .fontWeight(this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.lyricsMode ? this.colors.onAccent : this.colors.textBody)
+                    .width(this.fmActive ? 46 : 58)
+                    .height(28)
+                    .textAlign(TextAlign.Center)
+                    .animation({ duration: 200, curve: Curve.EaseInOut })
+                    .onClick(() => { this.onSetLyricsMode(true) })
+                }
+              }
+              .width(this.fmActive ? 100 : 124)
+              .height(36)
+              .padding(4)
+              .borderRadius(18)
+              .backgroundColor(this.colors.bgGlassCard)
+              .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
+              .border({ width: 0.8, color: this.colors.borderStrong })
+
+              if (this.fmActive) {
+                this.fmChannelPill(false)
+              }
             }
+            .alignItems(VerticalAlign.Center)
+
+            Blank()
 
             Column() {
               SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
                 .fontSize(19)
                 .fontColor([(this.syncRemoteName.length > 0 || this.syncPeersCount > 0) ? this.colors.statusSuccess : this.colors.textBody])
             }
-            .width(this.fmActive ? 36 : 38)
-            .height(this.fmActive ? 36 : 38)
+            .width(38)
+            .height(38)
             .borderRadius(19)
             .justifyContent(FlexAlign.Center)
             .backgroundColor(this.colors.bgGlassPill)
