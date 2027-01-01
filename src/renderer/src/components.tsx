@@ -187,7 +187,7 @@ export function TrackList({ tracks, player, onPlay, onForget, selection }: {
                 onClick={event => selection ? selection.onToggle(track.id, index, event.shiftKey) : play()}
                 aria-label={(selection ? (checked ? '取消选择歌曲 ' : '选择歌曲 ') : (recent ? '暂停歌曲 ' : '播放歌曲 ')) + track.title}>
                 <Cover url={track.cover} />
-                <span className="track-info"><strong>{track.title}{track.explicit === true && <span className="explicit-badge" title="Explicit / 脏版" aria-label="Explicit">🅴</span>}</strong><small>{artistNames(track)}</small></span>
+                <span className="track-info"><strong>{track.title}{track.explicit === true && <span className="explicit-badge" title="Explicit / 脏版" aria-label="Explicit">E</span>}</strong><small>{artistNames(track)}</small></span>
               </button>
             </span>
             <span role="cell" className="album-column" title={track.album}>{track.album || '—'}</span>
@@ -263,7 +263,7 @@ function NowPlaying({ player, toggleLyrics, openArtist, children }: {
       aria-expanded={false} onClick={toggleLyrics}><Cover url={track?.cover} eager /></button>
     <div className="now-playing-info">
       <div className="now-title">
-        <strong title={track?.title}>{track?.title || '暂无播放'}{track?.explicit === true && <span className="explicit-badge" title="Explicit / 脏版" aria-label="Explicit">🅴</span>}</strong>
+        <strong title={track?.title}>{track?.title || '暂无播放'}{track?.explicit === true && <span className="explicit-badge" title="Explicit / 脏版" aria-label="Explicit">E</span>}</strong>
         {player.trial && <span className="trial">试听</span>}
       </div>
       {track ? <ArtistLinks track={track} openArtist={openArtist} /> : <span>选择一首歌开始播放</span>}

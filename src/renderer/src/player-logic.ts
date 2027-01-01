@@ -272,14 +272,25 @@ export interface LyricLine {
   isBackground?: boolean
 }
 
+const lyricMetadataPrefix = /^(?:[-–—•·\s]*(?:作曲|作詞|作词|编曲|編曲|制作人|製作人|演唱|歌手|混音|母带|母帶|录音|錄音|监制|監製|填词|填詞|和声|和聲|风格|風格|bpm|key|速度|拍号|拍號|音名|调号|調號|调式|調式)\s*[:：])/i
+
+export function isLyricMetadata(text: string): boolean {
+  const value = text.replace(/\s+/g, ' ').trim()
+  if (!value) return true
+  if (lyricMetadataPrefix.test(value)) return true
+  return /停止售卖|停止售賣|禁止使用|禁止转载|禁止轉載|仅供试听|僅供試聽/.test(value)
+}
+
 export function parseLyrics(source: string): LyricLine[] {
   const offset = Number(source.match(/\[offset:\s*([+-]?\d+)\s*\]/i)?.[1] ?? 0)
   return source.split(/\r?\n/).flatMap(line => {
     const tags = [...line.matchAll(/\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]/g)]
     const lastTag = tags.at(-1)
     if (!lastTag) return []
+    const suffix = line.slice((lastTag.index ?? 0) + lastTag[0].length)
+    if (/^\s*[-+]?\d+\]/.test(suffix)) return []
     const text = line.slice((lastTag.index ?? 0) + lastTag[0].length).trim()
-    if (!text) return []
+    if (!text || isLyricMetadata(text)) return []
     return tags.map(([, minutes, seconds, fraction]) => ({
       timeMs: Math.max(0, (Number(minutes) * 60 + Number(seconds)) * 1000 + Number((fraction ?? '').padEnd(3, '0')) + offset),
       text,

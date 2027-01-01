@@ -286,7 +286,7 @@ struct NowPlayingStage: View {
             VStack(alignment: .leading, spacing: 5) {
               HStack(spacing: 5) {
                 Text(song.name).font(.headline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(2)
-                if song.explicit { Text("🅴").font(.caption.bold()).foregroundStyle(model.palette.accent) }
+                if song.explicit { Text("E").font(.caption.bold()).foregroundStyle(model.palette.accent) }
               }
               Button {
                 handleArtistTap(song: song, alwaysCollapse: true)
@@ -463,7 +463,7 @@ struct NowPlayingStage: View {
               VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                   Text(song.name).font(.title3.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
-                  if song.explicit { Text("🅴").font(.caption.bold()).foregroundStyle(model.palette.accent) }
+                  if song.explicit { Text("E").font(.caption.bold()).foregroundStyle(model.palette.accent) }
                 }
                 Button {
                   handleArtistTap(song: song, alwaysCollapse: false)

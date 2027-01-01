@@ -466,7 +466,7 @@ struct PlaylistDetailView: View {
                     VStack(alignment: .leading, spacing: 2) {
                       HStack(spacing: 4) {
                         Text(song.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.adaptiveInk).lineLimit(1)
-                        if song.explicit { Text("🅴").font(.caption2.bold()).foregroundStyle(model.palette.accent) }
+                        if song.explicit { Text("E").font(.caption2.bold()).foregroundStyle(model.palette.accent) }
                       }
                       Text(song.artists).font(.caption).foregroundStyle(AppTheme.textMuted).lineLimit(1)
                     }

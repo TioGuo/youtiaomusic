@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
 import type { NeteaseLyrics } from '../../shared/music'
 import type { Player } from './player'
-import { activeLyricRows, alignLyricLines, lyricWordProgress, parseLyrics, type LyricLine, type LyricWord } from './player-logic'
+import { activeLyricRows, alignLyricLines, isLyricMetadata, lyricWordProgress, parseLyrics, type LyricLine, type LyricWord } from './player-logic'
 import { errorText } from './view-helpers'
 
 const lyricSources = { auto: '自动 · AMLL 优先', netease: '网易云', amll: 'AMLL TTML' } as const
@@ -21,7 +21,8 @@ function neteaseLines(input: NeteaseLyrics): SongLyrics {
     lines: lines.map((line, index) => ({
       ...line, translation: translations.get(index)?.text, romanization: romanizations.get(index)?.text,
     })),
-    plain: lines.length ? undefined : input.original.trim(),
+    plain: lines.length ? undefined : input.original.split(/\r?\n/).map(line => line.trim())
+      .filter(line => line && !/\[\d{1,3}:[0-5]\d/.test(line) && !isLyricMetadata(line)).join('\n') || undefined,
     source: 'netease',
   }
 }
@@ -156,7 +157,7 @@ function parseCommunityLyrics(xml: string): LyricLine[] {
     const text = words?.map(word => word.text).join('') ?? textOf(line, true)
     const lastMainWordEnd = words?.findLast(word => word.timing)?.timing?.endMs
     const lineEndMs = timedRange(line)?.endMs
-    if (text) {
+    if (text && !isLyricMetadata(text)) {
       rows.push({
         timeMs, text, words,
         endMs: backgrounds.length && lastMainWordEnd ? lastMainWordEnd : (lineEndMs ?? lastMainWordEnd),
@@ -169,7 +170,7 @@ function parseCommunityLyrics(xml: string): LyricLine[] {
     for (const bg of backgrounds) {
       const bgWords = wordsOf(bg, false)
       const bgText = bgWords?.map(word => word.text).join('') ?? textOf(bg, false)
-      if (!bgText) continue
+      if (!bgText || isLyricMetadata(bgText)) continue
       const bgRange = timedRange(bg)
       const bgStart = bgRange?.startMs ?? ttmlTime(bg.getAttribute('begin'))
         ?? bgWords?.find(word => word.timing)?.timing?.startMs ?? timeMs

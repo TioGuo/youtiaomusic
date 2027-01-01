@@ -76,7 +76,7 @@ export struct TrackRowView {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
           if (this.song.explicit === true) {
-            Text('🅴')
+            Text('E')
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.accent)

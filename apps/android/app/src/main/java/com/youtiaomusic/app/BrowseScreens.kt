@@ -605,7 +605,7 @@ internal fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acc
             Column(Modifier.weight(1f)) {
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(song.title, color = appColors().textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (song.explicit) Text("🅴", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (song.explicit) Text("E", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
               }
               Text(song.artists, color = appColors().textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

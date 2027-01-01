@@ -164,6 +164,21 @@ test('lyric offsets, repeated timestamps and reverse seeking select the right li
   assert.equal(activeLyric(lines, 1800), 0)
 })
 
+test('lyric parsing drops metadata, copyright notices and malformed timestamp suffixes', () => {
+  const lines = parseLyrics([
+    '[00:00.00-1] 作曲：Glichery',
+    '[00:01.000]真正的歌词',
+    '[00:02.000]风格：地下说唱 Underground Hip Hop',
+    '[00:03.000]-音名：D',
+    '[00:04.000]停止售卖 禁止使用',
+    '[00:05.000]把故事写进歌词',
+  ].join('\n'))
+  assert.deepEqual(lines, [
+    { timeMs: 1000, text: '真正的歌词' },
+    { timeMs: 5000, text: '把故事写进歌词' },
+  ])
+})
+
 test('translated lyrics are aligned to the nearest original timestamp without reuse', () => {
   const original = parseLyrics('[00:01.000]one\n[00:01.500]two\n[00:04.000]three')
   const translations = parseLyrics('[00:01.090]一\n[00:01.430]二\n[00:02.700]歌词外的注释')
