@@ -2,21 +2,43 @@
   :root:active-view-transition-type(route-change) .main-content { view-transition-name: route-content; }
   :root:active-view-transition-type(route-change)::view-transition-old(root) { display: none; }
   :root:active-view-transition-type(route-change)::view-transition-new(root),
-  ::view-transition-group(route-content),
-  ::view-transition-old(route-content), ::view-transition-new(route-content) { animation: none; }
+  ::view-transition-group(route-content) { animation: none; }
   ::view-transition-group(route-content) { overflow: clip; }
   ::view-transition-old(route-content), ::view-transition-new(route-content) { mix-blend-mode: normal; }
-  :root:active-view-transition-type(horizontal) { --route-slide: translateX(calc(-1 * var(--route-distance, 70px))); }
-  :root:active-view-transition-type(vertical) { --route-slide: translateY(var(--route-distance, 70px)); }
+  :root:active-view-transition-type(horizontal) {
+    --route-enter-from: translateX(var(--route-distance, 20px));
+    --route-exit-to: translateX(calc(-0.6 * var(--route-distance, 20px)));
+  }
+  :root:active-view-transition-type(vertical) {
+    --route-enter-from: translateY(var(--route-distance, 20px));
+    --route-exit-to: translateY(calc(-0.6 * var(--route-distance, 20px)));
+  }
+  :root:active-view-transition-type(route-enter)::view-transition-old(route-content) {
+    animation: route-fade-out calc(var(--route-duration, 260ms) * .36) cubic-bezier(.4, 0, 1, 1) both;
+  }
   :root:active-view-transition-type(route-enter)::view-transition-new(route-content) {
-    animation: route-slide var(--route-duration, 300ms) cubic-bezier(.2, .75, .25, 1) both;
+    animation: route-fade-in calc(var(--route-duration, 260ms) * .65) cubic-bezier(.2, .82, .25, 1) calc(var(--route-duration, 260ms) * .35) both;
   }
   :root:active-view-transition-type(route-exit)::view-transition-old(route-content) {
-    z-index: 1;
-    animation: route-slide var(--route-duration, 300ms) cubic-bezier(.25, .1, .65, .65) both reverse;
+    animation: route-fade-out-back calc(var(--route-duration, 260ms) * .36) cubic-bezier(.4, 0, 1, 1) both;
   }
-  @keyframes route-slide {
-    from { opacity: 0; transform: var(--route-slide, translateY(24px)); }
+  :root:active-view-transition-type(route-exit)::view-transition-new(route-content) {
+    animation: route-fade-in-back calc(var(--route-duration, 260ms) * .65) cubic-bezier(.2, .82, .25, 1) calc(var(--route-duration, 260ms) * .35) both;
+  }
+  @keyframes route-fade-out {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: var(--route-exit-to, translateX(-12px)); }
+  }
+  @keyframes route-fade-in {
+    from { opacity: 0; transform: var(--route-enter-from, translateX(20px)); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes route-fade-out-back {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: var(--route-enter-from, translateX(20px)); }
+  }
+  @keyframes route-fade-in-back {
+    from { opacity: 0; transform: var(--route-exit-to, translateX(-12px)); }
     to { opacity: 1; transform: none; }
   }
   .hero {
