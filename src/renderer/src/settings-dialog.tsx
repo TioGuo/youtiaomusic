@@ -127,15 +127,6 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
 }) {
   const percentage = ((player.fadeSeconds - MIN_FADE_SECONDS) / (MAX_FADE_SECONDS - MIN_FADE_SECONDS)) * 100
   const [backgroundPlayback, setBackgroundPlayback] = useState(true)
-  const [appVersion, setAppVersion] = useState('0.2.26')
-
-  useEffect(() => {
-    let active = true
-    void window.music.appVersion().then(version => {
-      if (active) setAppVersion(version)
-    }).catch(() => {})
-    return () => { active = false }
-  }, [])
 
   useEffect(() => {
     let active = true
@@ -291,17 +282,6 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
                 .catch(reason => notify(errorText(reason)))}>
               <Copy size={14} /> 复制日志
             </button>
-          </div>
-        </section>
-
-        <section className="settings-group" aria-labelledby="settings-about">
-          <h3 id="settings-about">关于</h3>
-          <div className="settings-row settings-stack">
-            <div className="settings-copy">
-              <strong>油条音乐</strong>
-              <span>版本 {appVersion} · MIT 开源协议</span>
-              <span>网易云歌曲评论、ExplicitTag 显式内容标记、AMLL 歌词与局域网多端协同。</span>
-            </div>
           </div>
         </section>
       </div>
