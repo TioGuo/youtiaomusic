@@ -158,7 +158,7 @@ object AudioTagger {
         if (count <= 0) break
         n += count
       }
-      val extra = fetchExtraTags(song.id)
+      val extra = fetchExtraTags(song.id.toLongOrNull() ?: 0L)
       out.write(embed(if (n == prefix.size) prefix else prefix.copyOf(n), ext,
         TagMeta(song.title, song.artists, song.album, song.cover, song.explicit,
           extra.trackNumber, extra.discNumber, extra.year, extra.genres)))
