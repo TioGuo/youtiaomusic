@@ -14,6 +14,16 @@ struct SyncTrackDto: Codable, Equatable {
   let cover: String?
   let durationMs: Int64
   let explicit: Bool = false
+
+  init(id: String, title: String, artists: String, album: String, cover: String?, durationMs: Int64, explicit: Bool = false) {
+    self.id = id
+    self.title = title
+    self.artists = artists
+    self.album = album
+    self.cover = cover
+    self.durationMs = durationMs
+    self.explicit = explicit
+  }
 }
 
 struct SyncLikeEventDto: Equatable {
