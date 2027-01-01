@@ -76,6 +76,30 @@ export function saveAutoSmartOrder(enabled: boolean) {
   try { localStorage.setItem('youtiao-auto-smart-order', String(enabled)) } catch { /* Session only. */ }
 }
 
+export function readLoudnessNorm(): boolean {
+  try { return localStorage.getItem('youtiao-loudness-norm') === 'true' } catch { return false }
+}
+
+export function saveLoudnessNorm(enabled: boolean) {
+  try { localStorage.setItem('youtiao-loudness-norm', String(enabled)) } catch { /* Session only. */ }
+}
+
+export function readScrobbleEnabled(): boolean {
+  try { return localStorage.getItem('youtiao-scrobble-enabled') === 'true' } catch { return false }
+}
+
+export function saveScrobbleEnabled(enabled: boolean) {
+  try { localStorage.setItem('youtiao-scrobble-enabled', String(enabled)) } catch { /* Session only. */ }
+}
+
+export function readScrobbleMode(): 'ncbl' | 'legacy' {
+  try { return localStorage.getItem('youtiao-scrobble-mode') === 'legacy' ? 'legacy' : 'ncbl' } catch { return 'ncbl' }
+}
+
+export function saveScrobbleMode(mode: 'ncbl' | 'legacy') {
+  try { localStorage.setItem('youtiao-scrobble-mode', mode) } catch { /* Session only. */ }
+}
+
 export function streamBounds(audio: HTMLAudioElement, stream: Stream | null, fallback: number) {
   const duration = Number.isFinite(audio.duration) ? audio.duration : fallback
   if (!stream?.trial) return { start: 0, end: Math.max(0, duration) }

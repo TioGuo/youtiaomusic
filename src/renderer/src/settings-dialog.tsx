@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AudioLines, CheckCircle2, Copy, Download, FolderOpen, X } from 'lucide-react'
 import { diagnostics } from '../../shared/diagnostics'
-import { audioQualities, type AudioQuality, type BeatModelStatus } from '../../shared/music'
+import { audioQualities, scrobbleModes, type AudioQuality, type BeatModelStatus, type ScrobbleMode } from '../../shared/music'
 import type { useDownloads } from './downloads'
 import { ModalDialog } from './modal-dialog'
 import type { Player } from './player'
@@ -196,6 +196,17 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
           </div>
           <div className="settings-row">
             <div className="settings-copy">
+              <strong className="settings-title-beta">音量均衡 <span className="settings-beta">Beta</span></strong>
+              <span>自动调节不同歌曲之间的音量差异</span>
+            </div>
+            <button type="button" role="switch" className={'settings-switch' + (player.loudnessNorm ? ' is-on' : '')}
+              aria-label="音量均衡" aria-checked={player.loudnessNorm}
+              onClick={() => player.setLoudnessNorm(!player.loudnessNorm)}>
+              <span />
+            </button>
+          </div>
+          <div className="settings-row">
+            <div className="settings-copy">
               <strong>自动顺滑排歌</strong>
               <span>播放歌单、切歌或完成节拍分析后，按 BPM 与调性自动重排待播队列</span>
             </div>
@@ -240,6 +251,38 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
               <span>实际返回音质取决于账号与曲目授权</span>
             </div>
             <QualitySegment label="播放音质" value={player.quality} onChange={player.changeQuality} />
+          </div>
+        </section>
+
+        <section className="settings-group" aria-labelledby="settings-scrobble">
+          <h3 id="settings-scrobble" className="settings-heading-beta">听歌打卡 <span className="settings-beta">Beta</span></h3>
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong>启用听歌打卡</strong>
+              <span>按实际收听时长同步 NCM 播放记录</span>
+            </div>
+            <button type="button" role="switch" className={'settings-switch' + (player.scrobbleEnabled ? ' is-on' : '')}
+              aria-label="启用听歌打卡" aria-checked={player.scrobbleEnabled}
+              onClick={() => player.setScrobbleEnabled(!player.scrobbleEnabled)}>
+              <span />
+            </button>
+          </div>
+          <div className={'settings-row' + (player.scrobbleEnabled ? '' : ' is-disabled')}>
+            <div className="settings-copy">
+              <strong>NCM 听歌打卡方式</strong>
+              <span>选择同步播放记录时使用的上报协议</span>
+            </div>
+            <select
+              className="settings-select"
+              aria-label="NCM 听歌打卡方式"
+              value={player.scrobbleMode}
+              disabled={!player.scrobbleEnabled}
+              onChange={event => player.setScrobbleMode(event.currentTarget.value as ScrobbleMode)}
+            >
+              {(Object.keys(scrobbleModes) as ScrobbleMode[]).map(mode => (
+                <option key={mode} value={mode}>{scrobbleModes[mode]}</option>
+              ))}
+            </select>
           </div>
         </section>
 

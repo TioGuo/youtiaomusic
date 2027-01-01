@@ -172,6 +172,8 @@ export interface StreamResolution {
   isTrial: boolean
   trialStartSec: number
   trialEndSec: number
+  gainDb?: number
+  peak?: number
 }
 
 export interface DownloadedItem {
@@ -279,6 +281,8 @@ interface AudioSource {
   url?: string
   level?: string
   br?: number
+  gain?: number
+  peak?: number
   freeTrialInfo?: FreeTrialInfo
 }
 
@@ -1503,7 +1507,9 @@ export async function resolveStream(id: number, quality: AudioQuality): Promise<
         quality: parseReturnedQuality(entry?.level, entry?.br, quality),
         isTrial: end > start,
         trialStartSec: start,
-        trialEndSec: end
+        trialEndSec: end,
+        gainDb: typeof entry?.gain === 'number' && Number.isFinite(entry.gain) ? entry.gain : undefined,
+        peak: typeof entry?.peak === 'number' && Number.isFinite(entry.peak) && entry.peak > 0 ? entry.peak : undefined
       }
     }
   } catch {
@@ -1533,6 +1539,33 @@ export async function resolveStream(id: number, quality: AudioQuality): Promise<
     }
   }
   return null
+}
+
+export async function reportListeningScrobble(
+  songId: number,
+  playedSec: number,
+  action: 'startPlay' | 'play'
+): Promise<boolean> {
+  if (!sessionCookie || songId <= 0) return false
+  if (action === 'play' && playedSec <= 0) return false
+  try {
+    const jsonPart = action === 'play'
+      ? `{"mainSite":"2","mainSiteWeb":"2","id":"${songId}","type":"song","content":"","time":${Math.round(playedSec)},"wifi":0,"download":0}`
+      : `{"mainSite":"2","mainSiteWeb":"2","id":"${songId}","type":"song","content":""}`
+    const logs = `[{"action":"${action}","json":${jsonPart}}]`
+    const body = `logs=${encodeURIComponent(logs)}`
+    const box = await requestFull(
+      `https://music.163.com/api/feedback/weblog?timestamp=${Date.now()}`,
+      true,
+      10000,
+      http.RequestMethod.POST,
+      body
+    )
+    const parsed = JSON.parse(box.body) as GenericCodeResponse
+    return parsed.code === 200
+  } catch {
+    return false
+  }
 }
 
 // --- AMLL TTML + NetEase Synced Lyrics Engine ---

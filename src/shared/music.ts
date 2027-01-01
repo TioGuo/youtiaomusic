@@ -135,6 +135,28 @@ export interface Stream {
   url: string
   quality: AudioQuality | null
   trial: { startSeconds: number; endSeconds: number } | null
+  gainDb?: number
+  peak?: number
+}
+
+export type ScrobbleMode = 'ncbl' | 'legacy'
+
+export const scrobbleModes: Record<ScrobbleMode, string> = {
+  ncbl: 'NCBL 加密接口',
+  legacy: '标准打卡接口',
+}
+
+export interface ScrobblePayload {
+  id: string
+  title: string
+  artist: string
+  durationSec: number
+  playedSec: number
+  action: 'startPlay' | 'play'
+  mode: ScrobbleMode
+  quality?: AudioQuality
+  sourceId?: string
+  sourceType?: 'playlist' | 'album' | 'fm' | 'song'
 }
 
 export interface NeteaseLyrics {
@@ -189,6 +211,7 @@ export interface MusicApi {
   heartbeatTracks(seedTrackId?: string): Promise<Track[]>
   personalFmTracks(mode?: PersonalFmMode, subMode?: PersonalFmSubMode): Promise<Track[]>
   personalFmTrash(id: string): Promise<void>
+  scrobble(payload: ScrobblePayload): Promise<boolean>
   search(query: string, kind: SearchKind, offset: number): Promise<SearchPage>
   artist(id: string): Promise<Artist>
   artistTracks(id: string, offset: number, order?: ArtistTrackOrder): Promise<Page<Track>>
@@ -252,6 +275,7 @@ export const channels = {
   heartbeatTracks: 'music:heartbeat-tracks',
   personalFmTracks: 'music:personal-fm-tracks',
   personalFmTrash: 'music:personal-fm-trash',
+  scrobble: 'music:scrobble',
   search: 'music:search',
   artist: 'music:artist',
   artistTracks: 'music:artist-tracks',

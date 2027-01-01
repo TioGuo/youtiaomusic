@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { diagnostics } from '../../shared/diagnostics'
-import { findPersonalFmChannel, type AudioQuality, type PersonalFmChannel, type Stream, type Track } from '../../shared/music'
+import { findPersonalFmChannel, type AudioQuality, type PersonalFmChannel, type ScrobbleMode, type Stream, type Track } from '../../shared/music'
 import { useMediaSession, type PlayerStatus } from './media-session'
 import { getMixFeature } from './mix-features'
+import { createPlayProgress } from './play-progress'
 import { useStreamPreload } from './stream-preload'
 import { readAutoMix, useAutoMix } from './use-auto-mix'
 import { useAudioFade } from './use-audio-fade'
@@ -15,8 +16,21 @@ import {
   type PlaybackMode, type Queue,
 } from './player-logic'
 import {
-  readAutoSmartOrder, readMode, readQuality, saveAutoMix, saveAutoSmartOrder, saveMode, saveQuality, streamBounds,
+  readAutoSmartOrder, readLoudnessNorm, readMode, readQuality, readScrobbleEnabled, readScrobbleMode,
+  saveAutoMix, saveAutoSmartOrder, saveLoudnessNorm, saveMode, saveQuality, saveScrobbleEnabled, saveScrobbleMode, streamBounds,
 } from './player-prefs'
+
+interface ScrobbleRound {
+  id: string
+  title: string
+  artist: string
+  durationSec: number
+  quality: AudioQuality
+  sourceType: 'playlist' | 'album' | 'fm' | 'song'
+  accountId: string
+  mode: ScrobbleMode
+  started: boolean
+}
 
 export function usePlayer(accountId?: string) {
   const [audio] = useState(() => {
@@ -47,6 +61,36 @@ export function usePlayer(accountId?: string) {
   const [autoMix, setAutoMixState] = useState(readAutoMix)
   const autoMixRef = useRef(autoMix)
   autoMixRef.current = autoMix
+  const [loudnessNorm, setLoudnessNormState] = useState(readLoudnessNorm)
+  const [scrobbleEnabled, setScrobbleEnabledState] = useState(readScrobbleEnabled)
+  const scrobbleEnabledRef = useRef(scrobbleEnabled)
+  scrobbleEnabledRef.current = scrobbleEnabled
+  const [scrobbleMode, setScrobbleModeState] = useState<ScrobbleMode>(readScrobbleMode)
+  const scrobbleModeRef = useRef(scrobbleMode)
+  scrobbleModeRef.current = scrobbleMode
+  const accountIdRef = useRef(accountId)
+  accountIdRef.current = accountId
+  const scrobbleRoundRef = useRef<ScrobbleRound | null>(null)
+  const [scrobbleProgress] = useState(() => createPlayProgress<ScrobbleRound>({
+    onSettle(round, playedMs) {
+      const playedSec = Math.round(playedMs / 1000)
+      if (!round.started || playedSec <= 0) return
+      if (!scrobbleEnabledRef.current || !round.accountId || round.accountId !== accountIdRef.current) return
+      void window.music.scrobble({
+        id: round.id,
+        title: round.title,
+        artist: round.artist,
+        durationSec: round.durationSec,
+        playedSec,
+        action: 'play',
+        mode: round.mode,
+        quality: round.quality,
+        sourceType: round.sourceType,
+      }).catch(reason => {
+        diagnostics.record('scrobble', 'scrobble settle failed', reason)
+      })
+    },
+  }))
   const [autoSmartOrder, setAutoSmartOrderState] = useState(readAutoSmartOrder)
   const autoSmartOrderRef = useRef(autoSmartOrder)
   autoSmartOrderRef.current = autoSmartOrder
@@ -215,6 +259,21 @@ export function usePlayer(accountId?: string) {
   async function load(track: Track, resumeAt = 0, isRetry = false, autoplay = true, mixed?: Stream) {
     if (!mixed) engine.current?.cancel()
     const isCurrent = requests.start()
+    if (!isRetry) {
+      const round: ScrobbleRound = {
+        id: track.id,
+        title: track.title,
+        artist: track.artists.map(a => a.name).join(' / '),
+        durationSec: Math.max(1, Math.round(track.durationMs / 1000)),
+        quality: requestedQuality.current,
+        sourceType: isFm.current ? 'fm' : 'playlist',
+        accountId: accountIdRef.current ?? '',
+        mode: scrobbleModeRef.current,
+        started: false,
+      }
+      scrobbleRoundRef.current = round
+      scrobbleProgress.load(round.durationSec, round, false)
+    }
     fade.cancelFade()
     fade.tailGain.current = 1
     if (!mixed && autoplay && fade.fadeEnabledRef.current) {
@@ -378,20 +437,59 @@ export function usePlayer(accountId?: string) {
         }
         // 仅在媒体真正开始播放后记录，跳过请求失败或快速切走的曲目。
         if (track) record(track)
+        const round = scrobbleRoundRef.current
+        if (round && round.id === track?.id) {
+          if (!round.started && scrobbleEnabledRef.current && round.accountId && round.accountId === accountIdRef.current) {
+            round.started = true
+            if (round.mode === 'legacy') {
+              void window.music.scrobble({
+                id: round.id,
+                title: round.title,
+                artist: round.artist,
+                durationSec: round.durationSec,
+                playedSec: 0,
+                action: 'startPlay',
+                mode: 'legacy',
+                quality: round.quality,
+                sourceType: round.sourceType,
+              }).catch(reason => {
+                diagnostics.record('scrobble', 'scrobble startPlay failed', reason)
+              })
+            }
+          }
+          scrobbleProgress.setPlaying(true)
+        }
       }
     }
-    const onWaiting = () => {
-      if (currentMedia() && shouldPlay.current) setStatus('loading')
+    const onPause = () => {
+      if (currentMedia()) scrobbleProgress.setPlaying(false)
     }
-    const onEnd = () => { if (currentMedia()) playbackHandlersRef.current.finish() }
-    const onError = () => { if (currentMedia()) playbackHandlersRef.current.recover() }
+    const onWaiting = () => {
+      if (currentMedia()) {
+        scrobbleProgress.setPlaying(false)
+        if (shouldPlay.current) setStatus('loading')
+      }
+    }
+    const onEnd = () => {
+      if (currentMedia()) {
+        scrobbleProgress.setPlaying(false)
+        playbackHandlersRef.current.finish()
+      }
+    }
+    const onError = () => {
+      if (currentMedia()) {
+        scrobbleProgress.setPlaying(false)
+        playbackHandlersRef.current.recover()
+      }
+    }
     const listeners = {
       loadedmetadata: onMetadata, durationchange: onMetadata, timeupdate: onTime,
-      playing: onPlaying, waiting: onWaiting, ended: onEnd, error: onError,
+      playing: onPlaying, pause: onPause, waiting: onWaiting, ended: onEnd, error: onError,
     }
     for (const [event, listener] of Object.entries(listeners)) audio.addEventListener(event, listener)
     return () => {
       for (const [event, listener] of Object.entries(listeners)) audio.removeEventListener(event, listener)
+      scrobbleProgress.end()
       requests.invalidate()
       playlistRequests.invalidate()
       heartbeatRequests.invalidate()
@@ -399,7 +497,7 @@ export function usePlayer(accountId?: string) {
       cancelFade()
       audio.pause()
     }
-  }, [animateRamp, applyAudioVolume, audio, cancelFade, fadeEnabledRef, fadeSecondsRef, fmRequests, heartbeatRequests, pendingFadeInMs, playlistRequests, record, requests, tailGain])
+  }, [animateRamp, applyAudioVolume, audio, cancelFade, fadeEnabledRef, fadeSecondsRef, fmRequests, heartbeatRequests, pendingFadeInMs, playlistRequests, record, requests, scrobbleProgress, tailGain])
 
   useEffect(() => {
     heartbeatRequests.invalidate()
@@ -504,7 +602,7 @@ export function usePlayer(accountId?: string) {
 
   const { takePreloaded, nextStream } = useStreamPreload(upNext?.id, status === 'playing', quality, accountId, autoMix)
   const { engine, mixing, mixMessage } = useAutoMix({
-    enabled: autoMix, audio, current: currentStream.current, duration, accountId,
+    enabled: autoMix, loudnessNorm, audio, current: currentStream.current, duration, accountId,
     currentTrackId: selected?.id,
     nextTrackId: autoNext?.id,
     next: autoNext && autoNext.id !== selected?.id ? nextStream : null,
@@ -674,6 +772,23 @@ export function usePlayer(accountId?: string) {
       autoMixRef.current = value
       setAutoMixState(value)
       saveAutoMix(value)
+    },
+    loudnessNorm,
+    setLoudnessNorm(value: boolean) {
+      setLoudnessNormState(value)
+      saveLoudnessNorm(value)
+    },
+    scrobbleEnabled,
+    setScrobbleEnabled(value: boolean) {
+      scrobbleEnabledRef.current = value
+      setScrobbleEnabledState(value)
+      saveScrobbleEnabled(value)
+    },
+    scrobbleMode,
+    setScrobbleMode(value: ScrobbleMode) {
+      scrobbleModeRef.current = value
+      setScrobbleModeState(value)
+      saveScrobbleMode(value)
     },
     autoSmartOrder,
     setAutoSmartOrder(value: boolean) {

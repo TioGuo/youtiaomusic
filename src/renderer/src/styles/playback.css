@@ -769,6 +769,34 @@
   .settings-body > h2 { text-align: left; }
   .settings-group { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
   .settings-group h3 { color: var(--muted); font-size: 12px; font-weight: 680; }
+  .settings-heading-beta, .settings-title-beta { display: inline-flex; align-items: center; gap: 6px; }
+  .settings-beta {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent-light);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.4;
+  }
+  .settings-select {
+    flex: 0 0 auto;
+    min-width: 136px;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 9px;
+    background: var(--surface-raised);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 560;
+    outline: none;
+    cursor: pointer;
+  }
+  .settings-select:focus-visible { border-color: var(--accent); }
+  .settings-select:disabled { opacity: .55; cursor: not-allowed; }
   .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
   .settings-row.settings-stack { flex-direction: column; align-items: stretch; gap: 8px; }
   .settings-row.is-disabled { opacity: .48; }

@@ -17,6 +17,7 @@ const music: MusicBridge = {
   heartbeatTracks: seedTrackId => ipcRenderer.invoke(channels.heartbeatTracks, seedTrackId),
   personalFmTracks: (mode, subMode) => ipcRenderer.invoke(channels.personalFmTracks, mode, subMode),
   personalFmTrash: id => ipcRenderer.invoke(channels.personalFmTrash, id),
+  scrobble: payload => ipcRenderer.invoke(channels.scrobble, payload),
   search: (query, kind, offset) => ipcRenderer.invoke(channels.search, query, kind, offset),
   artist: id => ipcRenderer.invoke(channels.artist, id),
   artistTracks: (id, offset, order) => ipcRenderer.invoke(channels.artistTracks, id, offset, order),

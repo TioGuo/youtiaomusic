@@ -184,7 +184,15 @@ export function streamOf(value: unknown): Stream | null {
   const trialInfo = record(stream.freeTrialInfo)
   const startSeconds = Math.max(0, number(trialInfo.start))
   const endSeconds = number(trialInfo.end)
-  return { url, quality: qualityOf(stream.level), trial: endSeconds > startSeconds ? { startSeconds, endSeconds } : null }
+  const rawGain = typeof stream.gain === 'number' && Number.isFinite(stream.gain) ? stream.gain : undefined
+  const rawPeak = typeof stream.peak === 'number' && Number.isFinite(stream.peak) && stream.peak > 0 ? stream.peak : undefined
+  return {
+    url,
+    quality: qualityOf(stream.level),
+    trial: endSeconds > startSeconds ? { startSeconds, endSeconds } : null,
+    ...(rawGain !== undefined ? { gainDb: rawGain } : {}),
+    ...(rawPeak !== undefined ? { peak: rawPeak } : {}),
+  }
 }
 
 export function qualityOf(value: unknown): AudioQuality | null {

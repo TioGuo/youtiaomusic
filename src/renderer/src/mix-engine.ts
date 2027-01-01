@@ -1,4 +1,5 @@
 import { mixLoudnessGains, type AutoMixPlan } from '../../shared/automix.ts'
+import { LoudnessAnalyzer } from './loudness-normalizer.ts'
 import type { PreparedMix } from './mix-preparation'
 
 function attachVocalDuck(
@@ -129,6 +130,12 @@ function limiter(context: AudioContext) {
 export class MixEngine {
   readonly context: AudioContext
   private media: GainNode
+  private normGain: GainNode
+  private analyser: AnalyserNode | null
+  private analyserBuf: Float32Array<ArrayBuffer>
+  private loudness: LoudnessAnalyzer
+  private loudnessEnabled = false
+  private loudnessTimer: ReturnType<typeof setInterval> | null = null
   private output: GainNode
   private audio: HTMLAudioElement
   private cleanup?: () => void
@@ -138,13 +145,52 @@ export class MixEngine {
     this.audio = audio
     this.context = context
     this.media = this.context.createGain()
+    this.normGain = this.context.createGain()
+    this.analyser = typeof this.context.createAnalyser === 'function' ? this.context.createAnalyser() : null
+    if (this.analyser) this.analyser.fftSize = 2048
+    this.analyserBuf = new Float32Array(new ArrayBuffer((this.analyser?.fftSize ?? 2048) * 4))
+    this.loudness = new LoudnessAnalyzer(this.context.sampleRate || 48000, 1)
     this.output = this.context.createGain()
-    this.context.createMediaElementSource(audio).connect(this.media).connect(this.context.destination)
+    const src = this.context.createMediaElementSource(audio)
+    if (this.analyser) {
+      src.connect(this.analyser).connect(this.normGain).connect(this.media).connect(this.context.destination)
+    } else {
+      src.connect(this.normGain).connect(this.media).connect(this.context.destination)
+    }
     this.output.connect(this.context.destination)
   }
 
   get active() { return !!this.cleanup }
   get position() { return this.clock?.() }
+
+  setLoudnessEnabled(enabled: boolean) {
+    this.loudnessEnabled = enabled
+    if (!enabled) {
+      if (this.loudnessTimer !== null) {
+        clearInterval(this.loudnessTimer)
+        this.loudnessTimer = null
+      }
+      this.normGain.gain.setTargetAtTime(1, this.context.currentTime, 0.04)
+      return
+    }
+    this.normGain.gain.setTargetAtTime(this.loudness.gain, this.context.currentTime, 0.04)
+    if (this.loudnessTimer === null && this.analyser) {
+      const analyser = this.analyser
+      this.loudnessTimer = setInterval(() => {
+        if (!this.loudnessEnabled || this.audio.paused || this.active || this.context.state !== 'running') return
+        analyser.getFloatTimeDomainData(this.analyserBuf)
+        const gain = this.loudness.process(this.analyserBuf)
+        this.normGain.gain.setTargetAtTime(gain, this.context.currentTime, 0.06)
+      }, 50)
+    }
+  }
+
+  resetLoudness(gainDb?: number, peak?: number) {
+    const initial = this.loudness.reset(gainDb, peak)
+    if (this.loudnessEnabled) {
+      this.normGain.gain.setTargetAtTime(initial, this.context.currentTime, 0.03)
+    }
+  }
 
   setVolume(level: number) {
     this.output.gain.setTargetAtTime(level, this.context.currentTime, 0.005)
@@ -155,6 +201,10 @@ export class MixEngine {
   }
 
   close() {
+    if (this.loudnessTimer !== null) {
+      clearInterval(this.loudnessTimer)
+      this.loudnessTimer = null
+    }
     this.cancel()
     void this.context.close()
   }

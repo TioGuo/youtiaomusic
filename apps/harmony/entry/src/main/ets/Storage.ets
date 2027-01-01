@@ -30,6 +30,8 @@ export interface UserPrefs {
   lastQueueIndex: number
   autoMix: boolean
   autoSmartOrder: boolean
+  loudnessNorm: boolean
+  scrobbleEnabled: boolean
   mixFeatures: Record<string, TrackMixFeature>
   fadeSeconds: number
   themeMode: ThemeMode
@@ -117,6 +119,8 @@ export function defaultUserPrefs(): UserPrefs {
     lastQueueIndex: -1,
     autoMix: false,
     autoSmartOrder: false,
+    loudnessNorm: false,
+    scrobbleEnabled: false,
     mixFeatures: {},
     fadeSeconds: 2,
     themeMode: 'system',
@@ -241,6 +245,8 @@ export class LocalStore {
         lastQueueIndex: lastQueueIndex,
         autoMix: (await this.pref.get('autoMix', '0')) === '1',
         autoSmartOrder: (await this.pref.get('autoSmartOrder', '0')) === '1',
+        loudnessNorm: (await this.pref.get('loudnessNorm', '0')) === '1',
+        scrobbleEnabled: (await this.pref.get('scrobbleEnabled', '0')) === '1',
         mixFeatures: mixFeatures,
         fadeSeconds: fadeSeconds,
         themeMode: themeMode,

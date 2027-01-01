@@ -1,0 +1,430 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import * as zlib from 'node:zlib'
+import type { AudioQuality, ScrobblePayload } from '../shared/music'
+
+interface NeteaseLogRecord {
+  time: number
+  action: string
+  data: unknown
+}
+
+export interface NcblContext {
+  app: {
+    id: string
+    nsm: string
+    cid: string
+    channel: string
+    version: string
+    versionCode: string
+    buildCode: string
+  }
+  device: {
+    id: string
+    ti: string
+    sign: string
+    model: string
+    nnid: string
+    nuid: string
+    csrf: string
+    systemType: string
+    systemVersion: string
+  }
+  auth: {
+    token: string
+    sessionId: string
+    vipType: string
+  }
+}
+
+const SIGMA = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574]
+const RSA_N = 0xfd90bd466ff9bc8a3fec2fbcf263b90d5c564879fa5d7aab89b31c1d5cb4139dn
+const RSA_E = 65537n
+const MAGIC = Buffer.from('NCBL', 'ascii')
+const NCBL_VERSION = 3
+const HEADER_FIXED_LEN = 70
+const META_BLOCK_TYPE = 0x4343
+const DEFAULT_MAX_FRAME = 0x8000
+const FIELD_SEP = '\x01'
+const CLIENT_LOG3_URL = 'https://clientlog3.music.163.com/api/clientlog/encrypt/upload?multiupload=true'
+
+function rotl(x: number, n: number): number {
+  return ((x << n) | (x >>> (32 - n))) >>> 0
+}
+
+function quarterRound(s: Uint32Array, a: number, b: number, c: number, d: number): void {
+  s[a] = (s[a] + s[b]) >>> 0
+  s[d] ^= s[a]
+  s[d] = rotl(s[d], 16)
+  s[c] = (s[c] + s[d]) >>> 0
+  s[b] ^= s[c]
+  s[b] = rotl(s[b], 12)
+  s[a] = (s[a] + s[b]) >>> 0
+  s[d] ^= s[a]
+  s[d] = rotl(s[d], 8)
+  s[c] = (s[c] + s[d]) >>> 0
+  s[b] ^= s[c]
+  s[b] = rotl(s[b], 7)
+}
+
+function chachaBlock(key: Buffer, counter: number, nonce: Buffer): Buffer {
+  const state = new Uint32Array(16)
+  state[0] = SIGMA[0]
+  state[1] = SIGMA[1]
+  state[2] = SIGMA[2]
+  state[3] = SIGMA[3]
+  for (let i = 0; i < 8; i++) state[4 + i] = key.readUInt32LE(i * 4)
+  state[12] = counter >>> 0
+  state[13] = nonce.readUInt32LE(0)
+  state[14] = nonce.readUInt32LE(4)
+  state[15] = nonce.readUInt32LE(8)
+
+  const work = state.slice()
+  for (let i = 0; i < 10; i++) {
+    quarterRound(work, 0, 4, 8, 12)
+    quarterRound(work, 1, 5, 9, 13)
+    quarterRound(work, 2, 6, 10, 14)
+    quarterRound(work, 3, 7, 11, 15)
+    quarterRound(work, 0, 5, 10, 15)
+    quarterRound(work, 1, 6, 11, 12)
+    quarterRound(work, 2, 7, 8, 13)
+    quarterRound(work, 3, 4, 9, 14)
+  }
+
+  const out = Buffer.allocUnsafe(64)
+  for (let i = 0; i < 16; i++) out.writeUInt32LE((work[i] + state[i]) >>> 0, i * 4)
+  return out
+}
+
+function chacha20(key: Buffer, counter: number, nonce: Buffer, data: Buffer): Buffer {
+  const out = Buffer.allocUnsafe(data.length)
+  for (let off = 0; off < data.length; off += 64) {
+    const ks = chachaBlock(key, (counter + (off >>> 6)) >>> 0, nonce)
+    const end = Math.min(off + 64, data.length)
+    for (let i = off; i < end; i++) out[i] = data[i] ^ ks[i - off]
+  }
+  return out
+}
+
+function beToBig(buf: Buffer): bigint {
+  let n = 0n
+  for (const b of buf) n = (n << 8n) | BigInt(b)
+  return n
+}
+
+function bigToBe(n: bigint, len: number): Buffer {
+  const out = Buffer.alloc(len)
+  let value = n
+  for (let i = len - 1; i >= 0; i--) {
+    out[i] = Number(value & 0xffn)
+    value >>= 8n
+  }
+  return out
+}
+
+function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
+  let result = 1n
+  let b = base % mod
+  let e = exp
+  while (e > 0n) {
+    if (e & 1n) result = (result * b) % mod
+    b = (b * b) % mod
+    e >>= 1n
+  }
+  return result
+}
+
+export function rsaWrap(keyA: Buffer): Buffer {
+  return bigToBe(modPow(beToBig(keyA), RSA_E, RSA_N), 32)
+}
+
+function compressBody(buf: Buffer): Buffer {
+  const zstd = (zlib as unknown as { zstdCompressSync?: (input: Buffer) => Buffer }).zstdCompressSync
+  if (!zstd) throw new Error('当前运行时不支持 zstd，无法使用 NCBL 加密接口')
+  return zstd(buf)
+}
+
+export function encryptNCBL(meta: string | Buffer, body: string | Buffer): Buffer {
+  const metaBuf = Buffer.isBuffer(meta) ? meta : Buffer.from(meta, 'utf-8')
+  const bodyBuf = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf-8')
+  const keyA = randomBytes(32)
+  if (keyA[0] >= 0xa3) keyA[0] = 0xa2
+  const keyB = rsaWrap(keyA)
+  const uuid = randomBytes(16)
+  uuid[6] = (uuid[6] & 0x0f) | 0x40
+  uuid[8] = (uuid[8] & 0x3f) | 0x80
+  const nonce = uuid.subarray(0, 12)
+  const counter = uuid.readUInt32LE(12) >>> 2
+  const baseSeq = randomBytes(2).readUInt16LE(0)
+
+  const metaCipher = chacha20(keyB, counter, nonce, metaBuf)
+  const metaHead = Buffer.allocUnsafe(4)
+  metaHead.writeUInt16LE(META_BLOCK_TYPE, 0)
+  metaHead.writeUInt16LE(metaCipher.length, 2)
+  const metaBlock = Buffer.concat([metaHead, metaCipher])
+  const headerLen = HEADER_FIXED_LEN + metaBlock.length
+  const compressed = compressBody(bodyBuf)
+
+  const frames: Buffer[] = []
+  let seq = baseSeq
+  for (let off = 0; off < compressed.length || off === 0; off += DEFAULT_MAX_FRAME) {
+    const slice = compressed.subarray(off, off + DEFAULT_MAX_FRAME)
+    const cipher = chacha20(keyA, counter, nonce, slice)
+    const head = Buffer.allocUnsafe(6)
+    head.writeUInt16LE(cipher.length, 0)
+    head.writeUInt32LE(seq >>> 0, 2)
+    frames.push(head, cipher)
+    seq++
+    if (compressed.length === 0) break
+  }
+
+  const trailing = Buffer.concat(frames)
+  const frameCount = seq - baseSeq
+  const header = Buffer.alloc(HEADER_FIXED_LEN)
+  MAGIC.copy(header, 0)
+  header.writeUInt32LE(NCBL_VERSION, 4)
+  header.writeUInt16LE(headerLen, 8)
+  uuid.copy(header, 10)
+  keyB.copy(header, 26)
+  header.writeUInt32LE(baseSeq >>> 0, 58)
+  header.writeUInt32LE((baseSeq + frameCount - 1) >>> 0, 62)
+  header.writeUInt32LE(trailing.length, 66)
+  return Buffer.concat([header, metaBlock, trailing])
+}
+
+export function buildNcblRecords(records: NeteaseLogRecord[]): string {
+  return records
+    .map(({ time, action, data }) => [time, action, typeof data === 'string' ? data : JSON.stringify(data)].join(FIELD_SEP))
+    .join('')
+}
+
+export function parseCookieString(cookie: string): Record<string, string> {
+  const obj: Record<string, string> = {}
+  for (const part of cookie.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx <= 0) continue
+    const key = part.slice(0, idx).trim()
+    const val = part.slice(idx + 1).trim()
+    if (key) obj[key] = val
+  }
+  return obj
+}
+
+export function extractNcblContext(cookieStr: string): NcblContext {
+  const c = parseCookieString(cookieStr)
+  return {
+    app: {
+      id: c.appid || '',
+      nsm: c.WEVNSM || '1.0.0',
+      cid: c.WNMCID || `${randomBytes(3).toString('hex')}.${Date.now()}.01.0`,
+      channel: c.channel || 'netease',
+      version: c.appver || '3.1.37',
+      versionCode: c.versioncode || '205354',
+      buildCode: c.buildver || '',
+    },
+    device: {
+      id: c.deviceId || c.sDeviceId || '',
+      ti: c.NMTID || '',
+      sign: c.clientSign || '',
+      model: c.mode || c.mobilename || '',
+      nnid: c._ntes_nnid || ',',
+      nuid: c._ntes_nuid || '',
+      csrf: c.__csrf || '',
+      systemType: 'pc',
+      systemVersion: c.osver || 'Microsoft-Windows-10-Professional-build-19045-64bit',
+    },
+    auth: {
+      token: c.MUSIC_U || '',
+      sessionId: c['JSESSIONID-WYYY'] || '',
+      vipType: c.vipType || '',
+    },
+  }
+}
+
+function buildCookieHeader(ctx: NcblContext): string {
+  return [
+    `JSESSIONID-WYYY=${ctx.auth.sessionId}`,
+    `MUSIC_U=${ctx.auth.token}`,
+    `NMTID=${ctx.device.ti}`,
+    `WEVNSM=${ctx.app.nsm}`,
+    `WNMCID=${ctx.app.cid}`,
+    `__csrf=${ctx.device.csrf}`,
+    '__remember_me=true',
+    '_iuqxldmzr_=33',
+    `_ntes_nnid=${ctx.device.nnid}`,
+    `_ntes_nuid=${ctx.device.nuid}`,
+    `appver=${ctx.app.version}.${ctx.app.versionCode}`,
+    `channel=${ctx.app.channel}`,
+    `clientSign=${ctx.device.sign}`,
+    `deviceId=${ctx.device.id}`,
+    `mode=${ctx.device.model}`,
+    'ntes_kaola_ad=1',
+    `os=${ctx.device.systemType}`,
+    `osver=${ctx.device.systemVersion}`,
+  ].join('; ')
+}
+
+function buildMetaJson(ctx: NcblContext): string {
+  return JSON.stringify({
+    'JSESSIONID-WYYY': ctx.auth.sessionId,
+    MUSIC_U: ctx.auth.token,
+    NMTID: ctx.device.ti,
+    WEVNSM: ctx.app.nsm,
+    WNMCID: ctx.app.cid,
+    __csrf: ctx.device.csrf,
+    _iuqxldmzr_: '33',
+    _ntes_nnid: ctx.device.nnid,
+    _ntes_nuid: ctx.device.nuid,
+    appver: `${ctx.app.version}.${ctx.app.versionCode}`,
+    channel: ctx.app.channel,
+    clientSign: ctx.device.sign,
+    deviceId: ctx.device.id,
+    mode: ctx.device.model,
+    ntes_kaola_ad: '1',
+    os: ctx.device.systemType,
+    osver: ctx.device.systemVersion,
+  })
+}
+
+function buildMultipart(payload: Buffer): { boundary: string; fileName: string; body: Buffer } {
+  const boundary = randomUUID().replace(/-/g, '')
+  const fileName = `op_${Math.floor(Math.random() * 90000) + 10000}_0_${Math.floor(Math.random() * 4294967295) + 1}`
+  const crlf = '\r\n'
+  const header = [
+    `--${boundary}`,
+    `Content-Disposition: form-data; name="file"; filename="${fileName}"`,
+    'Content-Type: multipart/form-data',
+    '',
+    '',
+  ].join(crlf)
+  const footer = `${crlf}--${boundary}--${crlf}`
+  return {
+    boundary,
+    fileName,
+    body: Buffer.concat([Buffer.from(header, 'utf-8'), payload, Buffer.from(footer, 'utf-8')]),
+  }
+}
+
+function qualityBitrateKbps(quality?: AudioQuality): number {
+  if (quality === 'hires' || quality === 'lossless') return 999
+  if (quality === 'exhigh') return 320
+  return 128
+}
+
+function toNcblSourceType(sourceType?: ScrobblePayload['sourceType']): string {
+  if (sourceType === 'playlist') return 'list'
+  if (sourceType === 'album') return 'album'
+  if (sourceType === 'fm') return 'fm'
+  return 'track'
+}
+
+async function uploadNcblPacket(ctx: NcblContext, metaJson: string, body: string, cookieHeader: string): Promise<boolean> {
+  const payload = encryptNCBL(metaJson, body)
+  const multipart = buildMultipart(payload)
+  let resp: Response | null = null
+  let lastErr: unknown = null
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      resp = await fetch(CLIENT_LOG3_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': `multipart/form-data; boundary=${multipart.boundary}`,
+          Referer: 'https://music.163.com/di',
+          'User-Agent': `Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/${ctx.app.version}`,
+          'Accept-Encoding': 'gzip,deflate',
+          'Accept-Language': 'zh-CN,zh;q=0.8',
+          Cookie: cookieHeader,
+        },
+        body: new Uint8Array(multipart.body),
+        signal: AbortSignal.timeout(12_000),
+      })
+      break
+    } catch (error) {
+      lastErr = error
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250))
+    }
+  }
+  if (!resp) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
+  const text = await resp.text()
+  try {
+    const parsed = JSON.parse(text) as { code?: number; data?: { successfiles?: string[] } }
+    return parsed.code === 200 && Boolean(parsed.data?.successfiles?.includes(multipart.fileName))
+  } catch {
+    return false
+  }
+}
+
+export async function reportNcblScrobble(payload: ScrobblePayload, cookie: string): Promise<boolean> {
+  const ctx = extractNcblContext(cookie)
+  if (!ctx.auth.token) return false
+  const totalSec = Math.max(1, Math.round(payload.durationSec || payload.playedSec))
+  const playedSec = Math.max(1, Math.min(Math.round(payload.playedSec), totalSec))
+  const sourceType = toNcblSourceType(payload.sourceType)
+  const sourceId = payload.sourceId || payload.id
+  const bitrate = qualityBitrateKbps(payload.quality)
+  const level = payload.quality || 'exhigh'
+  const ts = Math.floor(Date.now() / 1000)
+
+  const plvData = {
+    mode: 'circulation',
+    download: 0,
+    alg: '',
+    status: 'front',
+    id: payload.id,
+    bitrate,
+    type: 'song',
+    is_listentogether: 0,
+    source: sourceType,
+    is_heart: 0,
+    resource_ratio: '',
+    resource_time: totalSec,
+    musiceffect_id: '',
+    app_mode: 2,
+    bitrate_level: level,
+    vipType: ctx.auth.vipType,
+    fee: 0,
+    file: 4,
+    rightSource: 0,
+    sourceId,
+    sourcetype: sourceType,
+    libra_abt: '',
+    channel: ctx.app.channel,
+    curStartChannel: '',
+  }
+  const pldData = {
+    mode: 'circulation',
+    download: 0,
+    alg: '',
+    status: 'front',
+    id: payload.id,
+    time: playedSec,
+    type: 'song',
+    is_listentogether: 0,
+    source: sourceType,
+    is_heart: 0,
+    realtime: playedSec,
+    resource_ratio: '',
+    resource_time: totalSec,
+    musiceffect_id: '1001',
+    app_mode: 1,
+    lyriceffect: 'default',
+    displayMode: 'classic',
+    bitrate,
+    bitrate_level: level,
+    vipType: ctx.auth.vipType,
+    fee: 0,
+    file: 4,
+    rightSource: 0,
+    sourceId,
+    sourcetype: sourceType,
+    end: 'interrupt',
+    libra_abt: '',
+    channel: ctx.app.channel,
+    curStartChannel: '',
+  }
+
+  const metaJson = buildMetaJson(ctx)
+  const cookieHeader = buildCookieHeader(ctx)
+  const plvOk = await uploadNcblPacket(ctx, metaJson, buildNcblRecords([{ time: ts, action: '_plv', data: plvData }]), cookieHeader)
+  if (!plvOk) return false
+  return uploadNcblPacket(ctx, metaJson, buildNcblRecords([{ time: ts, action: '_pld', data: pldData }]), cookieHeader)
+}

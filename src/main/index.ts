@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, session as electronSession, Tray, type IpcMainInvokeEvent } from 'electron'
 import { BeatModelStore, MixStreams, stemModelBaseUrl, stemModels, streamSegment } from './mix-assets'
-import { beatModelEvent, channels, PAGE_SIZE, stemModelEvent, syncCommandEvent, syncStatusEvent, type MusicApi, type PersonalFmMode, type PersonalFmSubMode, type SearchKind, type Track } from '../shared/music'
+import { beatModelEvent, channels, PAGE_SIZE, stemModelEvent, syncCommandEvent, syncStatusEvent, type MusicApi, type PersonalFmMode, type PersonalFmSubMode, type ScrobblePayload, type SearchKind, type Track } from '../shared/music'
+import { reportNcblScrobble } from './scrobble'
 import { SyncManager } from './sync-server'
 import { windowChannels } from '../shared/window'
 import { recognizeAudio } from './audio-match'
@@ -293,6 +294,28 @@ const endpoints: MusicApi = {
     const songId = idOf(id)
     const response = await callNetease('fm_trash', { id: songId, time: 25 }, auth)
     bodyOf(response, '提交不喜欢反馈失败，请稍后重试。')
+  },
+  async scrobble(payload: ScrobblePayload) {
+    const auth = currentCookie()
+    if (!auth) return false
+    const trackId = upstreamId(payload?.id)
+    if (!trackId) return false
+    const action = payload.action === 'startPlay' ? 'startPlay' : 'play'
+    const playedSec = Math.max(0, Math.round(Number(payload.playedSec) || 0))
+    if (action === 'play' && playedSec <= 0) return false
+    const mode = payload.mode === 'legacy' ? 'legacy' : 'ncbl'
+    if (mode === 'ncbl') {
+      if (action === 'startPlay') return true
+      return reportNcblScrobble({ ...payload, id: trackId, playedSec, mode: 'ncbl' }, auth)
+    }
+    const sourceId = upstreamId(payload.sourceId) || trackId
+    const response = await callNetease('scrobble', {
+      id: trackId,
+      sourceid: sourceId,
+      ...(action === 'play' ? { time: playedSec } : {}),
+    }, auth)
+    const body = record(response.body)
+    return response.status === 200 && (body.code === 200 || body.data === 'success')
   },
   async search(query, kind: SearchKind, offset) {
     if (typeof query !== 'string' || !query.trim() || query.length > 100) throw new Error('请输入有效的搜索词。')

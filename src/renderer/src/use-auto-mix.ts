@@ -12,6 +12,7 @@ export function readAutoMix() {
 
 interface Options {
   enabled: boolean
+  loudnessNorm: boolean
   audio: HTMLAudioElement
   current: Stream | null
   next: Stream | null
@@ -26,7 +27,7 @@ interface Options {
 }
 
 export function useAutoMix({
-  enabled, audio, current, next, currentTrackId, nextTrackId, duration, nextDuration, fade, accountId,
+  enabled, loudnessNorm, audio, current, next, currentTrackId, nextTrackId, duration, nextDuration, fade, accountId,
   onFeaturesRecorded, advance,
 }: Options) {
   const [message, setMessage] = useState('')
@@ -38,14 +39,26 @@ export function useAutoMix({
   onFeatures.current = onFeaturesRecorded
 
   useEffect(() => {
-    if (!enabled) {
-      engine.current?.cancel()
+    if (!enabled) engine.current?.cancel()
+    if (!enabled && !loudnessNorm) {
+      engine.current?.setLoudnessEnabled(false)
       return
     }
     try {
       engine.current ??= new MixEngine(audio)
-    } catch { setMessage('当前设备无法启用混音') }
-  }, [audio, enabled])
+      engine.current.setLoudnessEnabled(loudnessNorm)
+      if (loudnessNorm && engine.current.context.state === 'suspended') {
+        void engine.current.context.resume().catch(() => {})
+      }
+    } catch {
+      if (enabled) setMessage('当前设备无法启用混音')
+    }
+  }, [audio, enabled, loudnessNorm])
+
+  useEffect(() => {
+    void current?.url
+    engine.current?.resetLoudness(current?.gainDb, current?.peak)
+  }, [current?.url, current?.gainDb, current?.peak])
   useEffect(() => () => engine.current?.close(), [])
   useEffect(() => {
     void accountId

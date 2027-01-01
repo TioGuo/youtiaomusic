@@ -83,6 +83,7 @@ import {
   QUALITY_OPTIONS,
   qualityLabel,
   QualityOption,
+  reportListeningScrobble,
   resolveStream,
   searchArtists,
   SearchKind,
@@ -271,6 +272,14 @@ struct Index {
   @State private sleepRemainingSec: number = 0
   @State private fadeSeconds: number = 2
   @State private playbackSpeed: number = 1.0
+  @State private loudnessNorm: boolean = false
+  @State private scrobbleEnabled: boolean = false
+  private currentStreamGainDb: number = 0
+  private scrobbleSongId: number = 0
+  private scrobbleAccountId: number = 0
+  private scrobbleStarted: boolean = false
+  private scrobblePlayedMs: number = 0
+  private scrobblePlaySince: number = 0
 
   // Cover-derived dynamic theme
   @State private palette: CoverPalette = DEFAULT_PALETTE
@@ -399,6 +408,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.settleScrobbleRound()
     this.stopSyncClockTimer()
     this.stopSyncHost(true)
     this.syncClient.stopDiscovery()
@@ -447,6 +457,8 @@ struct Index {
       this.showRomanization = prefs.showRomanization
       this.autoMix = prefs.autoMix
       this.autoSmartOrder = prefs.autoSmartOrder
+      this.loudnessNorm = prefs.loudnessNorm
+      this.scrobbleEnabled = prefs.scrobbleEnabled
       this.mixFeatures = prefs.mixFeatures
       this.fadeSeconds = prefs.fadeSeconds
       this.themeMode = prefs.themeMode
@@ -2198,22 +2210,85 @@ struct Index {
     this.showBanner(`播放倍速：${rate}x`)
   }
 
+  private targetPlaybackVolume(): number {
+    if (!this.loudnessNorm || !Number.isFinite(this.currentStreamGainDb) || this.currentStreamGainDb >= -0.05) {
+      return 1.0
+    }
+    const linear = Math.pow(10, this.currentStreamGainDb / 20)
+    return Math.max(0.25, Math.min(1.0, linear))
+  }
+
+  private settleScrobbleRound(): void {
+    if (this.scrobblePlaySince > 0) {
+      this.scrobblePlayedMs += Math.max(0, Date.now() - this.scrobblePlaySince)
+      this.scrobblePlaySince = 0
+    }
+    const playedSec = Math.round(this.scrobblePlayedMs / 1000)
+    if (
+      this.scrobbleEnabled &&
+      this.scrobbleStarted &&
+      this.scrobbleSongId > 0 &&
+      playedSec > 0 &&
+      this.account !== null &&
+      this.account.id === this.scrobbleAccountId
+    ) {
+      reportListeningScrobble(this.scrobbleSongId, playedSec, 'play').catch(() => {})
+    }
+    this.scrobbleSongId = 0
+    this.scrobbleAccountId = 0
+    this.scrobbleStarted = false
+    this.scrobblePlayedMs = 0
+    this.scrobblePlaySince = 0
+  }
+
+  private beginScrobbleRound(songId: number): void {
+    this.settleScrobbleRound()
+    this.scrobbleSongId = songId
+    this.scrobbleAccountId = this.account?.id ?? 0
+    this.scrobbleStarted = false
+    this.scrobblePlayedMs = 0
+    this.scrobblePlaySince = 0
+  }
+
+  private onScrobblePlaybackState(isNowPlaying: boolean): void {
+    if (this.scrobbleSongId <= 0) return
+    if (isNowPlaying) {
+      if (
+        !this.scrobbleStarted &&
+        this.scrobbleEnabled &&
+        this.account !== null &&
+        this.account.id === this.scrobbleAccountId
+      ) {
+        this.scrobbleStarted = true
+        reportListeningScrobble(this.scrobbleSongId, 0, 'startPlay').catch(() => {})
+      }
+      if (this.scrobblePlaySince <= 0) {
+        this.scrobblePlaySince = Date.now()
+      }
+    } else if (this.scrobblePlaySince > 0) {
+      this.scrobblePlayedMs += Math.max(0, Date.now() - this.scrobblePlaySince)
+      this.scrobblePlaySince = 0
+    }
+  }
+
   private rampVolumeIn(player: media.AVPlayer): void {
     this.stopFadeTimer()
+    const target = this.targetPlaybackVolume()
     if (this.fadeWindow() <= 0) {
-      try { player.setVolume(1.0) } catch {}
+      try { player.setVolume(target) } catch {}
       return
     }
     const totalMs = Math.min(this.fadeWindow() * 400, 1400)
     const startWall = Date.now()
-    try { player.setVolume(0.06) } catch {}
+    const floor = Math.min(0.06, target * 0.1)
+    try { player.setVolume(floor) } catch {}
     this.fadeTimer = setInterval(() => {
       if (this.player !== player || player.state !== 'playing') {
         this.stopFadeTimer()
         return
       }
       const ratio = Math.min(1, (Date.now() - startWall) / totalMs)
-      try { player.setVolume(0.06 + 0.94 * ratio) } catch {}
+      try { player.setVolume(floor + (target - floor) * ratio) } catch {}
       if (ratio >= 1) {
         this.stopFadeTimer()
       }
@@ -3389,6 +3464,7 @@ struct Index {
     }
     this.actualQuality = resolved.quality
     this.isTrialStream = resolved.isTrial
+    this.currentStreamGainDb = resolved.gainDb ?? 0
     this.mixSource = resolved.url
     return resolved.url
   }
@@ -3454,6 +3530,7 @@ struct Index {
     }
     if (isNowPlaying !== this.playing) {
       this.playing = isNowPlaying
+      this.onScrobblePlaybackState(isNowPlaying)
       this.playTrigger++
       this.syncSmoothClock(this.elapsedMs, true)
       this.updateLyricClockState()
@@ -3543,6 +3620,8 @@ struct Index {
     if (index < 0 || index >= this.queue.length) return
     const token = ++this.playId
     const song = this.queue[index]
+    this.currentStreamGainDb = 0
+    this.beginScrobbleRound(song.id)
     this.currentIndex = index
     this.song = song
     if (this.fmActive) {
@@ -4219,6 +4298,8 @@ struct Index {
       showRomanization: this.showRomanization,
       autoMix: this.autoMix,
       autoSmartOrder: this.autoSmartOrder,
+      loudnessNorm: this.loudnessNorm,
+      scrobbleEnabled: this.scrobbleEnabled,
       mixWebReady: this.mixWebReady,
       mixState: this.mixState,
       mixProgress: this.mixProgress,
@@ -4258,6 +4339,19 @@ struct Index {
       },
       onToggleAutoSmartOrder: (enabled: boolean) => {
         this.toggleAutoSmartOrder(enabled)
+      },
+      onToggleLoudnessNorm: (enabled: boolean) => {
+        this.loudnessNorm = enabled
+        this.store.saveString('loudnessNorm', enabled ? '1' : '0').catch(() => {})
+        if (this.player && this.playing) {
+          try { this.player.setVolume(this.targetPlaybackVolume()) } catch {}
+        }
+        this.showBanner(enabled ? '已开启音量均衡 (Beta)' : '已关闭音量均衡')
+      },
+      onToggleScrobble: (enabled: boolean) => {
+        this.scrobbleEnabled = enabled
+        this.store.saveString('scrobbleEnabled', enabled ? '1' : '0').catch(() => {})
+        this.showBanner(enabled ? '已开启听歌打卡 (Beta)' : '已关闭听歌打卡')
       },
       onDownloadStemModel: () => {
         this.stemModelStore.download((st: StemModelStatus) => {
