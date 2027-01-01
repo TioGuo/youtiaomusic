@@ -12,6 +12,7 @@ import type { SyncCommand, SyncPeer, SyncStatus } from '../shared/sync'
 import { windowChannels, type WindowControls } from '../shared/window'
 
 const music: MusicBridge = {
+  appVersion: () => ipcRenderer.invoke(channels.appVersion),
   discover: () => ipcRenderer.invoke(channels.discover),
   dailyRecommendations: () => ipcRenderer.invoke(channels.dailyRecommendations),
   heartbeatTracks: seedTrackId => ipcRenderer.invoke(channels.heartbeatTracks, seedTrackId),

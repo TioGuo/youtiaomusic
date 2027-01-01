@@ -194,6 +194,9 @@ const community = new CommunityIndex()
 const ttml = new MemoryCache<string>(64, 60 * 60_000)
 
 const endpoints: MusicApi = {
+  async appVersion() {
+    return app.getVersion()
+  },
   async discover() {
     return catalogFor(currentAccount()).discovery.load('home', async () => {
       const response = await callNetease('personalized', { limit: 10 }, currentCookie())

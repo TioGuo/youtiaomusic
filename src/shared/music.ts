@@ -141,6 +141,7 @@ export interface CommentPage {
 }
 
 export interface MusicApi {
+  appVersion(): Promise<string>
   discover(): Promise<Playlist[]>
   dailyRecommendations(): Promise<Track[]>
   heartbeatTracks(seedTrackId?: string): Promise<Track[]>
@@ -199,6 +200,7 @@ export interface MusicApi {
 }
 
 export const channels = {
+  appVersion: 'music:app-version',
   discover: 'music:discover',
   dailyRecommendations: 'music:daily-recommendations',
   heartbeatTracks: 'music:heartbeat-tracks',
