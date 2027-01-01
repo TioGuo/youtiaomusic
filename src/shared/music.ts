@@ -27,10 +27,29 @@ export interface Track {
   title: string
   artists: ArtistCredit[]
   album: string
+  albumId?: string | null
   cover: string | null
   durationMs: number
   /** NetEase mark bit 1048576, shown as the 🅴 badge. */
   explicit?: boolean
+}
+
+export type ArtistTrackOrder = 'hot' | 'time'
+
+export interface AlbumSummary {
+  id: string
+  name: string
+  cover: string | null
+  artist: ArtistCredit | null
+  publishTime: number
+  size: number
+  subType: string
+}
+
+export interface AlbumDetail {
+  album: AlbumSummary
+  description: string
+  tracks: Track[]
 }
 
 export interface Playlist {
@@ -172,7 +191,9 @@ export interface MusicApi {
   personalFmTrash(id: string): Promise<void>
   search(query: string, kind: SearchKind, offset: number): Promise<SearchPage>
   artist(id: string): Promise<Artist>
-  artistTracks(id: string, offset: number): Promise<Page<Track>>
+  artistTracks(id: string, offset: number, order?: ArtistTrackOrder): Promise<Page<Track>>
+  artistAlbums(id: string, offset: number): Promise<Page<AlbumSummary>>
+  album(id: string): Promise<AlbumDetail>
   playlist(id: string, offset: number): Promise<PlaylistPage>
   playlistTracks(ids: string[]): Promise<Track[]>
   library(offset: number): Promise<Page<Playlist>>
@@ -234,6 +255,8 @@ export const channels = {
   search: 'music:search',
   artist: 'music:artist',
   artistTracks: 'music:artist-tracks',
+  artistAlbums: 'music:artist-albums',
+  album: 'music:album',
   playlist: 'music:playlist',
   playlistTracks: 'music:playlist-tracks',
   library: 'music:library',

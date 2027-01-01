@@ -383,6 +383,32 @@
   .playlist-heading .context-label { display: inline-flex; gap: 7px; margin-bottom: 8px; align-items: center; color: var(--accent-light); font-size: 12px; }
   .playlist-heading h1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .playlist-heading small { display: block; margin-top: 8px; color: var(--muted); font-size: 11px; }
+  .album-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-top: 8px;
+  }
+  .album-meta-row small { margin-top: 0; font-size: 12px; }
+  .album-artist-link, .album-link {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+  }
+  .album-artist-link { color: var(--accent-light); font-size: 13px; font-weight: 600; }
+  .album-artist-link:hover, .album-link:hover { text-decoration: underline; }
+  .album-column .album-link {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .playlist-play { margin: 16px 0 10px; }
   .playlist-toolbar {
     display: flex;

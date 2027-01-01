@@ -394,11 +394,27 @@ export struct NowPlayingStageView {
   }
 
   private openArtistCredit(artist: Artist, collapseInLandscape: boolean): void {
-    this.artistPickerOpen = false
+    this.setArtistPickerOpen(false)
     if (collapseInLandscape || !this.isSplitPane) {
       this.onCollapse()
     }
     this.onOpenArtist(artist.id ?? 0, artist.name)
+  }
+
+  private setArtistPickerOpen(open: boolean): void {
+    this.getUIContext().animateTo({
+      curve: curves.interpolatingSpring(0, 1, 240, 26)
+    }, () => {
+      this.artistPickerOpen = open
+    })
+  }
+
+  private setFmPickerOpen(open: boolean): void {
+    this.getUIContext().animateTo({
+      curve: curves.interpolatingSpring(0, 1, 240, 26)
+    }, () => {
+      this.fmPickerOpen = open
+    })
   }
 
   private handleArtistTap(collapseInLandscape: boolean): void {
@@ -408,7 +424,7 @@ export struct NowPlayingStageView {
       this.openArtistCredit(list[0], collapseInLandscape)
       return
     }
-    this.artistPickerOpen = true
+    this.setArtistPickerOpen(true)
   }
 
   @Builder
@@ -465,7 +481,7 @@ export struct NowPlayingStageView {
     .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
     .border({ width: 0.8, color: this.colors.borderStrong })
     .alignItems(VerticalAlign.Center)
-    .onClick(() => { this.fmPickerOpen = true })
+    .onClick(() => { this.setFmPickerOpen(true) })
   }
 
   @Builder
@@ -1528,8 +1544,8 @@ export struct NowPlayingStageView {
           .width('100%')
           .height('100%')
           .backgroundColor(this.colors.scrimMedium)
-          .onClick(() => { this.artistPickerOpen = false })
-          .transition(TransitionEffect.OPACITY)
+          .onClick(() => { this.setArtistPickerOpen(false) })
+          .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
 
         Column({ space: 10 }) {
           Row() {
@@ -1542,7 +1558,7 @@ export struct NowPlayingStageView {
               .fontSize(18)
               .fontColor([this.colors.textSecondary])
               .padding(6)
-              .onClick(() => { this.artistPickerOpen = false })
+              .onClick(() => { this.setArtistPickerOpen(false) })
           }
           .width('100%')
           .padding({
@@ -1612,8 +1628,8 @@ export struct NowPlayingStageView {
           .width('100%')
           .height('100%')
           .backgroundColor(this.colors.scrimMedium)
-          .onClick(() => { this.fmPickerOpen = false })
-          .transition(TransitionEffect.OPACITY)
+          .onClick(() => { this.setFmPickerOpen(false) })
+          .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
 
         Column({ space: 12 }) {
           Row({ space: 10 }) {
@@ -1633,14 +1649,14 @@ export struct NowPlayingStageView {
               .borderRadius(12)
               .backgroundColor(this.colors.surfaceCard)
               .onClick(() => {
-                this.fmPickerOpen = false
+                this.setFmPickerOpen(false)
                 this.onSelectFmChannel(this.fmChannelId)
               })
             SymbolGlyph($r('sys.symbol.xmark'))
               .fontSize(18)
               .fontColor([this.colors.textSecondary])
               .padding(6)
-              .onClick(() => { this.fmPickerOpen = false })
+              .onClick(() => { this.setFmPickerOpen(false) })
           }
           .width('100%')
           .padding({
@@ -1677,7 +1693,7 @@ export struct NowPlayingStageView {
                 .backgroundColor(this.fmChannelId === channel.id ? this.colors.surfaceElevated : this.colors.surfaceCard)
                 .border({ width: 0.8, color: this.fmChannelId === channel.id ? this.accent : Color.Transparent })
                 .onClick(() => {
-                  this.fmPickerOpen = false
+                  this.setFmPickerOpen(false)
                   this.onSelectFmChannel(channel.id)
                 })
               }
@@ -1699,7 +1715,16 @@ export struct NowPlayingStageView {
         .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
         .border({ width: 0.9, color: this.colors.borderStrong })
         .shadow({ radius: 34, color: this.colors.scrimMedium, offsetY: -8 })
-        .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+        .transition(
+          TransitionEffect.asymmetric(
+            TransitionEffect.move(TransitionEdge.BOTTOM)
+              .combine(TransitionEffect.OPACITY)
+              .animation({ curve: curves.interpolatingSpring(0, 1, 240, 26) }),
+            TransitionEffect.move(TransitionEdge.BOTTOM)
+              .combine(TransitionEffect.OPACITY)
+              .animation({ duration: 220, curve: Curve.EaseIn })
+          )
+        )
       }
     }
     .width('100%')

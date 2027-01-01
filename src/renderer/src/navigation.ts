@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { flushSync } from 'react-dom'
-import type { Playlist, SearchKind } from '../../shared/music'
+import type { AlbumSummary, Playlist, SearchKind } from '../../shared/music'
 
 export type Route =
   | { kind: 'home' }
@@ -11,6 +11,7 @@ export type Route =
   | { kind: 'search'; query: string; type: SearchKind }
   | { kind: 'playlist'; id: string; summary?: Playlist }
   | { kind: 'artist'; id: string; name: string }
+  | { kind: 'album'; id: string; summary?: AlbumSummary }
 
 interface Navigation {
   routes: Route[]
@@ -52,6 +53,7 @@ export function useNavigation() {
       || (route.kind === 'search' && next.kind === 'search' && route.query === next.query)
       || (route.kind === 'playlist' && next.kind === 'playlist' && route.id === next.id)
       || (route.kind === 'artist' && next.kind === 'artist' && route.id === next.id)
+      || (route.kind === 'album' && next.kind === 'album' && route.id === next.id)
     )) return
     // 侧栏歌单都是首页下的同级入口，搜索结果和艺人详情仍保留实际来路。
     const routes = fromHome

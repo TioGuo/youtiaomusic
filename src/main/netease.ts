@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { audioQualities, type Account, type Artist, type AudioQuality, type Playlist, type SongComment, type Stream, type Track } from '../shared/music'
+import { audioQualities, type Account, type AlbumSummary, type Artist, type AudioQuality, type Playlist, type SongComment, type Stream, type Track } from '../shared/music'
 import { isExplicitMark } from '../shared/explicit'
 
 // Keep the package external. Its main entry loads endpoint modules from disk.
@@ -105,9 +105,29 @@ export function trackOf(value: unknown): Track | null {
     title: string(track.name) || '未知歌曲',
     artists: artists.map(artist => ({ id: upstreamId(artist.id) || null, name: string(artist.name) })).filter(artist => artist.name),
     album: string(album.name),
+    albumId: upstreamId(album.id) || null,
     cover: neteaseMedia(album.picUrl),
     durationMs: Math.max(0, number(track.dt ?? track.duration)),
     explicit: isExplicitMark(track.mark),
+  }
+}
+
+export function albumOf(value: unknown): AlbumSummary | null {
+  const album = record(value)
+  const id = upstreamId(album.id)
+  if (!id) return null
+  const primaryArtist = record(album.artist)
+  const fallbackArtist = record(list(album.artists)[0])
+  const artistName = string(primaryArtist.name) || string(fallbackArtist.name)
+  const artistId = upstreamId(primaryArtist.id) || upstreamId(fallbackArtist.id) || null
+  return {
+    id,
+    name: string(album.name) || '未知专辑',
+    cover: neteaseMedia(album.picUrl ?? album.blurPicUrl),
+    artist: artistName ? { id: artistId, name: artistName } : null,
+    publishTime: Math.max(0, number(album.publishTime)),
+    size: Math.max(0, number(album.size)),
+    subType: string(album.subType) || string(album.type),
   }
 }
 

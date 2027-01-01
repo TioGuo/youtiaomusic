@@ -1,10 +1,10 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AudioLines, CaseSensitive, ChevronDown, ChevronRight, CircleAlert, Copy, Disc3, Languages, ListMusic, LoaderCircle,
   ArrowRight, Check, MicVocal, Minus, MonitorSpeaker, Music2, Pause, Play, Plus, Radio, RefreshCw, Repeat, Repeat1, Settings, Shuffle, SkipBack, SkipForward,
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
-import { audioQualities, findPersonalFmChannel, personalFmChannels, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
+import { audioQualities, findPersonalFmChannel, personalFmChannels, type Account, type AlbumSummary, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
 import { sizedCoverUrl } from '../../shared/cover-color'
 import type { WindowAction } from '../../shared/window'
 import { playbackModes } from './player-logic'
@@ -152,15 +152,19 @@ export function ExplicitBadge() {
   </svg>
 }
 
-export function TrackList({ tracks, player, onPlay, onForget, selection }: {
+export const AlbumNavigationContext = createContext<((album: AlbumSummary) => void) | null>(null)
+
+export function TrackList({ tracks, player, onPlay, onForget, selection, playlistTitle }: {
   tracks: Track[]
   player: Player
   onPlay?: (index: number) => void
   onForget?: (id: string) => void
   selection?: TrackSelection
+  playlistTitle?: string
 }) {
   const likes = useContext(LikedSongsContext)
-  const playRow = onPlay ?? ((index: number) => player.playList(tracks, index))
+  const openAlbum = useContext(AlbumNavigationContext)
+  const playRow = onPlay ?? ((index: number) => player.playList(tracks, index, [], playlistTitle))
   return (
     <div className="track-table" role="table" aria-label="歌曲列表">
       <div className="track-heading" role="row">
@@ -201,7 +205,21 @@ export function TrackList({ tracks, player, onPlay, onForget, selection }: {
                 <span className="track-info"><span className="track-title-row"><strong>{track.title}</strong>{track.explicit === true && <ExplicitBadge />}</span><small>{artistNames(track)}</small></span>
               </button>
             </span>
-            <span role="cell" className="album-column" title={track.album}>{track.album || '—'}</span>
+            <span role="cell" className="album-column" title={track.album}>
+              {track.album && track.albumId && openAlbum ? (
+                <button type="button" className="album-link" onClick={() => openAlbum({
+                  id: track.albumId!,
+                  name: track.album,
+                  cover: track.cover,
+                  artist: track.artists[0] ?? null,
+                  publishTime: 0,
+                  size: 0,
+                  subType: '',
+                })}>
+                  {track.album}
+                </button>
+              ) : (track.album || '—')}
+            </span>
             <span role="cell" className="track-actions">
               {!selection && likes && <LikeSongButton track={track} likes={likes} inList />}
               {!selection && <button className="icon-button queue-add" title="添加到队列" aria-label={'添加到队列 ' + track.title}
@@ -541,6 +559,7 @@ export function LyricsView({ player, close, openArtist }: {
   close: () => void
   openArtist: (artist: ArtistCredit) => void
 }) {
+  const openAlbum = useContext(AlbumNavigationContext)
   const track = player.selected
   const [translation, setTranslation] = useState(true)
   const [romanization, setRomanization] = useState(true)
@@ -566,7 +585,21 @@ export function LyricsView({ player, close, openArtist }: {
           </div>}
           <div className="lyrics-metadata">
             <p><MicVocal aria-hidden="true" size={15} /><ArtistLinks track={track} openArtist={openArtist} /></p>
-            {track.album && <p title={track.album}><Disc3 aria-hidden="true" size={15} /><span>{track.album}</span></p>}
+            {track.album && <p title={track.album}><Disc3 aria-hidden="true" size={15} />
+              {track.albumId && openAlbum ? (
+                <button type="button" className="album-link" onClick={() => openAlbum({
+                  id: track.albumId!,
+                  name: track.album,
+                  cover: track.cover,
+                  artist: track.artists[0] ?? null,
+                  publishTime: 0,
+                  size: 0,
+                  subType: '',
+                })}>
+                  {track.album}
+                </button>
+              ) : <span>{track.album}</span>}
+            </p>}
             {player.playlistTitle && <p title={player.playlistTitle}><ListMusic aria-hidden="true" size={15} /><span>{player.playlistTitle}</span></p>}
           </div>
           <div className="lyrics-options" role="group" aria-label="歌词显示">

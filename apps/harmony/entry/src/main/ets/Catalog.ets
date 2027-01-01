@@ -66,8 +66,43 @@ export interface Artist {
 }
 
 export interface Album {
+  id?: number
   name: string
   picUrl: string
+}
+
+export interface AlbumSummary {
+  id: number
+  name: string
+  cover: string
+  artistId: number
+  artistName: string
+  publishTime: number
+  size: number
+  subType: string
+}
+
+export interface AlbumDetail {
+  id: number
+  name: string
+  cover: string
+  artistId: number
+  artistName: string
+  publishTime: number
+  size: number
+  subType: string
+  description: string
+  tracks: Song[]
+}
+
+export interface ArtistSongsPage {
+  songs: Song[]
+  hasMore: boolean
+}
+
+export interface ArtistAlbumsPage {
+  albums: AlbumSummary[]
+  hasMore: boolean
 }
 
 export interface Song {
@@ -405,6 +440,35 @@ interface ArtistTopSongsResponse {
   songs?: RawTrack[]
 }
 
+interface RawAlbumItem {
+  id?: number
+  name?: string
+  picUrl?: string
+  blurPicUrl?: string
+  publishTime?: number
+  size?: number
+  subType?: string
+  type?: string
+  description?: string
+  artist?: RawArtist
+  artists?: RawArtist[]
+}
+
+interface ArtistSongsResponse {
+  songs?: RawTrack[]
+  more?: boolean
+}
+
+interface ArtistAlbumsResponse {
+  hotAlbums?: RawAlbumItem[]
+  more?: boolean
+}
+
+interface AlbumDetailResponse {
+  album?: RawAlbumItem
+  songs?: RawTrack[]
+}
+
 interface AmllApiData {
   lyrics?: string
 }
@@ -637,6 +701,7 @@ function normalizeTrack(raw: RawTrack, fallbackCover: string = ''): Song | null 
   const artists = raw.ar ?? raw.artists ?? []
   const albumRaw = raw.al ?? raw.album
   const album: Album = {
+    id: albumRaw?.id,
     name: albumRaw?.name ?? '',
     picUrl: albumRaw?.picUrl ?? fallbackCover
   }
@@ -1163,6 +1228,102 @@ export async function fetchArtistDetail(id: number): Promise<ArtistDetail> {
     cover: mediaUrl(artist?.picUrl ?? artist?.img1v1Url ?? '', 400),
     description: (artist?.briefDesc ?? '').replace(/\s+/g, ' ').trim(),
     songs: songs
+  }
+}
+
+export function formatAlbumYear(timestamp: number): string {
+  if (!timestamp || !Number.isFinite(timestamp) || timestamp <= 0) return ''
+  const year = new Date(timestamp + 8 * 3600000).getUTCFullYear()
+  return year >= 1900 && year <= 2100 ? String(year) : ''
+}
+
+export function formatAlbumDate(timestamp: number): string {
+  if (!timestamp || !Number.isFinite(timestamp) || timestamp <= 0) return ''
+  const d = new Date(timestamp + 8 * 3600000)
+  const y = d.getUTCFullYear()
+  if (y < 1900 || y > 2100) return ''
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function normalizeAlbumSummary(raw: RawAlbumItem): AlbumSummary | null {
+  const id = raw.id ?? 0
+  if (id <= 0) return null
+  const primary = raw.artist ?? (raw.artists && raw.artists.length > 0 ? raw.artists[0] : undefined)
+  return {
+    id: id,
+    name: raw.name ?? '未知专辑',
+    cover: mediaUrl(raw.picUrl ?? raw.blurPicUrl ?? '', 360),
+    artistId: primary?.id ?? 0,
+    artistName: primary?.name ?? '',
+    publishTime: raw.publishTime ?? 0,
+    size: raw.size ?? 0,
+    subType: raw.subType ?? raw.type ?? ''
+  }
+}
+
+export async function fetchArtistSongs(
+  id: number,
+  offset: number = 0,
+  order: 'hot' | 'time' = 'time'
+): Promise<ArtistSongsPage> {
+  const raw = await requestApi(`v1/artist/songs?id=${id}&order=${order}&limit=30&offset=${offset}`)
+  const parsed = JSON.parse(raw) as ArtistSongsResponse
+  const rawTracks = parsed.songs ?? []
+  const songs: Song[] = []
+  for (let i = 0; i < rawTracks.length; i++) {
+    const normalized = normalizeTrack(rawTracks[i])
+    if (normalized) songs.push(normalized)
+  }
+  return {
+    songs: songs,
+    hasMore: parsed.more === true && songs.length > 0
+  }
+}
+
+export async function fetchArtistAlbums(id: number, offset: number = 0): Promise<ArtistAlbumsPage> {
+  const raw = await requestApi(`artist/albums/${id}?limit=30&offset=${offset}`)
+  const parsed = JSON.parse(raw) as ArtistAlbumsResponse
+  const rawAlbums = parsed.hotAlbums ?? []
+  const albums: AlbumSummary[] = []
+  for (let i = 0; i < rawAlbums.length; i++) {
+    const item = normalizeAlbumSummary(rawAlbums[i])
+    if (item) albums.push(item)
+  }
+  return {
+    albums: albums,
+    hasMore: parsed.more === true && albums.length > 0
+  }
+}
+
+export async function fetchAlbumDetail(id: number): Promise<AlbumDetail> {
+  const raw = await requestApi(`v1/album/${id}`)
+  const parsed = JSON.parse(raw) as AlbumDetailResponse
+  const rawAlbum = parsed.album
+  const summary = rawAlbum ? normalizeAlbumSummary(rawAlbum) : null
+  const coverLarge = mediaUrl(rawAlbum?.picUrl ?? rawAlbum?.blurPicUrl ?? '', 500)
+  const rawTracks = parsed.songs ?? []
+  const tracks: Song[] = []
+  for (let i = 0; i < rawTracks.length; i++) {
+    const normalized = normalizeTrack(rawTracks[i], coverLarge)
+    if (normalized) {
+      if (!normalized.al.id) normalized.al.id = id
+      if (!normalized.al.name && summary) normalized.al.name = summary.name
+      tracks.push(normalized)
+    }
+  }
+  return {
+    id: summary?.id ?? id,
+    name: summary?.name ?? '专辑',
+    cover: coverLarge || (summary?.cover ?? ''),
+    artistId: summary?.artistId ?? 0,
+    artistName: summary?.artistName ?? '',
+    publishTime: summary?.publishTime ?? 0,
+    size: tracks.length > 0 ? tracks.length : (summary?.size ?? 0),
+    subType: summary?.subType ?? '',
+    description: (rawAlbum?.description ?? '').replace(/\s+/g, ' ').trim(),
+    tracks: tracks
   }
 }
 

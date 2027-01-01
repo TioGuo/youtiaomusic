@@ -15,7 +15,7 @@ import { CommunityIndex, fetchCommunityLyrics, isTimedText } from './lyrics'
 import { day, DiskCache } from './disk-cache'
 import { MemoryCache } from './memory-cache'
 import {
-  artistOf, bodyOf, callNetease, commentsOf, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, trackOf, tracksOf, upstreamId,
+  albumOf, artistOf, bodyOf, callNetease, commentsOf, list, number, playlistOf, playlistsOf, qualityOf, record, streamOf, string, trackOf, tracksOf, upstreamId,
 } from './netease'
 import { beginLogin, cancelLogin, checkLogin, currentAccount, currentCookie, loginWithCookie, loginWithSms, logout, requireSession, sendSmsCaptcha, session } from './session'
 
@@ -322,15 +322,50 @@ const endpoints: MusicApi = {
       return artist
     })
   },
-  async artistTracks(id, offset) {
+  async artistTracks(id, offset, order = 'hot') {
     const cache = catalogFor(currentAccount())
     const artistId = idOf(id)
-    return cache.artistTracks.load(artistId + ':' + offsetOf(offset), async () => {
+    const safeOrder = order === 'time' ? 'time' : 'hot'
+    return cache.artistTracks.load(artistId + ':' + safeOrder + ':' + offsetOf(offset), async () => {
       const response = await callNetease('artist_songs', {
-        id: artistId, offset, limit: PAGE_SIZE, order: 'hot',
+        id: artistId, offset, limit: PAGE_SIZE, order: safeOrder,
       }, currentCookie())
       const body = bodyOf(response)
       return { items: cache.remember(tracksOf(body.songs)), hasMore: body.more === true && list(body.songs).length > 0 }
+    })
+  },
+  async artistAlbums(id, offset) {
+    const cache = catalogFor(currentAccount())
+    const artistId = idOf(id)
+    return cache.artistAlbums.load(artistId + ':' + offsetOf(offset), async () => {
+      const response = await callNetease('artist_album', {
+        id: artistId, offset, limit: PAGE_SIZE,
+      }, currentCookie())
+      const body = bodyOf(response)
+      const items = list(body.hotAlbums).map(albumOf).filter(item => item !== null)
+      return { items, hasMore: body.more === true && items.length > 0 }
+    })
+  },
+  async album(id) {
+    const cache = catalogFor(currentAccount())
+    const albumId = idOf(id)
+    return cache.albums.load(albumId, async () => {
+      const response = await callNetease('album', { id: albumId }, currentCookie())
+      const body = bodyOf(response)
+      const rawAlbum = record(body.album)
+      const summary = albumOf(rawAlbum)
+      if (!summary) throw new Error('该专辑暂不可用。')
+      const tracks = cache.remember(tracksOf(body.songs).map(track => ({
+        ...track,
+        album: track.album || summary.name,
+        albumId: track.albumId || summary.id,
+        cover: track.cover || summary.cover,
+      })))
+      return {
+        album: { ...summary, size: tracks.length || summary.size },
+        description: string(rawAlbum.description).replace(/\s+/g, ' ').trim(),
+        tracks,
+      }
     })
   },
   async playlist(id, offset) {

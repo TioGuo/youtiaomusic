@@ -1,10 +1,16 @@
-import { useCallback } from 'react'
-import { ArrowLeft, Search, UserRound } from 'lucide-react'
-import type { ArtistCredit, Playlist, SearchKind } from '../../shared/music'
+import { useCallback, useEffect, useState } from 'react'
+import { ArrowLeft, Disc3, Search, UserRound } from 'lucide-react'
+import type { AlbumSummary, Artist, ArtistCredit, Playlist, SearchKind } from '../../shared/music'
 import { Cover, PlaylistGrid, StatusView, TrackList } from './components'
 import type { Player } from './player'
 import { usePages, PageFooter } from './pagination'
 import type { Route } from './navigation'
+
+function albumYear(timestamp: number): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return ''
+  const year = new Date(timestamp + 8 * 3600_000).getUTCFullYear()
+  return year >= 1900 && year <= 2100 ? String(year) : ''
+}
 
 function SearchResults({ query, kind, player, open, openArtist }: {
   query: string
@@ -58,18 +64,73 @@ export function SearchPage({ query, kind, setKind, player, open, openArtist }: {
   </section>
 }
 
-export function ArtistPage({ route, player, back }: {
+type ArtistTab = 'hot' | 'songs' | 'albums'
+const artistTabs: Record<ArtistTab, string> = { hot: '热门歌曲', songs: '全部歌曲', albums: '专辑' }
+
+function ArtistTracksPanel({ artistId, order, player, emptyText }: {
+  artistId: string
+  order: 'hot' | 'time'
+  player: Player
+  emptyText: string
+}) {
+  const fetch = useCallback((offset: number) => window.music.artistTracks(artistId, offset, order), [artistId, order])
+  const state = usePages(fetch)
+  const tracks = state.pages.flatMap(page => page.items)
+  if (state.loading && !state.pages.length) return <StatusView text="正在加载歌曲…" loading />
+  if (state.error && !state.pages.length) return <StatusView text={state.error} retry={state.retry} />
+  return <>
+    {tracks.length > 0
+      ? <TrackList tracks={tracks} player={player} />
+      : !state.error && !state.loading && !state.hasMore && <StatusView text={emptyText} icon={<UserRound size={24} />} />}
+    <PageFooter {...state} />
+  </>
+}
+
+function ArtistAlbumsPanel({ artistId, openAlbum }: {
+  artistId: string
+  openAlbum: (album: AlbumSummary) => void
+}) {
+  const fetch = useCallback((offset: number) => window.music.artistAlbums(artistId, offset), [artistId])
+  const state = usePages(fetch)
+  const albums = state.pages.flatMap(page => page.items)
+  if (state.loading && !state.pages.length) return <StatusView text="正在加载专辑…" loading />
+  if (state.error && !state.pages.length) return <StatusView text={state.error} retry={state.retry} />
+  return <>
+    {albums.length > 0 ? <div className="playlist-grid">
+      {albums.map(album => {
+        const year = albumYear(album.publishTime)
+        const subtitle = [year, album.size > 0 ? `${album.size} 首` : '', album.subType].filter(Boolean).join(' · ')
+        return <button className="playlist-card" key={album.id} title={album.name} onClick={() => openAlbum(album)}>
+          <span className="card-art"><Cover url={album.cover} size={320} /></span>
+          <span className="card-title">{album.name}</span>
+          {subtitle && <span className="card-meta">{subtitle}</span>}
+        </button>
+      })}
+    </div> : !state.error && !state.loading && !state.hasMore && <StatusView text="这位艺人暂时没有专辑" icon={<Disc3 size={24} />} />}
+    <PageFooter {...state} />
+  </>
+}
+
+export function ArtistPage({ route, player, openAlbum, back }: {
   route: Extract<Route, { kind: 'artist' }>
   player: Player
+  openAlbum: (album: AlbumSummary) => void
   back: () => void
 }) {
-  const fetch = useCallback(async (offset: number) => {
-    const [page, artist] = await Promise.all([window.music.artistTracks(route.id, offset), offset ? null : window.music.artist(route.id)])
-    return { ...page, artist }
+  const [tab, setTab] = useState<ArtistTab>('hot')
+  const [artist, setArtist] = useState<Artist | null>(null)
+
+  useEffect(() => {
+    let active = true
+    setArtist(null)
+    setTab('hot')
+    void window.music.artist(route.id).then(
+      data => { if (active) setArtist(data) },
+      () => {},
+    )
+    return () => { active = false }
   }, [route.id])
-  const state = usePages(fetch)
-  const artist = state.pages[0]?.artist
-  const tracks = state.pages.flatMap(page => page.items)
+
   return <section className="inner-page" aria-labelledby="artist-heading">
     <button className="back-link" onClick={back}><ArrowLeft size={16} /> 返回</button>
     <header className="playlist-heading artist-heading">
@@ -80,10 +141,16 @@ export function ArtistPage({ route, player, back }: {
         {artist?.description && <p title={artist.description}>{artist.description}</p>}
       </div>
     </header>
-    {tracks.length > 0 ? <>
-      <h2 className="artist-songs-title">热门歌曲</h2>
-      <TrackList tracks={tracks} player={player} />
-    </> : !state.error && !state.loading && !state.hasMore && <StatusView text="这位艺人暂时没有歌曲" icon={<UserRound size={24} />} />}
-    <PageFooter {...state} />
+    <div className="tabs content-tabs" aria-label="艺人作品">
+      {(Object.keys(artistTabs) as ArtistTab[]).map(key => (
+        <button key={key} className={tab === key ? 'active' : ''} aria-pressed={tab === key}
+          onClick={() => setTab(key)}>
+          {artistTabs[key]}
+        </button>
+      ))}
+    </div>
+    {tab === 'hot' && <ArtistTracksPanel key={route.id + ':hot'} artistId={route.id} order="hot" player={player} emptyText="这位艺人暂时没有热门歌曲" />}
+    {tab === 'songs' && <ArtistTracksPanel key={route.id + ':time'} artistId={route.id} order="time" player={player} emptyText="这位艺人暂时没有全部歌曲" />}
+    {tab === 'albums' && <ArtistAlbumsPanel key={route.id + ':albums'} artistId={route.id} openAlbum={openAlbum} />}
   </section>
 }

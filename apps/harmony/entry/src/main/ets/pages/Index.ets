@@ -36,6 +36,8 @@ import { webview } from '@kit.ArkWeb'
 import {
   AccountInfo,
   activeLyricIndex,
+  AlbumDetail,
+  AlbumSummary,
   Artist,
   ArtistDetail,
   artistText,
@@ -50,7 +52,10 @@ import {
   editPlaylistTracks,
   editPlaylistTracksBatch,
   fetchAccount,
+  fetchAlbumDetail,
+  fetchArtistAlbums,
   fetchArtistDetail,
+  fetchArtistSongs,
   fetchDailyRecommendations,
   fetchHeartbeatTracks,
   fetchLikedIds,
@@ -115,7 +120,7 @@ import {
 import { resolveThemeColors, ThemeColors } from '../ThemeTokens'
 import { FADE_OPTIONS, FadeOption, HOME_FILTERS, PlayMode, SLEEP_OPTIONS, SleepOption, SongListDataSource, SPEED_OPTIONS, SpeedOption, TabItem, THEME_OPTIONS, ThemeOption } from '../UiModels'
 import { FloatingGlassDockView, FloatingMiniPlayerView } from '../components/FloatingChrome'
-import { ArtistDetailView } from '../components/TrackComponents'
+import { AlbumDetailView, ArtistDetailView } from '../components/TrackComponents'
 import { HomeTabView, LibraryTabView, PlaylistDetailView } from '../components/BrowseViews'
 import { CommentsSheet } from '../components/CommentsSheet'
 import { NowPlayingStageView } from '../components/NowPlayingViews'
@@ -192,6 +197,16 @@ struct Index {
   @State private activeArtist: ArtistDetail | null = null
   @State private artistLoading: boolean = false
   @State private artistError: string = ''
+  @State private artistTab: number = 0
+  @State private artistAllSongs: Song[] = []
+  @State private artistAllSongsLoading: boolean = false
+  @State private artistAllSongsMore: boolean = false
+  @State private artistAlbums: AlbumSummary[] = []
+  @State private artistAlbumsLoading: boolean = false
+  @State private artistAlbumsMore: boolean = false
+  @State private activeAlbum: AlbumDetail | null = null
+  @State private albumLoading: boolean = false
+  @State private albumError: string = ''
 
   // Search state
   @State private query: string = ''
@@ -264,6 +279,7 @@ struct Index {
   private searchId: number = 0
   private playId: number = 0
   private playlistReqId: number = 0
+  private albumReqId: number = 0
   private fmReqId: number = 0
   private fmRefillInFlight: boolean = false
   private lastUserPlaylistsRefreshAt: number = 0
@@ -435,6 +451,7 @@ struct Index {
       this.fadeSeconds = prefs.fadeSeconds
       this.themeMode = prefs.themeMode
       this.syncHostAllowLanQuick = prefs.syncAllowLanQuick
+      this.fmChannelId = findFmChannel(prefs.fmChannelId).id
       this.syncSystemBarTheme()
       this.recentTracks = prefs.recentTracks
       this.likedSongs = prefs.localLikedSongs
@@ -539,6 +556,10 @@ struct Index {
       this.setExpanded(false)
       return true
     }
+    if (this.activeAlbum !== null) {
+      this.closeAlbum()
+      return true
+    }
     if (this.activeArtist !== null) {
       this.closeArtist()
       return true
@@ -586,18 +607,27 @@ struct Index {
   }
 
   private showBanner(text: string): void {
-    this.statusBanner = text
+    this.getUIContext().animateTo({
+      curve: curves.interpolatingSpring(0, 1, 240, 22)
+    }, () => {
+      this.statusBanner = text
+    })
     if (this.bannerTimer >= 0) {
       clearTimeout(this.bannerTimer)
     }
     this.bannerTimer = setTimeout(() => {
-      this.statusBanner = ''
+      this.getUIContext().animateTo({
+        duration: 220,
+        curve: Curve.EaseIn
+      }, () => {
+        this.statusBanner = ''
+      })
       this.bannerTimer = -1
     }, 2400)
   }
 
   private switchTab(target: number): void {
-    if (target === this.activeTab && this.activePlaylist === null && this.activeArtist === null) return
+    if (target === this.activeTab && this.activePlaylist === null && this.activeArtist === null && this.activeAlbum === null) return
     this.getUIContext().animateTo({
       curve: curves.interpolatingSpring(0, 1, 260, 26)
     }, () => {
@@ -605,6 +635,7 @@ struct Index {
       this.tabPulse++
       this.activePlaylist = null
       this.activeArtist = null
+      this.activeAlbum = null
     })
     if (target === 1 && this.account && Date.now() - this.lastUserPlaylistsRefreshAt > 15000) {
       this.refreshUserPlaylistsSafe()
@@ -1318,6 +1349,14 @@ struct Index {
     const token = ++this.artistReqId
     this.artistLoading = true
     this.artistError = ''
+    this.artistTab = 0
+    this.artistAllSongs = []
+    this.artistAllSongsLoading = false
+    this.artistAllSongsMore = false
+    this.artistAlbums = []
+    this.artistAlbumsLoading = false
+    this.artistAlbumsMore = false
+    this.activeAlbum = null
     this.activePlaylist = null
     this.getUIContext().animateTo({
       curve: curves.interpolatingSpring(0, 1, 240, 26)
@@ -1348,6 +1387,116 @@ struct Index {
     }
   }
 
+  private selectArtistTab(tab: number): void {
+    if (this.artistTab === tab) return
+    this.artistTab = tab
+    if (tab === 1 && this.artistAllSongs.length === 0 && !this.artistAllSongsLoading) {
+      this.loadArtistAllSongs(false)
+    } else if (tab === 2 && this.artistAlbums.length === 0 && !this.artistAlbumsLoading) {
+      this.loadArtistAlbums(false)
+    }
+  }
+
+  private async loadArtistAllSongs(more: boolean): Promise<void> {
+    if (!this.activeArtist || this.artistAllSongsLoading) return
+    const artistId = this.activeArtist.id
+    const token = this.artistReqId
+    const offset = more ? this.artistAllSongs.length : 0
+    this.artistAllSongsLoading = true
+    try {
+      const page = await fetchArtistSongs(artistId, offset, 'time')
+      if (token !== this.artistReqId) return
+      if (more) {
+        const next: Song[] = []
+        for (let i = 0; i < this.artistAllSongs.length; i++) next.push(this.artistAllSongs[i])
+        for (let i = 0; i < page.songs.length; i++) next.push(page.songs[i])
+        this.artistAllSongs = next
+      } else {
+        this.artistAllSongs = page.songs
+      }
+      this.artistAllSongsMore = page.hasMore
+    } catch {
+      if (token === this.artistReqId && !more) this.showBanner('加载艺人歌曲失败')
+    } finally {
+      if (token === this.artistReqId) this.artistAllSongsLoading = false
+    }
+  }
+
+  private async loadArtistAlbums(more: boolean): Promise<void> {
+    if (!this.activeArtist || this.artistAlbumsLoading) return
+    const artistId = this.activeArtist.id
+    const token = this.artistReqId
+    const offset = more ? this.artistAlbums.length : 0
+    this.artistAlbumsLoading = true
+    try {
+      const page = await fetchArtistAlbums(artistId, offset)
+      if (token !== this.artistReqId) return
+      if (more) {
+        const next: AlbumSummary[] = []
+        for (let i = 0; i < this.artistAlbums.length; i++) next.push(this.artistAlbums[i])
+        for (let i = 0; i < page.albums.length; i++) next.push(page.albums[i])
+        this.artistAlbums = next
+      } else {
+        this.artistAlbums = page.albums
+      }
+      this.artistAlbumsMore = page.hasMore
+    } catch {
+      if (token === this.artistReqId && !more) this.showBanner('加载艺人专辑失败')
+    } finally {
+      if (token === this.artistReqId) this.artistAlbumsLoading = false
+    }
+  }
+
+  private async openAlbum(album: AlbumSummary): Promise<void> {
+    if (album.id <= 0) return
+    const token = ++this.albumReqId
+    this.albumLoading = true
+    this.albumError = ''
+    this.getUIContext().animateTo({
+      curve: curves.interpolatingSpring(0, 1, 240, 26)
+    }, () => {
+      this.activeAlbum = {
+        id: album.id,
+        name: album.name,
+        cover: album.cover,
+        artistId: album.artistId,
+        artistName: album.artistName,
+        publishTime: album.publishTime,
+        size: album.size,
+        subType: album.subType,
+        description: '',
+        tracks: []
+      }
+    })
+    try {
+      const detail = await fetchAlbumDetail(album.id)
+      if (token !== this.albumReqId) return
+      this.activeAlbum = detail
+      if (detail.tracks.length === 0) {
+        this.albumError = '该专辑暂无可播放曲目'
+      }
+    } catch {
+      if (token === this.albumReqId) {
+        this.albumError = '专辑加载失败，请稍后重试'
+      }
+    } finally {
+      if (token === this.albumReqId) {
+        this.albumLoading = false
+      }
+    }
+  }
+
+  private closeAlbum(): void {
+    this.albumReqId++
+    this.getUIContext().animateTo({
+      curve: curves.interpolatingSpring(0, 1, 250, 28)
+    }, () => {
+      this.activeAlbum = null
+      this.albumLoading = false
+      this.albumError = ''
+    })
+  }
+
   private closeArtist(): void {
     this.artistReqId++
     this.getUIContext().animateTo({
@@ -1356,6 +1505,9 @@ struct Index {
       this.activeArtist = null
       this.artistLoading = false
       this.artistError = ''
+      this.artistTab = 0
+      this.artistAllSongs = []
+      this.artistAlbums = []
     })
   }
 
@@ -3746,6 +3898,13 @@ struct Index {
       currentSongId: this.song?.id ?? -1,
       likedIds: this.likedIds,
       downloadIds: this.downloadIdList(),
+      activeTab: this.artistTab,
+      allSongs: this.artistAllSongs,
+      allSongsLoading: this.artistAllSongsLoading,
+      allSongsMore: this.artistAllSongsMore,
+      albums: this.artistAlbums,
+      albumsLoading: this.artistAlbumsLoading,
+      albumsMore: this.artistAlbumsMore,
       safeTop: this.safeTop,
       safeLeft: this.safeLeft,
       safeRight: this.safeRight,
@@ -3755,6 +3914,35 @@ struct Index {
       blurMode: this.blurMode(),
       colors: this.colors(),
       onClose: () => { this.closeArtist() },
+      onSelectTab: (tab: number) => { this.selectArtistTab(tab) },
+      onLoadMoreSongs: () => { this.loadArtistAllSongs(true) },
+      onLoadMoreAlbums: () => { this.loadArtistAlbums(true) },
+      onOpenAlbum: (album: AlbumSummary) => { this.openAlbum(album) },
+      onPlayList: (songs: Song[], idx: number, shuffle: boolean) => { this.playFromList(songs, idx, shuffle) },
+      onEnqueue: (song: Song) => { this.enqueueNext(song) },
+      onToggleLike: (song: Song) => { this.toggleLike(song) }
+    })
+  }
+
+  @Builder
+  albumDetailView() {
+    AlbumDetailView({
+      album: this.activeAlbum,
+      loading: this.albumLoading,
+      errorText: this.albumError,
+      currentSongId: this.song?.id ?? -1,
+      likedIds: this.likedIds,
+      downloadIds: this.downloadIdList(),
+      safeTop: this.safeTop,
+      safeLeft: this.safeLeft,
+      safeRight: this.safeRight,
+      isLandscapePhone: this.isLandscapePhone,
+      bottomPad: this.bottomListPadding(),
+      accent: this.accent(),
+      blurMode: this.blurMode(),
+      colors: this.colors(),
+      onClose: () => { this.closeAlbum() },
+      onOpenArtist: (id: number, name: string) => { this.openArtist(id, name) },
       onPlayList: (songs: Song[], idx: number, shuffle: boolean) => { this.playFromList(songs, idx, shuffle) },
       onEnqueue: (song: Song) => { this.enqueueNext(song) },
       onToggleLike: (song: Song) => { this.toggleLike(song) }
@@ -4184,7 +4372,9 @@ struct Index {
         .position({ x: 0, y: 0 })
 
       Column() {
-        if (this.activeArtist !== null) {
+        if (this.activeAlbum !== null) {
+          this.albumDetailView()
+        } else if (this.activeArtist !== null) {
           this.artistDetailView()
         } else if (this.activePlaylist !== null) {
           this.playlistDetailView()

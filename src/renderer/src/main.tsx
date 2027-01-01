@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { AudioWaveform, ChevronLeft, ChevronRight, MessageCircle, PanelLeftClose, PanelLeftOpen, Search, ThumbsDown, X } from 'lucide-react'
-import type { Account, ArtistCredit, Playlist, Track } from '../../shared/music'
+import type { Account, AlbumSummary, ArtistCredit, Playlist, Track } from '../../shared/music'
 import { CommentsDialog } from './comments-dialog'
 import { AccountDialog } from './account-dialog'
-import { Cover, LyricsView, PlayerBar, WindowTitleBar } from './components'
+import { AlbumNavigationContext, Cover, LyricsView, PlayerBar, WindowTitleBar } from './components'
+import { AlbumPage } from './album-page'
 import { DownloadSongButton, DownloadsPage, useDownloads } from './downloads'
 import { LaunchSplash } from './launch-splash'
 import { usePreloadLyrics } from './lyrics'
@@ -150,6 +151,12 @@ function App() {
     if (requestedLyrics.current) changeLyrics(false, () => go(next, { animate: false }))
     else go(next)
   }
+  function openAlbum(album: AlbumSummary) {
+    if (!album.id) return
+    const next: Route = { kind: 'album', id: album.id, summary: album }
+    if (requestedLyrics.current) changeLyrics(false, () => go(next, { animate: false }))
+    else go(next)
+  }
   function toggleHeartbeat() {
     if (!account) {
       openLogin()
@@ -173,7 +180,7 @@ function App() {
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
   const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
   const viewClass = 'application' + (lyricsOpen ? ' lyrics-open' : '') + (sidebarCollapsed ? ' sidebar-collapsed' : '')
-  return <div className={viewClass} style={themeStyle}>
+  return <AlbumNavigationContext value={openAlbum}><div className={viewClass} style={themeStyle}>
     <WindowTitleBar account={account} openAccount={openLogin}
       openSync={() => setSyncOpen(true)} syncOpen={syncOpen}
       syncActive={(sync.status.role === 'client' && sync.status.connected) || sync.status.peers.length > 0}
@@ -237,7 +244,8 @@ function App() {
                 go({ kind: 'home' })
               }}
               back={() => moveHistory(-1)} />}
-            {route.kind === 'artist' && <ArtistPage route={route} player={player} back={() => moveHistory(-1)} />}
+            {route.kind === 'artist' && <ArtistPage route={route} player={player} openAlbum={openAlbum} back={() => moveHistory(-1)} />}
+            {route.kind === 'album' && <AlbumPage route={route} player={player} openArtist={openArtist} notify={notify} back={() => moveHistory(-1)} />}
             {route.kind === 'recent' && <RecentPage player={player} />}
             {route.kind === 'downloads' && <DownloadsPage downloads={downloads} notify={notify} />}
           </div>
@@ -288,7 +296,7 @@ function App() {
       theme={colorScheme.preference} setTheme={colorScheme.setPreference}
       notify={notify} close={() => setSettingsOpen(false)} />}
     {splashVisible && <LaunchSplash onDone={closeSplash} />}
-  </div>
+  </div></AlbumNavigationContext>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

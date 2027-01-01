@@ -34,6 +34,7 @@ export interface UserPrefs {
   fadeSeconds: number
   themeMode: ThemeMode
   syncAllowLanQuick: boolean
+  fmChannelId: string
 }
 
 const PREFS_NAME = 'youtiaomusic_store'
@@ -119,7 +120,8 @@ export function defaultUserPrefs(): UserPrefs {
     mixFeatures: {},
     fadeSeconds: 2,
     themeMode: 'system',
-    syncAllowLanQuick: false
+    syncAllowLanQuick: false,
+    fmChannelId: 'default'
   }
 }
 
@@ -242,7 +244,8 @@ export class LocalStore {
         mixFeatures: mixFeatures,
         fadeSeconds: fadeSeconds,
         themeMode: themeMode,
-        syncAllowLanQuick: (await this.pref.get('syncAllowLanQuick', false)) as boolean
+        syncAllowLanQuick: (await this.pref.get('syncAllowLanQuick', false)) as boolean,
+        fmChannelId: (await this.pref.get('fmChannelId', 'default')) as string
       }
     } catch (err) {
       diagnostics.record('storage', 'init preferences failed', err)
