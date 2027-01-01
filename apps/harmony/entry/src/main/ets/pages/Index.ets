@@ -4397,18 +4397,39 @@ struct Index {
           .onPageEnd(() => { this.mixWebReady = true })
       }
       if (this.statusBanner) {
-        Text(this.statusBanner)
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.colors().textPrimary)
-          .padding({ left: 16, right: 16, top: 9, bottom: 9 })
-          .borderRadius(20)
-          .margin({ top: this.safeTop + 10 })
-          .backgroundColor(this.colors().bgBanner)
-          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode() })
-          .border({ width: 0.9, color: this.colors().borderStrong })
-          .shadow({ radius: 18, color: this.colors().shadowColor, offsetY: 6 })
-          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -12 })))
+        Row() {
+          Text(this.statusBanner)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors().textPrimary)
+            .textAlign(TextAlign.Center)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .height(38)
+        .constraintSize({ minWidth: this.expanded ? 228 : 168, maxWidth: '84%' })
+        .padding({ left: 18, right: 18 })
+        .borderRadius(19)
+        .margin({ top: this.isLandscapePhone ? Math.max(10, this.safeTop > 0 ? 8 : 10) : this.safeTop + 12 })
+        .backgroundColor(this.colors().bgBanner)
+        .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode() })
+        .border({ width: 0.9, color: this.colors().borderStrong })
+        .shadow({ radius: 22, color: this.colors().shadowColor, offsetY: 8 })
+        .hitTestBehavior(HitTestMode.None)
+        .transition(
+          TransitionEffect.asymmetric(
+            TransitionEffect.OPACITY
+              .combine(TransitionEffect.scale({ x: 0.86, y: 0.86 }))
+              .combine(TransitionEffect.translate({ y: -10 }))
+              .animation({ curve: curves.interpolatingSpring(0, 1, 240, 22) }),
+            TransitionEffect.OPACITY
+              .combine(TransitionEffect.scale({ x: 0.92, y: 0.92 }))
+              .combine(TransitionEffect.translate({ y: -8 }))
+              .animation({ duration: 220, curve: Curve.EaseIn })
+          )
+        )
       }
     }
     .width('100%')
