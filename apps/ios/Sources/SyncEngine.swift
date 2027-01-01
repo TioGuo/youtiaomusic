@@ -1094,12 +1094,14 @@ final class IOSSyncClient {
 
   private func scheduleReconnectLocked(_ reason: String) {
     reconnectAttempt += 1
-    if reconnectAttempt > 6 {
-      DispatchQueue.main.async { [weak self] in self?.onDisconnected?(reason, false) }
+    if reconnectAttempt > 2 {
+      intentionalClose = true
+      activeUrl = ""
+      DispatchQueue.main.async { [weak self] in self?.onDisconnected?("协同连接已断开，已自动切回本机并暂停播放", false) }
       return
     }
     DispatchQueue.main.async { [weak self] in self?.onDisconnected?(reason, true) }
-    let delaySec = min(8.0, 1.2 * Double(reconnectAttempt))
+    let delaySec = 0.8 * Double(reconnectAttempt)
     queue.asyncAfter(deadline: .now() + delaySec) { [weak self] in
       guard let self, !self.intentionalClose else { return }
       self.openSocketLocked()

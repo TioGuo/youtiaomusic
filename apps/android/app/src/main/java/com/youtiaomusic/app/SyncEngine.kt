@@ -1098,13 +1098,22 @@ class AndroidSyncClient {
       }, 4L, 4L, TimeUnit.SECONDS)
       listener?.onConnected("")
 
+      var cleanClose = false
       while (!intentionalClose.get() && !sock.isClosed) {
         val frame = SyncProtocol.readWsFrame(input) ?: break
         when (frame.first) {
-          0x8 -> break
+          0x8 -> {
+            cleanClose = true
+            break
+          }
           0x9 -> runCatching { SyncProtocol.writeWsFrame(out, 0xA, frame.second, true) }
           0x1 -> handleMessage(String(frame.second, Charsets.UTF_8))
         }
+      }
+      if (cleanClose && !intentionalClose.get()) {
+        intentionalClose.set(true)
+        activeUrl = ""
+        listener?.onDisconnected("协同连接已断开，已自动切回本机并暂停播放", false)
       }
     } catch (_: Throwable) {
     } finally {
@@ -1124,12 +1133,14 @@ class AndroidSyncClient {
 
   private fun scheduleReconnect(reason: String) {
     reconnectAttempt++
-    if (reconnectAttempt > 6) {
-      listener?.onDisconnected(reason, false)
+    if (reconnectAttempt > 2) {
+      intentionalClose.set(true)
+      activeUrl = ""
+      listener?.onDisconnected("协同连接已断开，已自动切回本机并暂停播放", false)
       return
     }
     listener?.onDisconnected(reason, true)
-    val delayMs = (1200L * reconnectAttempt).coerceAtMost(8000L)
+    val delayMs = 800L * reconnectAttempt
     reconnectTask?.cancel(false)
     reconnectTask = scheduler.schedule({
       if (!intentionalClose.get()) ioPool.execute { openSocket() }

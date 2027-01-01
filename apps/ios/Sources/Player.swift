@@ -1251,14 +1251,18 @@ final class Player: ObservableObject {
     syncClient.onDisconnected = { [weak self] reason, reconnecting in
       Task { @MainActor in
         guard let self else { return }
+        self.audio.pause()
         self.syncConnected = reconnecting ? false : self.syncHost.isRunning
         self.syncConnecting = reconnecting
         self.syncError = reason
         if !reconnecting {
           self.syncRole = self.syncHost.isRunning ? "host" : "off"
+          self.syncListenTogether = false
+          self.syncRemoteState = nil
           self.syncActiveRemoteUrl = ""
           self.syncRemoteClockTask?.cancel()
           self.syncRemoteClockTask = nil
+          self.showBanner(reason.isEmpty ? "协同连接已断开，已自动切回本机并暂停播放" : reason)
         }
       }
     }

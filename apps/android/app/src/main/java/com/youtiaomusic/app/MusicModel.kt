@@ -1576,12 +1576,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
       override fun onDisconnected(reason: String, reconnecting: Boolean) {
         viewModelScope.launch {
+          controller?.pause()
           syncConnected = if (reconnecting) false else syncHost.isRunning()
           syncConnecting = reconnecting
           syncError = reason
           if (!reconnecting) {
             syncRole = if (syncHost.isRunning()) "host" else "off"
+            syncListenTogether = false
+            syncRemoteState = null
             syncActiveRemoteUrl = ""
+            showBanner(reason.ifBlank { "协同连接已断开，已自动切回本机并暂停播放" })
           }
         }
       }

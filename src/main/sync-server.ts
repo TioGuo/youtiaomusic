@@ -273,6 +273,7 @@ export class SyncManager {
   private clientPingTimer: NodeJS.Timeout | null = null
   private clientReconnectTimer: NodeJS.Timeout | null = null
   private clientReconnectAttempt = 0
+  private clientLastPongMs = 0
   private clientJoinOpts: { wsUrl: string; token: string; clientName: string; initialCommand?: SyncCommand } | null = null
   private localHostInfo: {
     hostName: string
@@ -949,6 +950,7 @@ export class SyncManager {
     ws.addEventListener('open', () => {
       if (this.clientWs !== ws) return
       this.clientReconnectAttempt = 0
+      this.clientLastPongMs = Date.now()
       this.status = { ...this.status, connecting: false, connected: true, error: '' }
       ws.send(JSON.stringify({
         type: 'hello',
@@ -968,6 +970,10 @@ export class SyncManager {
       if (this.clientPingTimer) clearInterval(this.clientPingTimer)
       this.clientPingTimer = setInterval(() => {
         if (this.clientWs === ws && ws.readyState === WebSocket.OPEN) {
+          if (this.clientLastPongMs > 0 && Date.now() - this.clientLastPongMs > 10_000) {
+            try { ws.close() } catch { /* ignore */ }
+            return
+          }
           ws.send(JSON.stringify({ type: 'ping', clientSentMs: Date.now() }))
         }
       }, 4000)
@@ -977,6 +983,7 @@ export class SyncManager {
       if (this.clientWs !== ws) return
       const raw = typeof event.data === 'string' ? event.data : ''
       if (!raw) return
+      this.clientLastPongMs = Date.now()
       try {
         const msg = JSON.parse(raw) as Record<string, unknown>
         if (msg.type === 'welcome') {
@@ -1041,17 +1048,27 @@ export class SyncManager {
       if (this.status.role !== 'client') return
       const authFailed = event.code === 1008 || event.code === 4001
       if (authFailed) {
-        this.status = { ...this.status, connecting: false, connected: false, error: '配对码不正确，请检查后重试' }
+        this.stopClientOnly('配对码不正确，请检查后重试')
+        this.emitStatus()
+        return
+      }
+      if (event.code === 1000) {
+        this.stopClientOnly('协同连接已断开，已自动切回本机并暂停播放')
         this.emitStatus()
         return
       }
       this.clientReconnectAttempt++
-      const delay = Math.min(8000, 1000 * 2 ** Math.min(3, this.clientReconnectAttempt - 1))
+      if (this.clientReconnectAttempt > 2) {
+        this.stopClientOnly('协同连接已断开，已自动切回本机并暂停播放')
+        this.emitStatus()
+        return
+      }
+      const delay = 800 * this.clientReconnectAttempt
       this.status = {
         ...this.status,
         connecting: true,
         connected: false,
-        error: this.clientReconnectAttempt >= 2 ? '连接中断，正在自动重连…' : '',
+        error: '连接中断，正在自动重连…',
       }
       this.emitStatus()
       this.clientReconnectTimer = setTimeout(() => {
@@ -1089,7 +1106,7 @@ export class SyncManager {
     return this.getStatus()
   }
 
-  private stopClientOnly() {
+  private stopClientOnly(error = '') {
     if (this.clientReconnectTimer) { clearTimeout(this.clientReconnectTimer); this.clientReconnectTimer = null }
     if (this.clientPingTimer) { clearInterval(this.clientPingTimer); this.clientPingTimer = null }
     if (this.clientWs) {
@@ -1098,6 +1115,7 @@ export class SyncManager {
       try { ws.close() } catch { /* ignore */ }
     }
     this.clientJoinOpts = null
+    this.clientLastPongMs = 0
     this.hasClockSample = false
     const hostMeta = this.localHostInfo
     if (hostMeta && this.server) {
@@ -1106,6 +1124,7 @@ export class SyncManager {
         role: 'host',
         connected: true,
         localHostReady: true,
+        error,
         hostName: hostMeta.hostName,
         hostUrl: hostMeta.hostUrl,
         localHostUrl: hostMeta.hostUrl,
@@ -1117,7 +1136,7 @@ export class SyncManager {
         discovered: this.status.discovered,
       }
     } else {
-      this.status = { ...emptySyncStatus(), localHostId: this.hostId, discovered: this.status.discovered }
+      this.status = { ...emptySyncStatus(), error, localHostId: this.hostId, discovered: this.status.discovered }
     }
   }
 

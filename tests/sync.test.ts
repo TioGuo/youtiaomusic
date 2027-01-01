@@ -381,3 +381,35 @@ test('same-account LAN invite accepts matching account and rejects guest, mismat
     pc.dispose()
   }
 })
+
+test('SyncManager client automatically falls back to local host when remote host closes', async () => {
+  const host = new SyncManager(() => {}, () => {})
+  const client = new SyncManager(() => {}, () => {})
+  try {
+    const hStatus = await host.startHost({ hostName: 'Drop-Host', port: 0, roomCode: '998877' })
+    await client.startHost({ hostName: 'Local-PC', port: 0, roomCode: '445566' })
+    const hPort = Number(new URL(hStatus.hostUrl).port)
+    client.joinRoom({ target: `ws://127.0.0.1:${hPort}/sync`, roomCode: '998877', listenTogether: true })
+    for (let i = 0; i < 40; i++) {
+      if (client.getStatus().connected && client.getStatus().role === 'client') break
+      await sleep(25)
+    }
+    assert.equal(client.getStatus().role, 'client')
+    assert.equal(client.getStatus().connected, true)
+
+    // Host disconnects -> client should automatically fall back to local host instead of hanging in client mode
+    host.stopSession()
+    for (let i = 0; i < 40; i++) {
+      if (client.getStatus().role !== 'client') break
+      await sleep(25)
+    }
+    const after = client.getStatus()
+    assert.equal(after.role, 'host')
+    assert.equal(after.connecting, false)
+    assert.equal(after.listenTogether, false)
+    assert.ok(after.error.includes('已自动切回本机'))
+  } finally {
+    client.dispose()
+    host.dispose()
+  }
+})

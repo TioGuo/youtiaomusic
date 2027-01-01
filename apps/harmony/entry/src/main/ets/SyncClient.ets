@@ -592,7 +592,15 @@ export class HarmonySyncClient {
       if (this.intentionalClose) return
       const code = result ? result.code : 1006
       if (code === 1008 || code === 4001) {
+        this.intentionalClose = true
+        this.activeUrl = ''
         if (this.callbacks) this.callbacks.onDisconnected('配对码错误，请核对后重试', false)
+        return
+      }
+      if (code === 1000) {
+        this.intentionalClose = true
+        this.activeUrl = ''
+        if (this.callbacks) this.callbacks.onDisconnected('协同连接已断开，已自动切回本机并暂停播放', false)
         return
       }
       this.scheduleReconnect('连接中断，正在自动重连…')
@@ -619,8 +627,16 @@ export class HarmonySyncClient {
   private scheduleReconnect(reason: string): void {
     if (this.intentionalClose || !this.activeUrl) return
     this.reconnectAttempt++
+    if (this.reconnectAttempt > 2) {
+      this.intentionalClose = true
+      this.activeUrl = ''
+      if (this.callbacks) {
+        this.callbacks.onDisconnected('协同连接已断开，已自动切回本机并暂停播放', false)
+      }
+      return
+    }
     if (this.callbacks) this.callbacks.onDisconnected(reason, true)
-    const delay = Math.min(5000, 900 * Math.min(this.reconnectAttempt, 6))
+    const delay = 800 * this.reconnectAttempt
     if (this.reconnectTimer >= 0) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = -1

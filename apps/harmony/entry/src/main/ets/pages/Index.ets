@@ -2456,14 +2456,22 @@ struct Index {
         this.showBanner(`已切换至 ${this.syncHostName || '主设备'} 播放`)
       },
       onDisconnected: (reason: string, reconnecting: boolean) => {
+        this.pausePlayback()
         this.syncConnected = reconnecting ? false : this.syncHost.isRunning()
         this.syncConnecting = reconnecting
         this.syncError = reason
         if (!reconnecting) {
           this.syncRole = this.syncHost.isRunning() ? 'host' : 'off'
+          this.syncListenTogether = false
+          this.syncRemoteState = null
           this.syncActiveRemoteUrl = ''
+          this.syncRemoteLikeSeq = 0
+          this.syncRemoteHostId = ''
+          this.syncPrevRemoteLikedId = ''
+          this.syncPrevRemoteLikedVal = undefined
           this.stopSyncClockTimer()
           this.refreshSyncKeepAlive()
+          this.showBanner(reason || '协同连接已断开，已自动切回本机并暂停播放')
         }
       },
       onState: (state: SyncRoomStateDto, offsetMs: number) => {

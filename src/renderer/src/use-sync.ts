@@ -91,6 +91,8 @@ export function useSync(player: Player, notify: (message: string) => void, likes
   remoteStateRef.current = status.remoteState
   const clockOffsetRef = useRef(0)
   clockOffsetRef.current = status.clockOffsetMs
+  const prevRoleRef = useRef<SyncStatus['role']>('off')
+  const manualClientExitRef = useRef(false)
   const [remoteTickMs, setRemoteTickMs] = useState(() => Date.now())
 
   const readRemoteLyricTime = useCallback(() => {
@@ -138,7 +140,19 @@ export function useSync(player: Player, notify: (message: string) => void, likes
   useEffect(() => {
     let active = true
     const offStatus = window.music.onSyncStatus(next => {
-      if (active) setStatus(next)
+      if (!active) return
+      const prevRole = prevRoleRef.current
+      prevRoleRef.current = next.role
+      if (next.role === 'client' && !next.connected) {
+        if (playerRef.current.status === 'playing') playerRef.current.toggle()
+      } else if (prevRole === 'client' && next.role !== 'client') {
+        if (!manualClientExitRef.current) {
+          if (playerRef.current.status === 'playing') playerRef.current.toggle()
+          notifyRef.current(next.error || '协同连接已断开，已自动切回本机并暂停播放')
+        }
+        manualClientExitRef.current = false
+      }
+      setStatus(next)
     })
     const offCmd = window.music.onSyncCommand((cmd, peer) => {
       const p = playerRef.current
@@ -417,9 +431,11 @@ export function useSync(player: Player, notify: (message: string) => void, likes
   }, [])
 
   const stop = useCallback(async (keepHost = true) => {
+    manualClientExitRef.current = true
     const next = await window.music.syncStop(keepHost)
     setStatus(next)
-    notifyRef.current(keepHost ? '已断开远端协同' : '已关闭本机协同发现')
+    if (playerRef.current.status === 'playing') playerRef.current.toggle()
+    notifyRef.current(keepHost ? '已断开远端协同，已切回本机并暂停播放' : '已关闭本机协同发现')
     return next
   }, [])
 
@@ -538,6 +554,7 @@ export function useSync(player: Player, notify: (message: string) => void, likes
         await window.music.syncSendCommand({ action: 'pause' }).catch(() => false)
       }
     }
+    manualClientExitRef.current = true
     const next = await window.music.syncStop(true)
     setStatus(next)
     if (remote?.track) {
