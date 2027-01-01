@@ -5,8 +5,6 @@ import {
   artistText,
   DownloadedItem,
   findFmChannel,
-  FM_CHANNELS,
-  FmChannelOption,
   mediaUrl,
   PlaylistDetail,
   PlaylistSummary,
@@ -65,8 +63,7 @@ export struct HomeTabView {
   onCancelRecognize: () => void = () => {}
   onOpenDaily: () => void = () => {}
   onStartHeartbeat: () => void = () => {}
-  onSelectFmChannel: (channelId: string) => void = () => {}
-  onTrashFm: () => void = () => {}
+  onOpenFm: () => void = () => {}
   onReloadHome: () => void = () => {}
   onOpenPlaylist: (pl: PlaylistSummary) => void = () => {}
   onOpenArtist: (id: number, name: string, cover: string) => void = () => {}
@@ -390,44 +387,51 @@ export struct HomeTabView {
           }
           .width('100%')
         } else {
-          Row({ space: 12 }) {
-            Row({ space: 10 }) {
+          Column({ space: 10 }) {
+            Row({ space: 12 }) {
               if (this.dailySongs.length > 0) {
-                Image(mediaUrl(this.dailySongs[0].al.picUrl, 160))
-                  .width(44)
-                  .height(44)
-                  .borderRadius(10)
+                Image(mediaUrl(this.dailySongs[0].al.picUrl, 200))
+                  .width(this.isLandscapePhone ? 48 : 56)
+                  .height(this.isLandscapePhone ? 48 : 56)
+                  .borderRadius(12)
                   .objectFit(ImageFit.Cover)
               } else {
                 Column() {
                   SymbolGlyph($r('sys.symbol.music_note_list'))
-                    .fontSize(20)
+                    .fontSize(24)
                     .fontColor([this.accent])
                 }
-                .width(44)
-                .height(44)
-                .borderRadius(10)
+                .width(this.isLandscapePhone ? 48 : 56)
+                .height(this.isLandscapePhone ? 48 : 56)
+                .borderRadius(12)
                 .backgroundColor(this.colors.surfaceCard)
                 .justifyContent(FlexAlign.Center)
               }
-              Column({ space: 2 }) {
-                Text(this.account ? '每日推荐' : '登录网易云')
-                  .fontSize(14)
+              Column({ space: 4 }) {
+                Text(this.account ? '每日推荐' : '登录网易云音乐')
+                  .fontSize(this.isLandscapePhone ? 15 : 17)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.colors.textPrimary)
                   .maxLines(1)
-                Text(this.account ? `${this.dailySongs.length} 首专属日推` : '同步歌单与红心')
-                  .fontSize(11)
+                Text(this.account
+                  ? `${this.dailySongs.length} 首专属日推 · 根据你的听歌口味每日更新`
+                  : '同步个人歌单、红心收藏与专属推荐')
+                  .fontSize(12)
                   .fontColor(this.colors.textMuted)
                   .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
+
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(16)
+                .fontColor([this.colors.textFaint])
             }
-            .layoutWeight(this.isLandscapePhone ? 3 : 1)
-            .height(this.isLandscapePhone ? 54 : 62)
-            .padding({ left: 10, right: 12 })
-            .borderRadius(16)
+            .width('100%')
+            .height(this.isLandscapePhone ? 64 : 78)
+            .padding({ left: 12, right: 14 })
+            .borderRadius(18)
             .backgroundColor(this.colors.surfaceSubtle)
             .border({ width: 0.7, color: this.colors.borderSubtle })
             .onClick(() => {
@@ -438,92 +442,47 @@ export struct HomeTabView {
               }
             })
 
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.waveform_path_ecg_heart'))
-                .fontSize(20)
-                .fontColor([this.heartbeatActive ? this.colors.onAccent : this.accent])
-              Text(this.isLandscapePhone ? '心动模式' : '心动')
-                .fontSize(14)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.heartbeatActive ? this.colors.onAccent : this.colors.textPrimary)
-            }
-            .layoutWeight(this.isLandscapePhone ? 2 : 0)
-            .justifyContent(FlexAlign.Center)
-            .height(this.isLandscapePhone ? 54 : 62)
-            .padding({ left: 16, right: 18 })
-            .borderRadius(16)
-            .backgroundColor(this.heartbeatActive ? this.accent : this.colors.surfaceSubtle)
-            .border({ width: 0.7, color: this.heartbeatActive ? Color.Transparent : this.colors.borderSubtle })
-            .onClick(() => { this.onStartHeartbeat() })
-          }
-          .width('100%')
-          .padding({ left: this.hLeft(), right: this.hRight() })
-
-          Column() {
-            Column({ space: 10 }) {
+            Row({ space: 12 }) {
               Row({ space: 8 }) {
-                SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
-                  .fontSize(16)
-                  .fontColor([this.fmActive ? this.accent : this.colors.textSecondary])
-                Text('私人 FM')
+                SymbolGlyph($r('sys.symbol.waveform_path_ecg_heart'))
+                  .fontSize(20)
+                  .fontColor([this.heartbeatActive ? this.colors.onAccent : this.accent])
+                Text('心动模式')
                   .fontSize(14)
                   .fontWeight(FontWeight.Bold)
-                  .fontColor(this.colors.textPrimary)
-                Text(this.fmActive ? `· ${findFmChannel(this.fmChannelId).label}` : findFmChannel(this.fmChannelId).description)
-                  .fontSize(11)
-                  .fontColor(this.fmActive ? this.accent : this.colors.textMuted)
+                  .fontColor(this.heartbeatActive ? this.colors.onAccent : this.colors.textPrimary)
+                  .maxLines(1)
+              }
+              .layoutWeight(1)
+              .justifyContent(FlexAlign.Center)
+              .height(this.isLandscapePhone ? 50 : 56)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(16)
+              .backgroundColor(this.heartbeatActive ? this.accent : this.colors.surfaceSubtle)
+              .border({ width: 0.7, color: this.heartbeatActive ? Color.Transparent : this.colors.borderSubtle })
+              .onClick(() => { this.onStartHeartbeat() })
+
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.radio'))
+                  .fontSize(20)
+                  .fontColor([this.fmActive ? this.colors.onAccent : this.accent])
+                Text(this.fmLoading ? '加载中…' : (this.fmActive ? `私人 FM · ${findFmChannel(this.fmChannelId).label}` : '私人 FM'))
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.fmActive ? this.colors.onAccent : this.colors.textPrimary)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-                if (this.fmActive) {
-                  Text('不喜欢')
-                    .fontSize(11)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.colors.textSecondary)
-                    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                    .borderRadius(12)
-                    .backgroundColor(this.colors.surfaceCard)
-                    .onClick(() => { this.onTrashFm() })
-                }
-                Text(this.fmLoading ? '加载中…' : (this.fmActive ? '换一批' : '收听'))
-                  .fontSize(11)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.fmActive ? this.colors.onAccent : this.accent)
-                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                  .borderRadius(12)
-                  .backgroundColor(this.fmActive ? this.accent : this.colors.surfaceCard)
-                  .onClick(() => { this.onSelectFmChannel(this.fmChannelId) })
               }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-
-              Scroll() {
-                Row({ space: 8 }) {
-                  ForEach(FM_CHANNELS, (channel: FmChannelOption) => {
-                    Text(channel.label)
-                      .fontSize(12)
-                      .fontWeight(this.fmChannelId === channel.id && this.fmActive ? FontWeight.Bold : FontWeight.Medium)
-                      .fontColor(this.fmChannelId === channel.id && this.fmActive ? this.colors.onAccent : this.colors.textBody)
-                      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                      .borderRadius(14)
-                      .backgroundColor(this.fmChannelId === channel.id && this.fmActive ? this.accent : this.colors.surfaceCard)
-                      .border({
-                        width: 0.7,
-                        color: this.fmChannelId === channel.id && !this.fmActive ? this.accent : Color.Transparent
-                      })
-                      .onClick(() => { this.onSelectFmChannel(channel.id) })
-                  }, (channel: FmChannelOption) => 'fm-' + channel.id)
-                }
-              }
-              .scrollable(ScrollDirection.Horizontal)
-              .scrollBar(BarState.Off)
-              .width('100%')
+              .layoutWeight(1)
+              .justifyContent(FlexAlign.Center)
+              .height(this.isLandscapePhone ? 50 : 56)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(16)
+              .backgroundColor(this.fmActive ? this.accent : this.colors.surfaceSubtle)
+              .border({ width: 0.7, color: this.fmActive ? Color.Transparent : this.colors.borderSubtle })
+              .onClick(() => { this.onOpenFm() })
             }
             .width('100%')
-            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-            .borderRadius(16)
-            .backgroundColor(this.colors.surfaceSubtle)
-            .border({ width: 0.7, color: this.fmActive ? this.accent : this.colors.borderSubtle })
           }
           .width('100%')
           .padding({ left: this.hLeft(), right: this.hRight() })

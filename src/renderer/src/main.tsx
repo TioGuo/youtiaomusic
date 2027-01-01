@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { AudioWaveform, ChevronLeft, ChevronRight, MessageCircle, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
+import { AudioWaveform, ChevronLeft, ChevronRight, MessageCircle, PanelLeftClose, PanelLeftOpen, Search, ThumbsDown, X } from 'lucide-react'
 import type { Account, ArtistCredit, Playlist, Track } from '../../shared/music'
 import { CommentsDialog } from './comments-dialog'
 import { AccountDialog } from './account-dialog'
@@ -230,6 +230,7 @@ function App() {
               route={route} player={player} signedIn={!!account} openLogin={openLogin}
               downloads={downloads} onLikesChanged={likes.reload} notify={notify}
               onLibraryChanged={libraryChanged}
+              onCountSync={() => setLibraryRevision(value => value + 1)}
               onDeleted={deleted => {
                 notify('已删除歌单「' + deleted.title + '」')
                 setLibraryRevision(value => value + 1)
@@ -257,6 +258,15 @@ function App() {
           <MessageCircle size={17} />
         </button>
         <LikeSongButton track={player.selected} likes={likes} />
+        {player.fmActive && player.selected && (
+          <button className="icon-button" title="不喜欢并切歌" aria-label="不喜欢并切歌" onClick={() => {
+            void player.trashCurrentFmTrack().then(ok => {
+              if (ok) notify(accountId ? '已移入不喜欢并切到下一首' : '已跳过当前歌曲')
+            }, reason => notify(errorText(reason)))
+          }}>
+            <ThumbsDown size={17} />
+          </button>
+        )}
         {player.selected && <SaveSongButton key={accountId + ':' + libraryRevision} track={player.selected} signedIn={!!accountId}
           openLogin={openLogin} openCreate={() => setCreatePlaylistOpen(true)} saving={saving} save={saveSong} />}
         <DownloadSongButton track={player.selected} signedIn={!!accountId} openLogin={openLogin} downloads={downloads} />

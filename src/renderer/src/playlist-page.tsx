@@ -12,7 +12,7 @@ import type { Route } from './navigation'
 import { BatchSaveDialog, ConfirmDialog, CreatePlaylistDialog } from './playlist-dialogs'
 import { usePlaylistSelection } from './use-playlist-selection'
 
-export function PlaylistPage({ route, player, signedIn, openLogin, downloads, onLikesChanged, notify, onLibraryChanged, onDeleted, back }: {
+export function PlaylistPage({ route, player, signedIn, openLogin, downloads, onLikesChanged, notify, onLibraryChanged, onCountSync, onDeleted, back }: {
   route: Extract<Route, { kind: 'playlist' }>
   player: Player
   signedIn: boolean
@@ -21,12 +21,22 @@ export function PlaylistPage({ route, player, signedIn, openLogin, downloads, on
   onLikesChanged: () => void
   notify: (message: string) => void
   onLibraryChanged: (playlistId: string, nextGroup?: Playlist['group']) => void
+  onCountSync?: () => void
   onDeleted: (playlist: Playlist) => void
   back: () => void
 }) {
   const fetch = useCallback((offset: number) => window.music.playlist(route.id, offset), [route.id])
   const state = usePages(fetch)
-  const playlist = state.pages[0]?.playlist ?? route.summary
+  const loadedPlaylist = state.pages[0]?.playlist
+  const playlist = loadedPlaylist ?? route.summary
+  const syncedCountFor = useRef('')
+  useEffect(() => {
+    if (!onCountSync || !loadedPlaylist || loadedPlaylist.trackCount == null || route.summary?.trackCount == null) return
+    if (loadedPlaylist.trackCount !== route.summary.trackCount && syncedCountFor.current !== loadedPlaylist.id) {
+      syncedCountFor.current = loadedPlaylist.id
+      onCountSync()
+    }
+  }, [loadedPlaylist, onCountSync, route.summary?.trackCount])
   const tracks = useMemo(() => state.pages.flatMap(page => page.items), [state.pages])
   const [busyAction, setBusyAction] = useState<'play' | 'subscribe' | 'delete' | 'batch-save' | 'batch-remove' | 'resolve' | null>(null)
   const [dialog, setDialog] = useState<'create' | 'save' | 'download' | 'remove' | 'delete' | null>(null)

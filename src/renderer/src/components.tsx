@@ -4,7 +4,7 @@ import {
   ArrowRight, Check, MicVocal, Minus, MonitorSpeaker, Music2, Pause, Play, Plus, Radio, RefreshCw, Repeat, Repeat1, Settings, Shuffle, SkipBack, SkipForward,
   Square, UserRound, Volume2, VolumeX, X,
 } from 'lucide-react'
-import { audioQualities, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
+import { audioQualities, findPersonalFmChannel, personalFmChannels, type Account, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
 import { sizedCoverUrl } from '../../shared/cover-color'
 import type { WindowAction } from '../../shared/window'
 import { playbackModes } from './player-logic'
@@ -254,6 +254,7 @@ function PlayerOptions<Option extends string>({ id, label, options, value, chang
 
 const playbackIcons = { sequential: ArrowRight, loop: Repeat, repeat: Repeat1, shuffle: Shuffle }
 const playbackOrder = Object.keys(playbackModes) as (keyof typeof playbackModes)[]
+const personalFmOptions = Object.fromEntries(personalFmChannels.map(channel => [channel.id, channel.label])) as Record<string, string>
 
 function HeartbeatIcon() {
   return <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -301,7 +302,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
   const nextMode = playbackOrder[(playbackOrder.indexOf(player.mode) + 1) % playbackOrder.length]
   const modeLocked = player.heartbeat || player.fmActive
   const modeLabel = player.fmActive
-    ? `播放方式 · 私人 FM（${player.fmChannel.label}）`
+    ? `私人 FM · ${player.fmChannel.label}（点击切换模式/场景）`
     : player.heartbeat
       ? '播放方式 · 心动模式（退出后可切换）'
       : '播放方式 · ' + playbackModes[player.mode] + '（点击切换）'
@@ -312,12 +313,20 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
         : player.selected && <div className="song-actions lyrics-song-actions">{songActions}</div>}
       <div className={'transport' + (player.mixing ? ' is-mixing' : '')}>
         <div className="transport-buttons">
-          <button type="button"
-            className={'icon-button playback-mode-toggle' + (modeLocked || player.mode !== 'sequential' ? ' is-active' : '')}
-            aria-label={modeLabel} title={modeLabel} disabled={modeLocked}
-            onClick={() => player.changeMode(nextMode)}>
-            {player.fmActive ? <Radio size={18} /> : player.heartbeat ? <HeartbeatIcon /> : <PlaybackIcon size={18} />}
-          </button>
+          {player.fmActive ? (
+            <button type="button"
+              className="icon-button playback-mode-toggle fm-channel-toggle is-active"
+              aria-label={modeLabel} title={modeLabel} popoverTarget="fm-channel">
+              <Radio size={18} />
+            </button>
+          ) : (
+            <button type="button"
+              className={'icon-button playback-mode-toggle' + (modeLocked || player.mode !== 'sequential' ? ' is-active' : '')}
+              aria-label={modeLabel} title={modeLabel} disabled={modeLocked}
+              onClick={() => player.changeMode(nextMode)}>
+              {player.heartbeat ? <HeartbeatIcon /> : <PlaybackIcon size={18} />}
+            </button>
+          )}
           <button className="icon-button" aria-label="上一首" title="上一首" disabled={!player.canPrevious}
             onClick={player.previous}><SkipBack size={18} fill="currentColor" /></button>
           <button className="main-play" aria-label={playing ? '暂停' : '播放'} title={playing ? '暂停' : '播放'}
@@ -330,6 +339,16 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
             <SkipForward size={18} fill="currentColor" />
           </button>
         </div>
+        <section id="fm-channel" className="player-options" popover="auto" aria-label="私人 FM 模式与场景" role="group">
+          <h2>私人 FM 模式与场景</h2>
+          {personalFmChannels.map(channel => (
+            <button key={channel.id} aria-pressed={channel.id === player.fmChannel.id}
+              popoverTarget="fm-channel" popoverTargetAction="hide"
+              onClick={() => { void player.switchPersonalFmChannel(findPersonalFmChannel(channel.id)) }}>
+              {personalFmOptions[channel.id]}{channel.id === player.fmChannel.id && <Check size={15} aria-hidden="true" />}
+            </button>
+          ))}
+        </section>
         <div className="progress">
           <span>{clockTime(player.position)}</span>
           <FilledRange label="播放进度" value={player.position} max={player.duration} step={0.1}
@@ -536,9 +555,13 @@ export function LyricsView({ player, close, openArtist }: {
         <Cover url={track?.cover} size={640} eager />
         <h1 id="lyrics-title">{track?.title || '歌词'}{track?.explicit === true && <ExplicitBadge />}</h1>
         {track && <>
-          {(player.actualQuality || player.trial || player.heartbeat) && <div className="lyrics-badges">
+          {(player.actualQuality || player.trial || player.heartbeat || player.fmActive) && <div className="lyrics-badges">
             {player.actualQuality && <span><AudioLines size={13} aria-hidden="true" />{audioQualities[player.actualQuality]}</span>}
             {player.heartbeat && <span className="lyrics-badge-accent">心动模式</span>}
+            {player.fmActive && <button type="button" className="lyrics-badge-btn" popoverTarget="fm-channel"
+              title="点击切换私人 FM 模式与场景">
+              <Radio size={12} aria-hidden="true" />私人 FM · {player.fmChannel.label} ▾
+            </button>}
             {player.trial && <span>试听</span>}
           </div>}
           <div className="lyrics-metadata">

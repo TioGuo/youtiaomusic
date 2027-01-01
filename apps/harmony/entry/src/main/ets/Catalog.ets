@@ -1248,13 +1248,13 @@ async function fetchSongsByIds(ids: number[]): Promise<Song[]> {
 export async function fetchPlaylistDetail(id: number): Promise<PlaylistDetail> {
   let body: RawPlaylistBody | undefined = undefined
   try {
-    const v6 = JSON.parse(await requestApi('v6/playlist/detail?id=' + id + '&n=100000&s=8')) as PlaylistDetailV6Result
+    const v6 = JSON.parse(await requestApi('v6/playlist/detail?id=' + id + '&n=100000&s=8&timestamp=' + Date.now())) as PlaylistDetailV6Result
     body = v6.playlist
   } catch {
     body = undefined
   }
   if (!body || ((body.tracks?.length ?? 0) === 0 && (body.trackIds?.length ?? 0) === 0)) {
-    const fallback = JSON.parse(await requestApi('playlist/detail?id=' + id)) as PlaylistDetailV6Result
+    const fallback = JSON.parse(await requestApi('playlist/detail?id=' + id + '&timestamp=' + Date.now())) as PlaylistDetailV6Result
     body = fallback.result ?? fallback.playlist ?? body
   }
   const rawTracks = body?.tracks ?? []

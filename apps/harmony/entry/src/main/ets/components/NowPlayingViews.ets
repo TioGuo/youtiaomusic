@@ -3,6 +3,9 @@ import {
   Artist,
   artistText,
   AudioQuality,
+  findFmChannel,
+  FM_CHANNELS,
+  FmChannelOption,
   formatTime,
   LyricLine,
   LyricSourcePref,
@@ -286,6 +289,9 @@ export struct NowPlayingStageView {
   @Prop isTrialStream: boolean = false
   @Prop actualQuality: AudioQuality = 'exhigh'
   @Prop heartbeatActive: boolean = false
+  @Prop fmActive: boolean = false
+  @Prop fmLoading: boolean = false
+  @Prop fmChannelId: string = 'default'
   @Prop playMode: PlayMode = 'loop'
   @Prop mixing: boolean = false
   @Prop seeking: boolean = false
@@ -337,6 +343,7 @@ export struct NowPlayingStageView {
   onToggleRomanization: () => void = () => {}
   onLyricViewportChange: (height: number) => void = () => {}
   @State private artistPickerOpen: boolean = false
+  @State private fmPickerOpen: boolean = false
 
   onLyricAppear: () => void = () => {}
   onManualScrollTouch: () => void = () => {}
@@ -348,6 +355,8 @@ export struct NowPlayingStageView {
   onOpenQuality: () => void = () => {}
   onSliderChange: (value: number, mode: SliderChangeMode) => void = () => {}
   onCyclePlayMode: () => void = () => {}
+  onSelectFmChannel: (channelId: string) => void = () => {}
+  onTrashFm: () => void = () => {}
   onStepTrack: (delta: number) => void = () => {}
   onTogglePlay: () => void = () => {}
   onOpenQueue: () => void = () => {}
@@ -404,7 +413,11 @@ export struct NowPlayingStageView {
 
   @Builder
   private playModeIcon(compact: boolean) {
-    if (this.heartbeatActive) {
+    if (this.fmActive) {
+      SymbolGlyph($r('sys.symbol.hand_thumbsdown'))
+        .fontSize(compact ? 19 : 22)
+        .fontColor([compact ? this.colors.textMuted : this.colors.textSecondary])
+    } else if (this.heartbeatActive) {
       Stack() {
         Image($r('app.media.heartbeat'))
           .width(compact ? 18 : 21).height(compact ? 18 : 21)
@@ -424,6 +437,29 @@ export struct NowPlayingStageView {
         .fontSize(compact ? 19 : 22)
         .fontColor([this.playMode === 'loop' ? (compact ? this.colors.textMuted : this.colors.textSecondary) : this.accent])
     }
+  }
+
+  @Builder
+  private fmChannelPill(compact: boolean) {
+    Row({ space: 5 }) {
+      SymbolGlyph($r('sys.symbol.radio'))
+        .fontSize(compact ? 14 : 15)
+        .fontColor([this.accent])
+      Text(this.fmLoading ? '切换中…' : `${findFmChannel(this.fmChannelId).label} ▾`)
+        .fontSize(compact ? 11 : 12)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.colors.textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .height(compact ? 32 : 36)
+    .padding({ left: compact ? 10 : 11, right: compact ? 9 : 10 })
+    .borderRadius(compact ? 16 : 18)
+    .backgroundColor(this.colors.bgGlassCard)
+    .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
+    .border({ width: 0.8, color: this.colors.borderStrong })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => { this.fmPickerOpen = true })
   }
 
   @Builder
@@ -490,6 +526,12 @@ export struct NowPlayingStageView {
             .justifyContent(FlexAlign.Center)
             .onClick(() => { this.onCollapse() })
             Blank()
+            if (this.fmActive) {
+              Row({ space: 6 }) {
+                this.fmChannelPill(true)
+              }
+              .margin({ right: 6 })
+            }
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
                 .fontSize(17)
@@ -649,7 +691,11 @@ export struct NowPlayingStageView {
                 this.playModeIcon(true)
               }
               .width(36).height(36).justifyContent(FlexAlign.Center)
-              .onClick(() => { this.onCyclePlayMode() })
+              .accessibilityText(this.fmActive ? '不喜欢' : '切换播放方式')
+              .onClick(() => {
+                if (this.fmActive) this.onTrashFm()
+                else this.onCyclePlayMode()
+              })
 
               Blank()
 
@@ -828,58 +874,60 @@ export struct NowPlayingStageView {
         this.landscapeContent()
       } else {
         Column({ space: 12 }) {
-          Row() {
+          Row({ space: this.fmActive ? 8 : 0 }) {
             if (!this.isSplitPane) {
               Column() {
                 SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(22).fontColor([this.colors.textPrimary])
               }
-              .width(38)
-              .height(38)
+              .width(this.fmActive ? 36 : 38)
+              .height(this.fmActive ? 36 : 38)
               .borderRadius(19)
               .justifyContent(FlexAlign.Center)
               .backgroundColor(this.colors.bgGlassCard)
               .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: this.blurMode })
               .border({ width: 0.8, color: this.colors.borderStrong })
               .onClick(() => { this.onCollapse() })
-            } else {
+            } else if (!this.fmActive) {
               Row().width(38).height(38)
             }
 
-            Blank()
+            if (!this.fmActive) {
+              Blank()
+            }
 
             Stack({ alignContent: Alignment.Start }) {
               Column()
-                .width(58)
+                .width(this.fmActive ? 48 : 58)
                 .height(28)
                 .borderRadius(14)
                 .backgroundColor(this.colors.textPrimary)
                 .shadow({ radius: 10, color: this.colors.scrimLight, offsetY: 2 })
-                .translate({ x: this.lyricsMode ? 58 : 0 })
+                .translate({ x: this.lyricsMode ? (this.fmActive ? 48 : 58) : 0 })
                 .animation({ curve: curves.interpolatingSpring(0, 1, 260, 26) })
 
               Row() {
                 Text('封面')
-                  .fontSize(13)
+                  .fontSize(this.fmActive ? 12 : 13)
                   .fontWeight(!this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
                   .fontColor(!this.lyricsMode ? this.colors.onAccent : this.colors.textBody)
-                  .width(58)
+                  .width(this.fmActive ? 48 : 58)
                   .height(28)
                   .textAlign(TextAlign.Center)
                   .animation({ duration: 200, curve: Curve.EaseInOut })
                   .onClick(() => { this.onSetLyricsMode(false) })
 
                 Text('歌词')
-                  .fontSize(13)
+                  .fontSize(this.fmActive ? 12 : 13)
                   .fontWeight(this.lyricsMode ? FontWeight.Bold : FontWeight.Medium)
                   .fontColor(this.lyricsMode ? this.colors.onAccent : this.colors.textBody)
-                  .width(58)
+                  .width(this.fmActive ? 48 : 58)
                   .height(28)
                   .textAlign(TextAlign.Center)
                   .animation({ duration: 200, curve: Curve.EaseInOut })
                   .onClick(() => { this.onSetLyricsMode(true) })
               }
             }
-            .width(124)
+            .width(this.fmActive ? 104 : 124)
             .height(36)
             .padding(4)
             .borderRadius(18)
@@ -888,13 +936,18 @@ export struct NowPlayingStageView {
             .border({ width: 0.8, color: this.colors.borderStrong })
 
             Blank()
+
+            if (this.fmActive) {
+              this.fmChannelPill(false)
+            }
+
             Column() {
               SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
                 .fontSize(19)
                 .fontColor([(this.syncRemoteName.length > 0 || this.syncPeersCount > 0) ? this.colors.statusSuccess : this.colors.textBody])
             }
-            .width(38)
-            .height(38)
+            .width(this.fmActive ? 36 : 38)
+            .height(this.fmActive ? 36 : 38)
             .borderRadius(19)
             .justifyContent(FlexAlign.Center)
             .backgroundColor(this.colors.bgGlassPill)
@@ -906,7 +959,7 @@ export struct NowPlayingStageView {
             .onClick(() => { this.onOpenDevices() })
           }
           .width('100%')
-          .padding({ left: 20, right: 20, top: this.isSplitPane ? 18 : this.safeTop + 12 })
+          .padding({ left: this.fmActive ? 16 : 20, right: this.fmActive ? 16 : 20, top: this.isSplitPane ? 18 : this.safeTop + 12 })
           .gesture(
             PanGesture({ direction: PanDirection.Down, distance: 24 })
               .onActionEnd((event: GestureEvent) => {
@@ -1286,7 +1339,11 @@ export struct NowPlayingStageView {
               .width(44)
               .height(44)
               .justifyContent(FlexAlign.Center)
-              .onClick(() => { this.onCyclePlayMode() })
+              .accessibilityText(this.fmActive ? '不喜欢' : '切换播放方式')
+              .onClick(() => {
+                if (this.fmActive) this.onTrashFm()
+                else this.onCyclePlayMode()
+              })
 
               Blank()
 
@@ -1526,6 +1583,101 @@ export struct NowPlayingStageView {
           }
           .width('100%')
           .constraintSize({ maxHeight: 320 })
+          .padding({
+            left: this.isLandscapePhone ? Math.max(16, this.safeLeft + 12) : 16,
+            right: this.isLandscapePhone ? Math.max(16, this.safeRight + 12) : 16,
+            bottom: this.safeBottom + 16
+          })
+          .scrollBar(BarState.Off)
+        }
+        .width('100%')
+        .borderRadius({ topLeft: 28, topRight: 28 })
+        .clip(true)
+        .backgroundColor(this.sheetTint)
+        .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, { colorMode: this.blurMode })
+        .border({ width: 0.9, color: this.colors.borderStrong })
+        .shadow({ radius: 34, color: this.colors.scrimMedium, offsetY: -8 })
+        .transition(TransitionEffect.move(TransitionEdge.BOTTOM).combine(TransitionEffect.OPACITY))
+      }
+
+      if (this.fmPickerOpen && this.fmActive) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor(this.colors.scrimMedium)
+          .onClick(() => { this.fmPickerOpen = false })
+          .transition(TransitionEffect.OPACITY)
+
+        Column({ space: 12 }) {
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.radio'))
+              .fontSize(18)
+              .fontColor([this.accent])
+            Text('私人 FM 模式与场景')
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.textPrimary)
+              .layoutWeight(1)
+            Text('换一批')
+              .fontSize(12)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.accent)
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(12)
+              .backgroundColor(this.colors.surfaceCard)
+              .onClick(() => {
+                this.fmPickerOpen = false
+                this.onSelectFmChannel(this.fmChannelId)
+              })
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(18)
+              .fontColor([this.colors.textSecondary])
+              .padding(6)
+              .onClick(() => { this.fmPickerOpen = false })
+          }
+          .width('100%')
+          .padding({
+            left: this.isLandscapePhone ? Math.max(20, this.safeLeft + 14) : 20,
+            right: this.isLandscapePhone ? Math.max(16, this.safeRight + 10) : 16,
+            top: 18
+          })
+
+          List({ space: 8 }) {
+            ForEach(FM_CHANNELS, (channel: FmChannelOption) => {
+              ListItem() {
+                Row({ space: 12 }) {
+                  Column({ space: 2 }) {
+                    Text(channel.label)
+                      .fontSize(15)
+                      .fontWeight(this.fmChannelId === channel.id ? FontWeight.Bold : FontWeight.Medium)
+                      .fontColor(this.fmChannelId === channel.id ? this.accent : this.colors.textPrimary)
+                    Text(channel.description)
+                      .fontSize(12)
+                      .fontColor(this.colors.textMuted)
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  if (this.fmChannelId === channel.id) {
+                    SymbolGlyph($r('sys.symbol.checkmark'))
+                      .fontSize(18)
+                      .fontColor([this.accent])
+                  }
+                }
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                .borderRadius(14)
+                .backgroundColor(this.fmChannelId === channel.id ? this.colors.surfaceElevated : this.colors.surfaceCard)
+                .border({ width: 0.8, color: this.fmChannelId === channel.id ? this.accent : Color.Transparent })
+                .onClick(() => {
+                  this.fmPickerOpen = false
+                  this.onSelectFmChannel(channel.id)
+                })
+              }
+            }, (channel: FmChannelOption) => 'fm-sheet-' + channel.id)
+          }
+          .width('100%')
+          .constraintSize({ maxHeight: 360 })
           .padding({
             left: this.isLandscapePhone ? Math.max(16, this.safeLeft + 12) : 16,
             right: this.isLandscapePhone ? Math.max(16, this.safeRight + 12) : 16,

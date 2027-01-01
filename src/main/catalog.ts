@@ -28,6 +28,10 @@ class Catalog {
     this.library.clear()
     this.playlists.clear()
   }
+
+  libraryChanged() {
+    this.library.clear()
+  }
 }
 
 // 每个登录会话独占一个缓存实例。退出或切换账号后，旧请求只能写入旧实例。

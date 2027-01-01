@@ -221,7 +221,7 @@ const endpoints: MusicApi = {
     const { auth, account } = requireSession('登录后即可开启心动模式。')
     const cache = catalogFor(account)
     const firstPage = await cache.library.load('0', async () => {
-      const response = await callNetease('user_playlist', { uid: account.id, limit: PAGE_SIZE, offset: 0 }, auth)
+      const response = await callNetease('user_playlist', { uid: account.id, limit: PAGE_SIZE, offset: 0, timestamp: Date.now() }, auth)
       const body = bodyOf(response, '暂时无法加载音乐库，请重试或重新登录。')
       return { items: playlistsOf(body.playlist, account.id, true), hasMore: body.more === true && list(body.playlist).length > 0 }
     })
@@ -340,12 +340,20 @@ const endpoints: MusicApi = {
     const cache = catalogFor(account)
     const pid = idOf(id)
     const { playlist, trackIds, tracks } = await cache.playlists.load(pid, async () => {
-      const info = await callNetease('playlist_detail', { id: pid }, auth)
+      const info = await callNetease('playlist_detail', { id: pid, timestamp: Date.now() }, auth)
       const raw = record(bodyOf(info).playlist)
       const playlist = playlistOf(raw, account?.id)
       if (!playlist) throw new Error('该歌单暂不可用。')
       const trackIds = list(raw.trackIds).map(entry => upstreamId(record(entry).id)).filter(Boolean)
-      return { playlist, trackIds, tracks: trackIds.length ? [] : cache.remember(tracksOf(raw.tracks)) }
+      const tracks = trackIds.length ? [] : cache.remember(tracksOf(raw.tracks))
+      const actualCount = trackIds.length || tracks.length
+      const syncedPlaylist = actualCount > 0 && playlist.trackCount !== actualCount
+        ? { ...playlist, trackCount: actualCount }
+        : playlist
+      if (actualCount > 0 && playlist.trackCount !== actualCount) {
+        cache.libraryChanged()
+      }
+      return { playlist: syncedPlaylist, trackIds, tracks }
     })
     const end = start + PAGE_SIZE
     const items = trackIds.length
@@ -361,7 +369,7 @@ const endpoints: MusicApi = {
   async library(offset) {
     const { auth, account } = requireSession('登录后即可查看音乐库。')
     return catalogFor(account).library.load(String(offsetOf(offset)), async () => {
-      const response = await callNetease('user_playlist', { uid: account.id, limit: PAGE_SIZE, offset }, auth)
+      const response = await callNetease('user_playlist', { uid: account.id, limit: PAGE_SIZE, offset, timestamp: Date.now() }, auth)
       const body = bodyOf(response, '暂时无法加载音乐库，请重试或重新登录。')
       return { items: playlistsOf(body.playlist, account.id, true), hasMore: body.more === true && list(body.playlist).length > 0 }
     })

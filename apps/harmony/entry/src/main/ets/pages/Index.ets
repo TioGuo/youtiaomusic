@@ -266,6 +266,9 @@ struct Index {
   private playlistReqId: number = 0
   private fmReqId: number = 0
   private fmRefillInFlight: boolean = false
+  private lastUserPlaylistsRefreshAt: number = 0
+  private knownPlaylistCounts: Map<number, number> = new Map()
+  private knownPlaylistCountExpiry: Map<number, number> = new Map()
   private artistReqId: number = 0
   private themeReqId: number = 0
   private qrPollTimer: number = -1
@@ -603,6 +606,69 @@ struct Index {
       this.activePlaylist = null
       this.activeArtist = null
     })
+    if (target === 1 && this.account && Date.now() - this.lastUserPlaylistsRefreshAt > 15000) {
+      this.refreshUserPlaylistsSafe()
+    }
+  }
+
+  private applyKnownCountsToPlaylists(list: PlaylistSummary[]): PlaylistSummary[] {
+    const now = Date.now()
+    const out: PlaylistSummary[] = []
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]
+      const expiry = this.knownPlaylistCountExpiry.get(item.id) ?? 0
+      const known = expiry > now ? this.knownPlaylistCounts.get(item.id) : undefined
+      if (known !== undefined) {
+        out.push({
+          id: item.id,
+          name: item.name,
+          cover: item.cover,
+          subtitle: `${known} 首歌曲`,
+          playCount: item.playCount,
+          group: item.group
+        })
+      } else {
+        out.push(item)
+      }
+    }
+    return out
+  }
+
+  private syncPlaylistSummaryCount(playlistId: number, count: number, pinMs: number = 25000): void {
+    if (playlistId <= 0 || count < 0) return
+    this.knownPlaylistCounts.set(playlistId, count)
+    this.knownPlaylistCountExpiry.set(playlistId, Date.now() + pinMs)
+    let changed = false
+    const next: PlaylistSummary[] = []
+    for (let i = 0; i < this.userPlaylists.length; i++) {
+      const item = this.userPlaylists[i]
+      if (item.id === playlistId) {
+        const nextSub = `${count} 首歌曲`
+        if (item.subtitle !== nextSub) changed = true
+        next.push({
+          id: item.id,
+          name: item.name,
+          cover: item.cover,
+          subtitle: nextSub,
+          playCount: item.playCount,
+          group: item.group
+        })
+      } else {
+        next.push(item)
+      }
+    }
+    if (changed) this.userPlaylists = next
+  }
+
+  private refreshUserPlaylistsSafe(): void {
+    if (!this.account) return
+    const uid = this.account.id
+    this.lastUserPlaylistsRefreshAt = Date.now()
+    fetchUserPlaylists(uid).then((refreshed: PlaylistSummary[]) => {
+      if (this.account && this.account.id === uid && refreshed.length > 0) {
+        this.userPlaylists = this.applyKnownCountsToPlaylists(refreshed)
+      }
+    }).catch(() => {})
   }
 
   private setExpanded(open: boolean): void {
@@ -986,7 +1052,7 @@ struct Index {
     }
   }
 
-  private async startPersonalFm(channelId?: string): Promise<void> {
+  private async startPersonalFm(channelId?: string, expandNowPlaying: boolean = false): Promise<void> {
     const channel = findFmChannel(channelId ?? this.fmChannelId)
     this.fmChannelId = channel.id
     this.store.saveString('fmChannelId', channel.id).catch(() => {})
@@ -1011,6 +1077,9 @@ struct Index {
       this.playFromList(tracks, 0, false, false, true)
       this.publishSyncHostState()
       this.showBanner(`私人 FM · ${channel.label}`)
+      if (expandNowPlaying && !this.wide) {
+        this.setExpanded(true)
+      }
     } catch {
       if (token === this.fmReqId) this.showBanner('私人 FM 加载失败')
     } finally {
@@ -1143,6 +1212,7 @@ struct Index {
         description: detail.description || (detail.tracks.length > 0 ? `${detail.tracks.length} 首歌曲` : summary.subtitle),
         tracks: detail.tracks
       }
+      this.syncPlaylistSummaryCount(detail.id, detail.tracks.length)
       this.refreshPlaylistDataSource()
       if (detail.tracks.length === 0) {
         this.playlistError = '该歌单暂无可展示的曲目'
@@ -1676,12 +1746,10 @@ struct Index {
         description: `${remaining.length} 首歌曲`,
         tracks: remaining
       }
+      this.syncPlaylistSummaryCount(active.id, remaining.length)
       this.refreshPlaylistDataSource()
       this.showBanner(`已从「${active.name}」移出`)
-      if (this.account) {
-        const refreshed = await fetchUserPlaylists(this.account.id).catch((): PlaylistSummary[] => [])
-        if (refreshed.length > 0) this.userPlaylists = refreshed
-      }
+      this.refreshUserPlaylistsSafe()
     } catch {
       this.showBanner('移出歌曲失败')
     } finally {
@@ -1839,13 +1907,11 @@ struct Index {
         description: `${remaining.length} 首歌曲`,
         tracks: remaining
       }
+      this.syncPlaylistSummaryCount(active.id, remaining.length)
       this.refreshPlaylistDataSource()
       this.exitPlaylistSelectMode()
       this.showBanner(`已移出 ${ids.length} 首歌曲`)
-      if (this.account) {
-        const refreshed = await fetchUserPlaylists(this.account.id).catch((): PlaylistSummary[] => [])
-        if (refreshed.length > 0) this.userPlaylists = refreshed
-      }
+      this.refreshUserPlaylistsSafe()
     } catch {
       this.showBanner('批量移出失败')
     } finally {
@@ -3601,8 +3667,13 @@ struct Index {
       },
       onOpenDaily: () => { this.openDailyPlaylist() },
       onStartHeartbeat: () => { this.startHeartbeatMode() },
-      onSelectFmChannel: (channelId: string) => { this.startPersonalFm(channelId) },
-      onTrashFm: () => { this.trashCurrentFmSong() },
+      onOpenFm: () => {
+        if (this.fmActive && !this.wide) {
+          this.setExpanded(true)
+        } else {
+          this.startPersonalFm(this.fmChannelId, true)
+        }
+      },
       onReloadHome: () => { this.loadHome() },
       onOpenPlaylist: (pl: PlaylistSummary) => { this.openPlaylist(pl) },
       onOpenArtist: (id: number, name: string, cover: string) => { this.openArtist(id, name, cover) },
@@ -3798,6 +3869,9 @@ struct Index {
       isTrialStream: this.isTrialStream,
       actualQuality: this.actualQuality,
       heartbeatActive: this.heartbeatActive,
+      fmActive: this.fmActive,
+      fmLoading: this.fmLoading,
+      fmChannelId: this.fmChannelId,
       playMode: this.playMode,
       mixing: this.mixing,
       seeking: this.seeking,
@@ -3888,6 +3962,8 @@ struct Index {
         }
       },
       onCyclePlayMode: () => { this.cyclePlayMode() },
+      onSelectFmChannel: (channelId: string) => { this.startPersonalFm(channelId) },
+      onTrashFm: () => { this.trashCurrentFmSong() },
       onStepTrack: (delta: number) => { this.stepTrack(delta) },
       onTogglePlay: () => { this.togglePlay() },
       onOpenQueue: () => { this.openQueueSheet() },
