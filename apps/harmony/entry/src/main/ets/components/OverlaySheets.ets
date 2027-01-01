@@ -524,16 +524,7 @@ export struct SettingsSheet {
 
               Row() {
                 Column({ space: 2 }) {
-                  Row({ space: 6 }) {
-                    Text('音量均衡').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody)
-                    Text('Beta')
-                      .fontSize(10)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(this.accent)
-                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                      .borderRadius(6)
-                      .backgroundColor(this.colors.surfaceCard)
-                  }
+                  Text('音量均衡').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody)
                   Text('自动调节不同歌曲之间的音量差异')
                     .fontSize(11)
                     .fontColor(this.colors.textMuted)
@@ -547,16 +538,7 @@ export struct SettingsSheet {
 
               Row() {
                 Column({ space: 2 }) {
-                  Row({ space: 6 }) {
-                    Text('听歌打卡').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody)
-                    Text('Beta')
-                      .fontSize(10)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(this.accent)
-                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                      .borderRadius(6)
-                      .backgroundColor(this.colors.surfaceCard)
-                  }
+                  Text('听歌打卡').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.textBody)
                   Text('按实际收听时长同步 NCM 播放记录（标准协议）')
                     .fontSize(11)
                     .fontColor(this.colors.textMuted)

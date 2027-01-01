@@ -4346,12 +4346,12 @@ struct Index {
         if (this.player && this.playing) {
           try { this.player.setVolume(this.targetPlaybackVolume()) } catch {}
         }
-        this.showBanner(enabled ? '已开启音量均衡 (Beta)' : '已关闭音量均衡')
+        this.showBanner(enabled ? '已开启音量均衡' : '已关闭音量均衡')
       },
       onToggleScrobble: (enabled: boolean) => {
         this.scrobbleEnabled = enabled
         this.store.saveString('scrobbleEnabled', enabled ? '1' : '0').catch(() => {})
-        this.showBanner(enabled ? '已开启听歌打卡 (Beta)' : '已关闭听歌打卡')
+        this.showBanner(enabled ? '已开启听歌打卡' : '已关闭听歌打卡')
       },
       onDownloadStemModel: () => {
         this.stemModelStore.download((st: StemModelStatus) => {

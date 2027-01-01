@@ -196,7 +196,7 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
           </div>
           <div className="settings-row">
             <div className="settings-copy">
-              <strong className="settings-title-beta">音量均衡 <span className="settings-beta">Beta</span></strong>
+              <strong>音量均衡</strong>
               <span>自动调节不同歌曲之间的音量差异</span>
             </div>
             <button type="button" role="switch" className={'settings-switch' + (player.loudnessNorm ? ' is-on' : '')}
@@ -255,7 +255,7 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
         </section>
 
         <section className="settings-group" aria-labelledby="settings-scrobble">
-          <h3 id="settings-scrobble" className="settings-heading-beta">听歌打卡 <span className="settings-beta">Beta</span></h3>
+          <h3 id="settings-scrobble">听歌打卡</h3>
           <div className="settings-row">
             <div className="settings-copy">
               <strong>启用听歌打卡</strong>
