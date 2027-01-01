@@ -141,6 +141,17 @@ export interface TrackSelection {
   onToggle: (id: string, index: number, shiftKey: boolean) => void
 }
 
+function ExplicitBadge() {
+  return <svg className="explicit-badge" viewBox="0 0 16 16" role="img" aria-label="Explicit">
+    <title>Explicit / 脏版</title>
+    <path
+      fill="currentColor"
+      fillRule="evenodd"
+      d="M3.4 0h9.2A3.4 3.4 0 0 1 16 3.4v9.2a3.4 3.4 0 0 1-3.4 3.4H3.4A3.4 3.4 0 0 1 0 12.6V3.4A3.4 3.4 0 0 1 3.4 0Zm1.7 4v8h5.8v-1.5H6.75V8.75h3.7v-1.5h-3.7V5.5h4.15V4H5.1Z"
+    />
+  </svg>
+}
+
 export function TrackList({ tracks, player, onPlay, onForget, selection }: {
   tracks: Track[]
   player: Player
@@ -187,7 +198,7 @@ export function TrackList({ tracks, player, onPlay, onForget, selection }: {
                 onClick={event => selection ? selection.onToggle(track.id, index, event.shiftKey) : play()}
                 aria-label={(selection ? (checked ? '取消选择歌曲 ' : '选择歌曲 ') : (recent ? '暂停歌曲 ' : '播放歌曲 ')) + track.title}>
                 <Cover url={track.cover} />
-                <span className="track-info"><strong>{track.title}{track.explicit === true && <span className="explicit-badge" title="Explicit / 脏版" aria-label="Explicit">E</span>}</strong><small>{artistNames(track)}</small></span>
+                <span className="track-info"><span className="track-title-row"><strong>{track.title}</strong>{track.explicit === true && <ExplicitBadge />}</span><small>{artistNames(track)}</small></span>
               </button>
             </span>
             <span role="cell" className="album-column" title={track.album}>{track.album || '—'}</span>
@@ -263,7 +274,8 @@ function NowPlaying({ player, toggleLyrics, openArtist, children }: {
       aria-expanded={false} onClick={toggleLyrics}><Cover url={track?.cover} eager /></button>
     <div className="now-playing-info">
       <div className="now-title">
-        <strong title={track?.title}>{track?.title || '暂无播放'}{track?.explicit === true && <span className="explicit-badge" title="Explicit / 脏版" aria-label="Explicit">E</span>}</strong>
+        <strong title={track?.title}>{track?.title || '暂无播放'}</strong>
+        {track?.explicit === true && <ExplicitBadge />}
         {player.trial && <span className="trial">试听</span>}
       </div>
       {track ? <ArtistLinks track={track} openArtist={openArtist} /> : <span>选择一首歌开始播放</span>}
@@ -519,7 +531,7 @@ export function LyricsView({ player, close, openArtist }: {
     <div className="lyrics-stage">
       <div className="lyrics-album">
         <Cover url={track?.cover} size={640} eager />
-        <h1 id="lyrics-title">{track?.title || '歌词'}</h1>
+        <h1 id="lyrics-title">{track?.title || '歌词'}{track?.explicit === true && <ExplicitBadge />}</h1>
         {track && <>
           {(player.actualQuality || player.trial || player.heartbeat) && <div className="lyrics-badges">
             {player.actualQuality && <span><AudioLines size={13} aria-hidden="true" />{audioQualities[player.actualQuality]}</span>}
