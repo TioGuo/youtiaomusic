@@ -13,7 +13,7 @@ struct SyncTrackDto: Codable, Equatable {
   let album: String
   let cover: String?
   let durationMs: Int64
-  let explicit: Bool = false
+  let explicit: Bool
 
   init(id: String, title: String, artists: String, album: String, cover: String?, durationMs: Int64, explicit: Bool = false) {
     self.id = id
@@ -397,7 +397,7 @@ enum SyncProtocol {
     return arr.map { o in
       SyncPeerDto(
         id: o["id"] as? String ?? "",
-        name: (o["name"] as? String)?.isEmpty == false ? (o["name"] as? String ?? "设备") : "设备",
+        name: (o["name"] as? String)?.isEmpty == false ? (o["name"] as? String ?? "???") : "???",
         platform: o["platform"] as? String ?? "desktop",
         listenTogether: o["listenTogether"] as? Bool ?? false,
         rttMs: (o["rttMs"] as? NSNumber)?.int64Value ?? 0,
@@ -606,7 +606,7 @@ final class IOSSyncHost {
 
   private func acceptConnection(_ conn: NWConnection) {
     let cid = "c-\(UUID().uuidString.prefix(6))"
-    let peer = SyncPeerDto(id: cid, name: "新设备", platform: "desktop", listenTogether: false, rttMs: 0, hostUrl: "", quickToken: "")
+    let peer = SyncPeerDto(id: cid, name: "?????, platform: "desktop", listenTogether: false, rttMs: 0, hostUrl: "", quickToken: "")
     clients[cid] = (conn, peer)
     conn.stateUpdateHandler = { [weak self] state in
       guard let self else { return }
@@ -686,7 +686,7 @@ final class IOSSyncHost {
     case "hello":
       let nextPeer = SyncPeerDto(
         id: String(((msg["clientId"] as? String) ?? cid).prefix(24)),
-        name: String(((msg["name"] as? String) ?? "远端设备").prefix(32)),
+        name: String(((msg["name"] as? String) ?? "??????").prefix(32)),
         platform: (msg["platform"] as? String) ?? "desktop",
         listenTogether: msg["listenTogether"] as? Bool ?? false,
         rttMs: entry.peer.rttMs,
@@ -1086,7 +1086,7 @@ final class IOSSyncClient {
           self.pingTimer?.cancel()
           self.pingTimer = nil
           guard !self.intentionalClose else { return }
-          self.scheduleReconnectLocked("连接中断，正在自动重连…")
+          self.scheduleReconnectLocked("???????????????????)
         }
       }
     }
