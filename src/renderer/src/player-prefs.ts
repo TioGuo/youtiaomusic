@@ -84,6 +84,14 @@ export function saveLoudnessNorm(enabled: boolean) {
   try { localStorage.setItem('youtiao-loudness-norm', String(enabled)) } catch { /* Session only. */ }
 }
 
+export function readDynamicCover(): boolean {
+  try { return localStorage.getItem('youtiao-dynamic-cover') !== 'false' } catch { return true }
+}
+
+export function saveDynamicCover(enabled: boolean) {
+  try { localStorage.setItem('youtiao-dynamic-cover', String(enabled)) } catch { /* Session only. */ }
+}
+
 export function readScrobbleEnabled(): boolean {
   try { return localStorage.getItem('youtiao-scrobble-enabled') === 'true' } catch { return false }
 }

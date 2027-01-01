@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, session as electronSession, Tray, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, session as electronSession, shell, Tray, type IpcMainInvokeEvent } from 'electron'
 import { BeatModelStore, MixStreams, stemModelBaseUrl, stemModels, streamSegment } from './mix-assets'
 import { beatModelEvent, channels, PAGE_SIZE, stemModelEvent, syncCommandEvent, syncStatusEvent, type MusicApi, type PersonalFmMode, type PersonalFmSubMode, type ScrobblePayload, type SearchKind, type Track } from '../shared/music'
+import { parseGitHubRelease } from '../shared/update'
 import { reportNcblScrobble } from './scrobble'
 import { SyncManager } from './sync-server'
 import { windowChannels } from '../shared/window'
@@ -693,6 +694,25 @@ const endpoints: MusicApi = {
     if (backgroundPlayback) void ensureTray()
     else destroyTray()
     return backgroundPlayback
+  },
+  async checkForUpdates() {
+    const response = await net.fetch('https://api.github.com/repos/TioGuo/youtiaomusic/releases/latest', {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `youtiaomusic/${app.getVersion()}`,
+      },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) throw new Error(`GitHub release check failed (${response.status})`)
+    return parseGitHubRelease(await response.json(), app.getVersion())
+  },
+  async openRelease(url) {
+    const parsed = new URL(String(url ?? ''))
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'github.com'
+      || !parsed.pathname.startsWith('/TioGuo/youtiaomusic/releases')) {
+      throw new Error('Invalid release URL')
+    }
+    await shell.openExternal(parsed.toString())
   },
 }
 

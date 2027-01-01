@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AudioLines, CheckCircle2, Copy, Download, FolderOpen, X } from 'lucide-react'
 import { diagnostics } from '../../shared/diagnostics'
-import { audioQualities, scrobbleModes, type AudioQuality, type BeatModelStatus, type ScrobbleMode } from '../../shared/music'
+import { audioQualities, scrobbleModes, type AudioQuality, type BeatModelStatus, type ScrobbleMode, type UpdateInfo } from '../../shared/music'
 import type { useDownloads } from './downloads'
 import { ModalDialog } from './modal-dialog'
 import type { Player } from './player'
@@ -117,13 +117,19 @@ function QualitySegment({ label, value, onChange }: {
   )
 }
 
-export function SettingsDialog({ player, downloads, theme, setTheme, notify, close }: {
+export function SettingsDialog({ player, downloads, theme, setTheme, notify, close, dynamicCover, setDynamicCover, updateInfo, checkingUpdate, checkForUpdates, openUpdate }: {
   player: Player
   downloads: ReturnType<typeof useDownloads>
   theme: ThemePreference
   setTheme: (next: ThemePreference) => void
   notify: (message: string) => void
   close: () => void
+  dynamicCover: boolean
+  setDynamicCover: (enabled: boolean) => void
+  updateInfo: UpdateInfo | null
+  checkingUpdate: boolean
+  checkForUpdates: () => void
+  openUpdate: (url: string) => void
 }) {
   const percentage = ((player.fadeSeconds - MIN_FADE_SECONDS) / (MAX_FADE_SECONDS - MIN_FADE_SECONDS)) * 100
   const [backgroundPlayback, setBackgroundPlayback] = useState(true)
@@ -167,6 +173,16 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
                 </button>
               ))}
             </div>
+          </div>
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong>动态封面</strong>
+              <span>播放时让封面产生轻微呼吸、光泽和漂移动效</span>
+            </div>
+            <button type="button" role="switch" className={'settings-switch' + (dynamicCover ? ' is-on' : '')}
+              aria-label="动态封面" aria-checked={dynamicCover} onClick={() => setDynamicCover(!dynamicCover)}>
+              <span />
+            </button>
           </div>
         </section>
 
@@ -326,6 +342,19 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
               <Copy size={14} /> 复制日志
             </button>
           </div>
+        </section>
+        <section className="settings-group" aria-labelledby="settings-update">
+          <h3 id="settings-update">更新</h3>
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong>{updateInfo ? `发现 v${updateInfo.latestVersion}` : '自动检查更新'}</strong>
+              <span>{updateInfo ? updateInfo.releaseName : '启动后自动检查，每 6 小时检查一次'}</span>
+            </div>
+            <button type="button" className="button secondary small" disabled={checkingUpdate}
+              onClick={checkForUpdates}>{checkingUpdate ? '检查中…' : '立即检查'}</button>
+          </div>
+          {updateInfo && <button type="button" className="button primary small update-open-button"
+            onClick={() => openUpdate(updateInfo.releaseUrl)}>打开发布页</button>}
         </section>
       </div>
     </ModalDialog>

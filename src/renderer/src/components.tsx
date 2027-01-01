@@ -76,16 +76,17 @@ export function BrandMark() {
   return <span className="brand-mark" aria-hidden="true"><AudioLines size={23} strokeWidth={2.5} /></span>
 }
 
-export function Cover({ url, size = 128, className = '', eager = false }: {
+export function Cover({ url, size = 128, className = '', eager = false, animated = false }: {
   url?: string | null
   size?: 128 | 320 | 640
   className?: string
   eager?: boolean
+  animated?: boolean
 }) {
   const src = sizedCoverUrl(url, size)
   const [failedUrl, setFailedUrl] = useState<string>()
   return (
-    <span className={'cover ' + className} aria-hidden="true">
+    <span className={'cover ' + className + (animated ? ' cover-motion' : '')} aria-hidden="true">
       {src && failedUrl !== src
         ? <img src={src} alt="" loading={eager ? 'eager' : 'lazy'} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(src)} />
         : <Disc3 size={24} strokeWidth={1.4} />}
@@ -284,16 +285,17 @@ function HeartbeatIcon() {
   </svg>
 }
 
-function NowPlaying({ player, toggleLyrics, openArtist, children }: {
+function NowPlaying({ player, toggleLyrics, openArtist, children, dynamicCover }: {
   player: Player
   toggleLyrics: () => void
   openArtist: (artist: ArtistCredit) => void
   children: ReactNode
+  dynamicCover: boolean
 }) {
   const track = player.selected
   return <div className="now-playing">
     <button id="lyrics-toggle" className="lyrics-toggle" title="展开歌词" aria-label="展开歌词"
-      aria-expanded={false} onClick={toggleLyrics}><Cover url={track?.cover} eager /></button>
+      aria-expanded={false} onClick={toggleLyrics}><Cover url={track?.cover} eager animated={dynamicCover && player.status === 'playing'} /></button>
     <div className="now-playing-info">
       <div className="now-title">
         <strong title={track?.title}>{track?.title || '暂无播放'}</strong>
@@ -307,7 +309,7 @@ function NowPlaying({ player, toggleLyrics, openArtist, children }: {
   </div>
 }
 
-export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDevices, activeDeviceName, syncOpen, songActions }: {
+export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDevices, activeDeviceName, syncOpen, songActions, dynamicCover }: {
   player: Player
   lyricsOpen: boolean
   toggleLyrics: () => void
@@ -316,6 +318,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
   activeDeviceName?: string
   syncOpen: boolean
   songActions: ReactNode
+  dynamicCover: boolean
 }) {
   const [queueOpen, setQueueOpen] = useState(false)
   const playing = player.status === 'playing' || player.status === 'loading'
@@ -330,7 +333,7 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
   return (
     <footer className="player" aria-label="播放器">
       {!lyricsOpen
-        ? <NowPlaying player={player} toggleLyrics={toggleLyrics} openArtist={openArtist}>{songActions}</NowPlaying>
+        ? <NowPlaying player={player} toggleLyrics={toggleLyrics} openArtist={openArtist} dynamicCover={dynamicCover}>{songActions}</NowPlaying>
         : player.selected && <div className="song-actions lyrics-song-actions">{songActions}</div>}
       <div className={'transport' + (player.mixing ? ' is-mixing' : '')}>
         <div className="transport-buttons">
@@ -557,10 +560,11 @@ function Lyrics({ player, lyrics, translation, romanization }: {
   </div>
 }
 
-export function LyricsView({ player, close, openArtist }: {
+export function LyricsView({ player, close, openArtist, dynamicCover }: {
   player: Player
   close: () => void
   openArtist: (artist: ArtistCredit) => void
+  dynamicCover: boolean
 }) {
   const openAlbum = useContext(AlbumNavigationContext)
   const track = player.selected
@@ -574,7 +578,7 @@ export function LyricsView({ player, close, openArtist }: {
     </button>
     <div className="lyrics-stage">
       <div className="lyrics-album">
-        <Cover url={track?.cover} size={640} eager />
+        <Cover url={track?.cover} size={640} eager animated={dynamicCover && player.status === 'playing'} />
         <h1 id="lyrics-title">{track?.title || '歌词'}{track?.explicit === true && <ExplicitBadge />}</h1>
         {track && <>
           {(player.actualQuality || player.trial || player.heartbeat || player.fmActive) && <div className="lyrics-badges">

@@ -175,6 +175,14 @@ export interface BeatModelStatus {
   total: number
 }
 
+export interface UpdateInfo {
+  currentVersion: string
+  latestVersion: string
+  releaseUrl: string
+  releaseName: string
+  publishedAt: string | null
+}
+
 export const beatModelEvent = 'music:beat-model-status-changed'
 export const stemModelEvent = 'music:stem-model-status-changed'
 export const syncStatusEvent = 'music:sync-status-changed'
@@ -267,6 +275,8 @@ export interface MusicApi {
   syncStopDiscovery(): Promise<void>
   getBackgroundPlayback(): Promise<boolean>
   setBackgroundPlayback(enabled: boolean): Promise<boolean>
+  checkForUpdates(): Promise<UpdateInfo | null>
+  openRelease(url: string): Promise<void>
 }
 
 export const channels = {
@@ -331,4 +341,6 @@ export const channels = {
   syncStopDiscovery: 'music:sync-stop-discovery',
   getBackgroundPlayback: 'music:get-background-playback',
   setBackgroundPlayback: 'music:set-background-playback',
+  checkForUpdates: 'music:check-for-updates',
+  openRelease: 'music:open-release',
 } satisfies Record<keyof MusicApi, string>

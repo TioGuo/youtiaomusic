@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { AudioWaveform, ChevronLeft, ChevronRight, MessageCircle, PanelLeftClose, PanelLeftOpen, Search, ThumbsDown, X } from 'lucide-react'
-import type { Account, AlbumSummary, ArtistCredit, Playlist, Track } from '../../shared/music'
+import type { Account, AlbumSummary, ArtistCredit, Playlist, Track, UpdateInfo } from '../../shared/music'
 import { CommentsDialog } from './comments-dialog'
 import { AccountDialog } from './account-dialog'
 import { AlbumNavigationContext, Cover, LyricsView, PlayerBar, WindowTitleBar } from './components'
@@ -29,6 +29,7 @@ import { LibrarySidebar, RecentPage } from './library'
 import { CreatePlaylistDialog, SaveSongButton } from './playlist-dialogs'
 import { PlaylistPage } from './playlist-page'
 import { useCoverTheme } from './cover-theme'
+import { readDynamicCover, saveDynamicCover } from './player-prefs'
 import './styles.css'
 
 function App() {
@@ -70,9 +71,42 @@ function App() {
   const [recognizeOpen, setRecognizeOpen] = useState(false)
   const [syncOpen, setSyncOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [dynamicCover, setDynamicCoverState] = useState(readDynamicCover)
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [splashVisible, setSplashVisible] = useState(true)
   const closeSplash = useCallback(() => setSplashVisible(false), [])
   const [playlistRevision, setPlaylistRevision] = useState({ id: '', version: 0 })
+
+  const setDynamicCover = useCallback((enabled: boolean) => {
+    setDynamicCoverState(enabled)
+    saveDynamicCover(enabled)
+  }, [])
+
+  const checkForUpdates = useCallback(async (notifyResult = false) => {
+    if (checkingUpdate) return null
+    setCheckingUpdate(true)
+    try {
+      const next = await window.music.checkForUpdates()
+      setUpdateInfo(next)
+      if (notifyResult) notify(next ? `发现新版本 v${next.latestVersion}` : '当前已是最新版本')
+      return next
+    } catch (reason) {
+      if (notifyResult) notify(`检查更新失败：${errorText(reason)}`)
+      return null
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }, [checkingUpdate, notify])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void checkForUpdates() }, 2_500)
+    const interval = window.setInterval(() => { void checkForUpdates() }, 6 * 60 * 60 * 1000)
+    return () => {
+      window.clearTimeout(timer)
+      window.clearInterval(interval)
+    }
+  }, [checkForUpdates])
 
   function libraryChanged(id: string, nextGroup?: Playlist['group']) {
     setLibraryRevision(value => value + 1)
@@ -284,13 +318,14 @@ function App() {
       </div>
     </div>
     {lyricsOpen && <>
-      <div className="lyrics-backdrop" aria-hidden="true"><Cover url={cover} size={640} eager /></div>
-      <LyricsView player={player} close={closeLyrics} openArtist={openArtist} />
+      <div className="lyrics-backdrop" aria-hidden="true"><Cover url={cover} size={640} eager animated={dynamicCover && player.status === 'playing'} /></div>
+      <LyricsView player={player} close={closeLyrics} openArtist={openArtist} dynamicCover={dynamicCover} />
     </>}
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist}
       openDevices={() => setSyncOpen(true)}
       activeDeviceName={sync.status.role === 'client' && sync.status.connected ? (sync.status.hostName || '其他设备') : undefined}
       syncOpen={syncOpen}
+      dynamicCover={dynamicCover}
       songActions={<>
         <span className="song-action-secondary">
           <button className="icon-button" title="歌曲评论" aria-label="歌曲评论" onClick={() => setCommentTrack(player.selected ?? null)}>
@@ -330,7 +365,14 @@ function App() {
     {syncOpen && <SyncDialog sync={sync} notify={notify} close={() => setSyncOpen(false)} />}
     {settingsOpen && <SettingsDialog player={localPlayer} downloads={downloads}
       theme={colorScheme.preference} setTheme={colorScheme.setPreference}
-      notify={notify} close={() => setSettingsOpen(false)} />}
+      notify={notify} close={() => setSettingsOpen(false)} dynamicCover={dynamicCover} setDynamicCover={setDynamicCover}
+      updateInfo={updateInfo} checkingUpdate={checkingUpdate} checkForUpdates={() => void checkForUpdates(true)}
+      openUpdate={url => void window.music.openRelease(url).catch(reason => notify(errorText(reason)))} />}
+    {updateInfo && <div className="update-banner" role="status">
+      <span>发现新版本 <strong>v{updateInfo.latestVersion}</strong></span>
+      <button type="button" onClick={() => void window.music.openRelease(updateInfo.releaseUrl)}>查看更新</button>
+      <button type="button" className="update-dismiss" aria-label="关闭更新提示" onClick={() => setUpdateInfo(null)}>×</button>
+    </div>}
     {splashVisible && <LaunchSplash onDone={closeSplash} />}
   </div></AlbumNavigationContext>
 }
