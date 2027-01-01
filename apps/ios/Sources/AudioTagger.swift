@@ -6,6 +6,7 @@ enum AudioTagger {
     let artist: String
     let album: String
     let coverUrl: String?
+    let explicit: Bool
   }
 
   static func fetchCoverBytes(rawCoverUrl: String?) async -> Data? {
@@ -44,7 +45,7 @@ enum AudioTagger {
   }
 
   static func embed(raw: Data, ext: String, song: Song) async -> Data {
-    let meta = TagMeta(title: song.name, artist: song.artists, album: song.album, coverUrl: song.coverString)
+    let meta = TagMeta(title: song.name, artist: song.artists, album: song.album, coverUrl: song.coverString, explicit: song.explicit)
     let lower = ext.lowercased()
     guard lower == "mp3" || lower == "flac" else { return raw }
     let cover = await fetchCoverBytes(rawCoverUrl: meta.coverUrl)
@@ -97,6 +98,20 @@ enum AudioTagger {
     return frame
   }
 
+  private static func id3UserTextFrame(description: String, value: String) -> Data {
+    let desc = description.data(using: .utf16LittleEndian) ?? Data()
+    let text = value.data(using: .utf16LittleEndian) ?? Data()
+    var payload = Data([0x01, 0xFF, 0xFE])
+    payload.append(desc)
+    payload.append(contentsOf: [0x00, 0x00])
+    payload.append(text)
+    var frame = Data("TXXX".utf8)
+    frame.append(uint32BE(payload.count))
+    frame.append(contentsOf: [0x00, 0x00])
+    frame.append(payload)
+    return frame
+  }
+
   private static func embedMp3(raw: Data, meta: TagMeta, cover: Data?) -> Data {
     var audioStart = 0
     if raw.count >= 10 && raw[0] == 0x49 && raw[1] == 0x44 && raw[2] == 0x33 {
@@ -120,6 +135,7 @@ enum AudioTagger {
       frames.append(id3TextFrame(id: "TPE2", text: meta.artist))
     }
     if !meta.album.isEmpty { frames.append(id3TextFrame(id: "TALB", text: meta.album)) }
+    if meta.explicit { frames.append(id3UserTextFrame(description: "ITUNESADVISORY", value: "1")) }
     if let cover, !cover.isEmpty { frames.append(id3ApicFrame(img: cover)) }
     if frames.isEmpty { return raw }
 
@@ -140,6 +156,7 @@ enum AudioTagger {
       comments.append(Data("ALBUMARTIST=\(meta.artist)".utf8))
     }
     if !meta.album.isEmpty { comments.append(Data("ALBUM=\(meta.album)".utf8)) }
+    if meta.explicit { comments.append(Data("ITUNESADVISORY=1".utf8)) }
     var out = Data()
     out.append(uint32LE(vendor.count))
     out.append(vendor)

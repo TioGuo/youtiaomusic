@@ -308,6 +308,7 @@
     white-space: nowrap;
   }
   .track-info strong { color: var(--text); font-weight: 650; }
+  .explicit-badge { display: inline-block; margin-left: 5px; color: var(--accent-light); font-size: .82em; font-weight: 800; line-height: 1; vertical-align: .08em; }
   .track-info small { color: var(--muted); font-size: 11px; }
   .track-duration { font-variant-numeric: tabular-nums; }
   .queue-add { opacity: .72; }

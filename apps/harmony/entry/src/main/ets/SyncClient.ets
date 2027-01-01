@@ -15,6 +15,7 @@ export interface SyncTrackDto {
   album: string
   cover: string
   durationMs: number
+  explicit?: boolean
 }
 
 export interface SyncLikeEventDto {
@@ -233,7 +234,8 @@ export function syncTrackToSong(track: SyncTrackDto): Song {
     name: track.title,
     ar: ar,
     al: { name: track.album, picUrl: track.cover },
-    dt: track.durationMs
+    dt: track.durationMs,
+    explicit: track.explicit === true
   }
 }
 
@@ -248,7 +250,8 @@ export function songToSyncTrack(song: Song): SyncTrackDto {
     artists: names.join(' / '),
     album: song.al.name,
     cover: song.al.picUrl,
-    durationMs: song.dt
+    durationMs: song.dt,
+    explicit: song.explicit === true
   }
 }
 
@@ -278,7 +281,8 @@ function parseTrackObj(raw: Object | undefined): SyncTrackDto | null {
     artists: strVal(o, 'artists'),
     album: strVal(o, 'album'),
     cover: strVal(o, 'cover'),
-    durationMs: numVal(o, 'durationMs')
+    durationMs: numVal(o, 'durationMs'),
+    explicit: boolVal(o, 'explicit')
   }
 }
 

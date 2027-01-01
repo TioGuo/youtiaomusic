@@ -284,7 +284,10 @@ struct NowPlayingStage: View {
               .shadow(color: .black.opacity(0.42), radius: 22, y: 10)
 
             VStack(alignment: .leading, spacing: 5) {
-              Text(song.name).font(.headline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(2)
+              HStack(spacing: 5) {
+                Text(song.name).font(.headline.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(2)
+                if song.explicit { Text("🅴").font(.caption.bold()).foregroundStyle(model.palette.accent) }
+              }
               Button {
                 handleArtistTap(song: song, alwaysCollapse: true)
               } label: {
@@ -458,7 +461,10 @@ struct NowPlayingStage: View {
 
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 3) {
-                Text(song.name).font(.title3.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
+                HStack(spacing: 5) {
+                  Text(song.name).font(.title3.bold()).foregroundStyle(Color.adaptiveInk).lineLimit(1)
+                  if song.explicit { Text("🅴").font(.caption.bold()).foregroundStyle(model.palette.accent) }
+                }
                 Button {
                   handleArtistTap(song: song, alwaysCollapse: false)
                 } label: {

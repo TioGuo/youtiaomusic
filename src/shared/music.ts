@@ -28,6 +28,8 @@ export interface Track {
   album: string
   cover: string | null
   durationMs: number
+  /** NetEase mark bit 1048576, shown as the 🅴 badge. */
+  explicit?: boolean
 }
 
 export interface Playlist {

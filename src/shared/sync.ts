@@ -13,6 +13,7 @@ export interface SyncTrack {
   album: string
   cover: string | null
   durationMs: number
+  explicit?: boolean
 }
 
 export interface SyncLikeEvent {

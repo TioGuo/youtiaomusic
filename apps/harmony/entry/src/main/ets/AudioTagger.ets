@@ -6,6 +6,7 @@ export interface TrackTagMeta {
   artist: string
   album: string
   coverUrl: string
+  explicit: boolean
 }
 
 function encodeUtf8(str: string): Uint8Array {
@@ -122,6 +123,13 @@ function buildId3ApicFrame(img: Uint8Array): Uint8Array {
   return concatBytes([encodeAscii('APIC'), uint32BE(payload.byteLength), new Uint8Array([0, 0]), payload])
 }
 
+function buildId3UserTextFrame(description: string, value: string): Uint8Array {
+  const desc = encodeUtf16LeWithBom(description)
+  const text = encodeUtf16LeWithBom(value)
+  const payload = concatBytes([new Uint8Array([0x01]), desc, new Uint8Array([0, 0]), text])
+  return concatBytes([encodeAscii('TXXX'), uint32BE(payload.byteLength), new Uint8Array([0, 0]), payload])
+}
+
 function embedMp3Tags(raw: Uint8Array, meta: TrackTagMeta, cover: Uint8Array | null): Uint8Array {
   let audioStart = 0
   if (raw.byteLength >= 10 && raw[0] === 0x49 && raw[1] === 0x44 && raw[2] === 0x33) {
@@ -149,6 +157,7 @@ function embedMp3Tags(raw: Uint8Array, meta: TrackTagMeta, cover: Uint8Array | n
     frames.push(buildId3TextFrame('TPE2', meta.artist))
   }
   if (meta.album) frames.push(buildId3TextFrame('TALB', meta.album))
+  if (meta.explicit) frames.push(buildId3UserTextFrame('ITUNESADVISORY', '1'))
   if (cover && cover.byteLength > 0) frames.push(buildId3ApicFrame(cover))
   if (frames.length === 0) return raw
 
@@ -175,6 +184,7 @@ function buildFlacVorbisComment(meta: TrackTagMeta): Uint8Array {
     comments.push(encodeUtf8('ALBUMARTIST=' + meta.artist))
   }
   if (meta.album) comments.push(encodeUtf8('ALBUM=' + meta.album))
+  if (meta.explicit) comments.push(encodeUtf8('ITUNESADVISORY=1'))
   const parts: Uint8Array[] = [uint32LE(vendor.byteLength), vendor, uint32LE(comments.length)]
   for (let i = 0; i < comments.length; i++) {
     parts.push(uint32LE(comments[i].byteLength), comments[i])
@@ -269,7 +279,7 @@ export async function fetchCoverBytes(rawCoverUrl: string): Promise<Uint8Array |
 }
 
 export async function embedAudioMetadata(buffer: ArrayBuffer, ext: string, song: Song): Promise<ArrayBuffer> {
-  const meta: TrackTagMeta = { title: song.name, artist: artistText(song), album: song.al.name, coverUrl: song.al.picUrl }
+  const meta: TrackTagMeta = { title: song.name, artist: artistText(song), album: song.al.name, coverUrl: song.al.picUrl, explicit: song.explicit === true }
   const lower = ext.toLowerCase()
   if (lower !== 'mp3' && lower !== 'flac') return buffer
   const cover = await fetchCoverBytes(meta.coverUrl)

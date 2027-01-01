@@ -24,6 +24,12 @@ export function qualityLabel(key: AudioQuality): string {
   return '标准'
 }
 
+export function isExplicitMark(value: number | string | undefined): boolean {
+  const mark = typeof value === 'number' ? value : Number(value ?? 0)
+  if (!Number.isFinite(mark) || mark < 0) return false
+  return Math.floor(mark / 1048576) % 2 === 1
+}
+
 export interface Artist {
   id?: number
   name: string
@@ -42,6 +48,7 @@ export interface Song {
   ar: Artist[]
   al: Album
   dt: number
+  explicit?: boolean
 }
 
 export interface PlaylistSummary {
@@ -171,6 +178,7 @@ interface RawTrack {
   album?: Album
   dt?: number
   duration?: number
+  mark?: number | string
 }
 
 interface SearchContainer {
@@ -604,7 +612,8 @@ function normalizeTrack(raw: RawTrack, fallbackCover: string = ''): Song | null 
     name: raw.name ?? '未知歌曲',
     ar: artists,
     al: album,
-    dt: raw.dt ?? raw.duration ?? 0
+    dt: raw.dt ?? raw.duration ?? 0,
+    explicit: isExplicitMark(raw.mark)
   }
 }
 

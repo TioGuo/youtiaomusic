@@ -13,6 +13,7 @@ struct SyncTrackDto: Codable, Equatable {
   let album: String
   let cover: String?
   let durationMs: Int64
+  let explicit: Bool = false
 }
 
 struct SyncLikeEventDto: Equatable {
@@ -262,7 +263,8 @@ enum SyncProtocol {
       artists: song.artists,
       album: song.album,
       cover: song.coverString,
-      durationMs: song.durationMs > 0 ? song.durationMs : fallbackDurationMs
+      durationMs: song.durationMs > 0 ? song.durationMs : fallbackDurationMs,
+      explicit: song.explicit
     )
   }
 
@@ -274,7 +276,8 @@ enum SyncProtocol {
       primaryArtistId: 0,
       album: track.album,
       coverString: track.cover,
-      durationMs: track.durationMs
+      durationMs: track.durationMs,
+      explicit: track.explicit
     )
   }
 
@@ -285,7 +288,8 @@ enum SyncProtocol {
       "artists": t.artists,
       "album": t.album,
       "cover": t.cover ?? NSNull(),
-      "durationMs": t.durationMs
+      "durationMs": t.durationMs,
+      "explicit": t.explicit
     ]
   }
 
@@ -302,7 +306,8 @@ enum SyncProtocol {
       artists: dict["artists"] as? String ?? "",
       album: dict["album"] as? String ?? "",
       cover: cover,
-      durationMs: dur
+      durationMs: dur,
+      explicit: (dict["explicit"] as? Bool) ?? false
     )
   }
 

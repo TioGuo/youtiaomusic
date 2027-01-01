@@ -1,4 +1,4 @@
-import { ByteVector, File, Picture, PictureType, ReadStyle } from 'node-taglib-sharp'
+import { ByteVector, File, Id3v2FrameClassType, Id3v2UserTextInformationFrame, Picture, PictureType, ReadStyle, StringType, TagTypes, type Id3v2Tag } from 'node-taglib-sharp'
 import { albumArtwork } from './cover-theme'
 import { bodyOf, callNetease, list, neteaseMedia, number, record, string, trackOf, upstreamId } from './netease'
 
@@ -47,6 +47,29 @@ export function writeSongTags(path: string, extension: string, metadata: Awaited
     if (!tag.track && metadata.trackNumber) { tag.track = metadata.trackNumber; changed = true }
     if (!tag.disc && metadata.disc) { tag.disc = metadata.disc; changed = true }
     if (!tag.year && metadata.year) { tag.year = metadata.year; changed = true }
+    if (metadata.track.explicit === true) {
+      if (extension.toLowerCase() === 'mp3') {
+        const id3 = file.getTag(TagTypes.Id3v2, true) as unknown as Id3v2Tag
+        if (id3) {
+          const frames = Id3v2UserTextInformationFrame.findUserTextInformationFrame(
+            id3.getFramesByClassType(Id3v2FrameClassType.UserTextInformationFrame), 'ITUNESADVISORY', true,
+          )
+          if (!frames) {
+            const frame = Id3v2UserTextInformationFrame.fromDescription('ITUNESADVISORY', StringType.UTF8)
+            frame.text = ['1']
+            id3.addFrame(frame)
+            changed = true
+          }
+        }
+      }
+      if (extension.toLowerCase() === 'flac') {
+        const xiph = file.getTag(TagTypes.Xiph, true) as unknown as { getFieldFirstValue?: (key: string) => string; setFieldAsStrings?: (key: string, value: string) => void }
+        if (xiph?.setFieldAsStrings && xiph.getFieldFirstValue?.('ITUNESADVISORY') !== '1') {
+          xiph.setFieldAsStrings('ITUNESADVISORY', '1')
+          changed = true
+        }
+      }
+    }
     if (metadata.cover && !tag.pictures.some(picture => picture.type === PictureType.FrontCover || picture.type === PictureType.Other)) {
       tag.pictures = [
         ...tag.pictures,

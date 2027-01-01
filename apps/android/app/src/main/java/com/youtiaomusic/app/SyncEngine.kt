@@ -41,7 +41,8 @@ data class SyncTrackDto(
   val artists: String,
   val album: String,
   val cover: String?,
-  val durationMs: Long
+  val durationMs: Long,
+  val explicit: Boolean = false
 )
 
 data class SyncLikeEventDto(
@@ -285,7 +286,8 @@ object SyncProtocol {
     artists = song.artists,
     album = song.album,
     cover = song.cover,
-    durationMs = if (song.durationMs > 0L) song.durationMs else fallbackDurationMs
+    durationMs = if (song.durationMs > 0L) song.durationMs else fallbackDurationMs,
+    explicit = song.explicit
   )
 
   fun syncToSong(track: SyncTrackDto): Song = Song(
@@ -295,7 +297,8 @@ object SyncProtocol {
     primaryArtistId = 0L,
     album = track.album,
     cover = track.cover?.takeIf { it.isNotBlank() },
-    durationMs = track.durationMs
+    durationMs = track.durationMs,
+    explicit = track.explicit
   )
 
   fun trackToJson(t: SyncTrackDto): JSONObject = JSONObject().apply {
@@ -305,6 +308,7 @@ object SyncProtocol {
     put("album", t.album)
     put("cover", t.cover ?: JSONObject.NULL)
     put("durationMs", t.durationMs)
+    put("explicit", t.explicit)
   }
 
   fun parseTrack(obj: JSONObject?): SyncTrackDto? {
@@ -319,7 +323,8 @@ object SyncProtocol {
       artists = obj.optString("artists", ""),
       album = obj.optString("album", ""),
       cover = cover,
-      durationMs = obj.optLong("durationMs", 0L)
+      durationMs = obj.optLong("durationMs", 0L),
+      explicit = obj.optBoolean("explicit", false)
     )
   }
 

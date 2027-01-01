@@ -10,7 +10,8 @@ object AudioTagger {
     val title: String,
     val artist: String,
     val album: String,
-    val coverUrl: String?
+    val coverUrl: String?,
+    val explicit: Boolean = false
   )
 
   fun fetchCoverBytes(rawCoverUrl: String?): ByteArray? {
@@ -42,7 +43,7 @@ object AudioTagger {
         n += count
       }
       out.write(embed(if (n == prefix.size) prefix else prefix.copyOf(n), ext,
-        TagMeta(song.title, song.artists, song.album, song.cover)))
+        TagMeta(song.title, song.artists, song.album, song.cover, song.explicit)))
     }
     input.copyTo(out)
   }
@@ -101,6 +102,23 @@ object AudioTagger {
     }.toByteArray()
   }
 
+  private fun id3UserTextFrame(description: String, value: String): ByteArray {
+    val desc = description.toByteArray(StandardCharsets.UTF_16LE)
+    val text = value.toByteArray(StandardCharsets.UTF_16LE)
+    val payload = ByteArrayOutputStream(5 + desc.size + text.size).apply {
+      write(0x01)
+      write(0xFF); write(0xFE); write(desc)
+      write(0); write(0)
+      write(text)
+    }.toByteArray()
+    return ByteArrayOutputStream(10 + payload.size).apply {
+      write("TXXX".toByteArray(StandardCharsets.US_ASCII))
+      write(uint32BE(payload.size))
+      write(0); write(0)
+      write(payload)
+    }.toByteArray()
+  }
+
   private fun id3ApicFrame(img: ByteArray): ByteArray {
     val mime = detectMime(img).toByteArray(StandardCharsets.US_ASCII)
     val payload = ByteArrayOutputStream(4 + mime.size + img.size).apply {
@@ -144,6 +162,7 @@ object AudioTagger {
       frames.write(id3TextFrame("TPE2", meta.artist))
     }
     if (meta.album.isNotEmpty()) frames.write(id3TextFrame("TALB", meta.album))
+    if (meta.explicit) frames.write(id3UserTextFrame("ITUNESADVISORY", "1"))
     if (cover != null && cover.isNotEmpty()) frames.write(id3ApicFrame(cover))
     val frameBytes = frames.toByteArray()
     if (frameBytes.isEmpty()) return raw
@@ -166,6 +185,7 @@ object AudioTagger {
       comments += "ALBUMARTIST=${meta.artist}".toByteArray(StandardCharsets.UTF_8)
     }
     if (meta.album.isNotEmpty()) comments += "ALBUM=${meta.album}".toByteArray(StandardCharsets.UTF_8)
+    if (meta.explicit) comments += "ITUNESADVISORY=1".toByteArray(StandardCharsets.UTF_8)
     return ByteArrayOutputStream().apply {
       write(uint32LE(vendor.size))
       write(vendor)

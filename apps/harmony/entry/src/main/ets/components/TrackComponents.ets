@@ -75,6 +75,12 @@ export struct TrackRowView {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
+          if (this.song.explicit === true) {
+            Text('🅴')
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.accent)
+          }
           if (this.downloaded) {
             SymbolGlyph($r('sys.symbol.checkmark_circle_fill_1'))
               .fontSize(13)

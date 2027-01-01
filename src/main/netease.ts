@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { audioQualities, type Account, type Artist, type AudioQuality, type Playlist, type SongComment, type Stream, type Track } from '../shared/music'
+import { isExplicitMark } from '../shared/explicit'
 
 // Keep the package external. Its main entry loads endpoint modules from disk.
 const require = createRequire(__filename)
@@ -106,6 +107,7 @@ export function trackOf(value: unknown): Track | null {
     album: string(album.name),
     cover: neteaseMedia(album.picUrl),
     durationMs: Math.max(0, number(track.dt ?? track.duration)),
+    explicit: isExplicitMark(track.mark),
   }
 }
 

@@ -62,7 +62,8 @@ data class Song(
   val album: String = "",
   val cover: String? = null,
   val durationMs: Long = 0L,
-  val artistCredits: List<ArtistCredit> = emptyList()
+  val artistCredits: List<ArtistCredit> = emptyList(),
+  val explicit: Boolean = false
 ) {
   fun resolvedArtists(): List<ArtistCredit> {
     if (artistCredits.isNotEmpty()) {
@@ -344,7 +345,8 @@ object Catalog {
       album = album?.optString("name").orEmpty(),
       cover = media(coverRaw, 400),
       durationMs = obj.optLong("dt", obj.optLong("duration", 0L)).coerceAtLeast(0L),
-      artistCredits = credits
+      artistCredits = credits,
+      explicit = (obj.optLong("mark", 0L) and 1_048_576L) != 0L
     )
   }
 

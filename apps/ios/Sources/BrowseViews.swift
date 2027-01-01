@@ -464,7 +464,10 @@ struct PlaylistDetailView: View {
                       .foregroundStyle(picked ? model.palette.accent : AppTheme.textFaint)
                     CoverImage(url: song.cover, size: 44, radius: 9)
                     VStack(alignment: .leading, spacing: 2) {
-                      Text(song.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.adaptiveInk).lineLimit(1)
+                      HStack(spacing: 4) {
+                        Text(song.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.adaptiveInk).lineLimit(1)
+                        if song.explicit { Text("🅴").font(.caption2.bold()).foregroundStyle(model.palette.accent) }
+                      }
                       Text(song.artists).font(.caption).foregroundStyle(AppTheme.textMuted).lineLimit(1)
                     }
                     Spacer()

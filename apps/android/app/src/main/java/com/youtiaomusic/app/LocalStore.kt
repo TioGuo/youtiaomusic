@@ -323,6 +323,7 @@ class LocalStore(private val context: Context) {
     put("album", s.album)
     put("cover", s.cover ?: JSONObject.NULL)
     put("durationMs", s.durationMs)
+    put("explicit", s.explicit)
     if (s.artistCredits.isNotEmpty()) {
       put("artistCredits", JSONArray().apply {
         s.artistCredits.forEach { c ->
@@ -353,7 +354,8 @@ class LocalStore(private val context: Context) {
       album = o.optString("album"),
       cover = o.optString("cover").takeIf { it.isNotBlank() && it != "null" },
       durationMs = o.optLong("durationMs", 0L),
-      artistCredits = credits
+      artistCredits = credits,
+      explicit = o.optBoolean("explicit", false)
     )
   }
 

@@ -40,6 +40,7 @@ function trackToSync(track: Track, fallbackDurationSec = 0): SyncTrack {
     album: track.album,
     cover: track.cover,
     durationMs: track.durationMs > 0 ? track.durationMs : fallbackMs,
+    explicit: track.explicit === true,
   }
 }
 
@@ -54,6 +55,7 @@ function syncToTrack(track: SyncTrack): Track {
     album: track.album,
     cover: track.cover,
     durationMs: track.durationMs,
+    explicit: track.explicit === true,
   }
 }
 

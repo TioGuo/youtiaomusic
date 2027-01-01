@@ -603,7 +603,10 @@ internal fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acc
             )
             AsyncImage(song.cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(9.dp)).background(appColors().surfaceSolid), contentScale = ContentScale.Crop)
             Column(Modifier.weight(1f)) {
-              Text(song.title, color = appColors().textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(song.title, color = appColors().textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (song.explicit) Text("🅴", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
               Text(song.artists, color = appColors().textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
           }

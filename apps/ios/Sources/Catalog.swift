@@ -76,6 +76,7 @@ struct Song: Codable, Identifiable, Equatable {
   let coverString: String?
   let durationMs: Int64
   let artistCredits: [ArtistCredit]
+  let explicit: Bool
 
   init(
     id: Int64,
@@ -85,7 +86,8 @@ struct Song: Codable, Identifiable, Equatable {
     album: String,
     coverString: String?,
     durationMs: Int64,
-    artistCredits: [ArtistCredit] = []
+    artistCredits: [ArtistCredit] = [],
+    explicit: Bool = false
   ) {
     self.id = id
     self.name = name
@@ -95,10 +97,11 @@ struct Song: Codable, Identifiable, Equatable {
     self.coverString = coverString
     self.durationMs = durationMs
     self.artistCredits = artistCredits
+    self.explicit = explicit
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, name, artists, primaryArtistId, album, coverString, durationMs, artistCredits
+    case id, name, artists, primaryArtistId, album, coverString, durationMs, artistCredits, explicit
   }
 
   init(from decoder: Decoder) throws {
@@ -111,6 +114,7 @@ struct Song: Codable, Identifiable, Equatable {
     coverString = try c.decodeIfPresent(String.self, forKey: .coverString)
     durationMs = try c.decode(Int64.self, forKey: .durationMs)
     artistCredits = try c.decodeIfPresent([ArtistCredit].self, forKey: .artistCredits) ?? []
+    explicit = try c.decodeIfPresent(Bool.self, forKey: .explicit) ?? false
   }
 
   var resolvedArtists: [ArtistCredit] {
@@ -450,7 +454,8 @@ enum Catalog {
       album: (albumObj?["name"] as? String) ?? "",
       coverString: rawPic,
       durationMs: max(0, int64(raw["dt"] ?? raw["duration"])),
-      artistCredits: credits
+      artistCredits: credits,
+      explicit: (int64(raw["mark"]) & 1_048_576) != 0
     )
   }
 
