@@ -42,7 +42,10 @@ export function WindowTitleBar({ account, openAccount, openSync, syncOpen, syncA
   const maximizeLabel = maximized ? '还原窗口' : '最大化'
   return <header className="titlebar">
     {children}
-    <button className={'account-button' + (account ? ' signed-in' : '')} onClick={openAccount}>
+    <button className={'account-button' + (account ? ' signed-in' : '')}
+      title={account ? account.name + (account.isVip ? ' · VIP' : '') : '扫码登录'}
+      aria-label={account ? account.name : '扫码登录'}
+      onClick={openAccount}>
       {account ? <Cover url={account.avatar} /> : <UserRound size={17} />}
       <span className="account-name">{account ? account.name : '扫码登录'}</span>
       {account?.isVip && <span className="account-vip">VIP</span>}

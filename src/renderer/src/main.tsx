@@ -19,6 +19,9 @@ import { useColorScheme } from './theme'
 import { LikedSongsContext, LikeSongButton, useLikedSongs, useNotice } from './song-actions'
 import { errorText } from './view-helpers'
 import { type Route, useNavigation } from './navigation'
+import {
+  closeNarrowSidebar, createSidebarLayout, NARROW_WINDOW_BREAKPOINT, syncSidebarViewport, toggleSidebarLayout,
+} from './responsive-layout'
 import { DailyPage, Home, useRecommendations } from './recommendations'
 import { ArtistPage, SearchPage } from './search'
 import { PersonalFmPage } from './fm-page'
@@ -53,7 +56,11 @@ function App() {
   const [lyricsOpen, setLyricsOpen] = useState(false)
   const colorScheme = useColorScheme()
   const theme = useCoverTheme(cover, nextCover, lyricsOpen)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [sidebarLayout, setSidebarLayout] = useState(() =>
+    createSidebarLayout(typeof window !== 'undefined' && window.innerWidth <= NARROW_WINDOW_BREAKPOINT),
+  )
+  const sidebarCollapsed = sidebarLayout.collapsed
+  const isNarrow = sidebarLayout.narrow
   const requestedLyrics = useRef(false)
   const searchInputRef = useRef(searchInput)
   searchInputRef.current = searchInput
@@ -123,6 +130,20 @@ function App() {
   }, [sessionAttempt])
 
   useEffect(() => {
+    const query = window.matchMedia(`(max-width: ${NARROW_WINDOW_BREAKPOINT}px)`)
+    const apply = (narrow: boolean) => setSidebarLayout(current => syncSidebarViewport(current, narrow))
+    apply(query.matches)
+    const onChange = (event: MediaQueryListEvent) => apply(event.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+
+  useEffect(() => {
+    void navigation.index
+    setSidebarLayout(closeNarrowSidebar)
+  }, [navigation.index])
+
+  useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (accountOpen || document.querySelector('dialog[open]')) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -136,13 +157,15 @@ function App() {
         && !event.target.closest('input, textarea, button, a, select, [contenteditable]')) {
         event.preventDefault()
         player.toggle()
+      } else if (event.key === 'Escape' && isNarrow && !sidebarCollapsed && !lyricsOpen) {
+        setSidebarLayout(closeNarrowSidebar)
       } else if (event.key === 'Escape' && lyricsOpen && !document.querySelector(':popover-open')) {
         closeLyrics()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [accountOpen, changeLyrics, closeLyrics, lyricsOpen, player.toggle])
+  }, [accountOpen, changeLyrics, closeLyrics, isNarrow, lyricsOpen, player.toggle, sidebarCollapsed])
 
   const open = (playlist: Playlist) => go({ kind: 'playlist', id: playlist.id, summary: playlist })
   function openArtist(artist: ArtistCredit) {
@@ -179,7 +202,10 @@ function App() {
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
   const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
-  const viewClass = 'application' + (lyricsOpen ? ' lyrics-open' : '') + (sidebarCollapsed ? ' sidebar-collapsed' : '')
+  const viewClass = 'application'
+    + (lyricsOpen ? ' lyrics-open' : '')
+    + (sidebarCollapsed ? ' sidebar-collapsed' : '')
+    + (isNarrow ? ' is-narrow' : '')
   return <AlbumNavigationContext value={openAlbum}><div className={viewClass} style={themeStyle}>
     <WindowTitleBar account={account} openAccount={openLogin}
       openSync={() => setSyncOpen(true)} syncOpen={syncOpen}
@@ -188,7 +214,8 @@ function App() {
       openSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen}>
       <div className="navigation-tools">
         <button className="icon-button sidebar-toggle" title={sidebarLabel} aria-label={sidebarLabel}
-          aria-expanded={!sidebarCollapsed} aria-controls="app-sidebar" onClick={() => setSidebarCollapsed(value => !value)}>
+          aria-expanded={!sidebarCollapsed} aria-controls="app-sidebar"
+          onClick={() => setSidebarLayout(toggleSidebarLayout)}>
           {sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
         </button>
         <div className="history-controls">
@@ -209,6 +236,9 @@ function App() {
         </button>
       </div>
     </WindowTitleBar>
+    {isNarrow && !sidebarCollapsed && !lyricsOpen && (
+      <div className="sidebar-backdrop" aria-hidden="true" onClick={() => setSidebarLayout(closeNarrowSidebar)} />
+    )}
     <aside id="app-sidebar" className="sidebar" aria-label="主导航" inert={lyricsOpen} hidden={sidebarCollapsed}>
       <LibrarySidebar key={accountId + ':' + libraryRevision} route={route} go={go} signedIn={!!account}
         openCreate={() => setCreatePlaylistOpen(true)} openLogin={openLogin} sessionError={sessionError}
@@ -262,9 +292,11 @@ function App() {
       activeDeviceName={sync.status.role === 'client' && sync.status.connected ? (sync.status.hostName || '其他设备') : undefined}
       syncOpen={syncOpen}
       songActions={<>
-        <button className="icon-button" title="歌曲评论" aria-label="歌曲评论" onClick={() => setCommentTrack(player.selected ?? null)}>
-          <MessageCircle size={17} />
-        </button>
+        <span className="song-action-secondary">
+          <button className="icon-button" title="歌曲评论" aria-label="歌曲评论" onClick={() => setCommentTrack(player.selected ?? null)}>
+            <MessageCircle size={17} />
+          </button>
+        </span>
         <LikeSongButton track={player.selected} likes={likes} />
         {player.fmActive && player.selected && (
           <button className="icon-button" title="不喜欢并切歌" aria-label="不喜欢并切歌" onClick={() => {
@@ -275,9 +307,13 @@ function App() {
             <ThumbsDown size={17} />
           </button>
         )}
-        {player.selected && <SaveSongButton key={accountId + ':' + libraryRevision} track={player.selected} signedIn={!!accountId}
-          openLogin={openLogin} openCreate={() => setCreatePlaylistOpen(true)} saving={saving} save={saveSong} />}
-        <DownloadSongButton track={player.selected} signedIn={!!accountId} openLogin={openLogin} downloads={downloads} />
+        <span className="song-action-secondary">
+          {player.selected && <SaveSongButton key={accountId + ':' + libraryRevision} track={player.selected} signedIn={!!accountId}
+            openLogin={openLogin} openCreate={() => setCreatePlaylistOpen(true)} saving={saving} save={saveSong} />}
+        </span>
+        <span className="song-action-secondary">
+          <DownloadSongButton track={player.selected} signedIn={!!accountId} openLogin={openLogin} downloads={downloads} />
+        </span>
       </>} />
     <div className="song-notice" role="status" hidden={!notice}>{notice}</div>
     {commentTrack && <CommentsDialog key={commentTrack.id + ':' + accountId} track={commentTrack}

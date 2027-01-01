@@ -2,6 +2,9 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { findPersonalFmChannel, personalFmChannels, type Track } from '../src/shared/music.ts'
 import {
+  closeNarrowSidebar, createSidebarLayout, syncSidebarViewport, toggleSidebarLayout,
+} from '../src/renderer/src/responsive-layout.ts'
+import {
   activeLyric, activeLyricRows, adjacentTrack, alignLyricLines, appendQueue, clampFadeSeconds, createLatestRequest,
   easeFade, effectivePlaybackMode, emptyQueue, endFadeFactor, extendQueue, lyricWordProgress, moveQueue, parseLyrics,
   pauseFadeDurationMs, queueOrder, queueSections, reconcileShuffle, recordPlay, removeUpcoming, reorderUpcomingQueue,
@@ -242,4 +245,34 @@ test('a late result from a previously selected track is ignored', async () => {
   assert.deepEqual(accepted, ['next'])
   requests.invalidate()
   assert.equal(second(), false)
+})
+
+test('narrow windows auto-collapse sidebar and restore wide preference when enlarged', () => {
+  let state = createSidebarLayout(false)
+  assert.equal(state.collapsed, false)
+
+  // Shrink to narrow -> auto-collapse
+  state = syncSidebarViewport(state, true)
+  assert.equal(state.narrow, true)
+  assert.equal(state.collapsed, true)
+
+  // Open overlay drawer in narrow mode, then close on navigation
+  state = toggleSidebarLayout(state)
+  assert.equal(state.collapsed, false)
+  assert.equal(state.wideCollapsed, false)
+  state = closeNarrowSidebar(state)
+  assert.equal(state.collapsed, true)
+
+  // Expand back to wide -> restores expanded state
+  state = syncSidebarViewport(state, false)
+  assert.equal(state.narrow, false)
+  assert.equal(state.collapsed, false)
+
+  // Manually collapse in wide mode -> stays collapsed even after narrow roundtrip
+  state = toggleSidebarLayout(state)
+  assert.equal(state.collapsed, true)
+  assert.equal(state.wideCollapsed, true)
+  state = syncSidebarViewport(state, true)
+  state = syncSidebarViewport(state, false)
+  assert.equal(state.collapsed, true)
 })
