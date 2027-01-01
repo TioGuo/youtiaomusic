@@ -8,6 +8,25 @@ import {
 import { DARK_THEME_COLORS, ThemeColors } from '../ThemeTokens'
 
 @Component
+export struct ExplicitBadgeView {
+  @Prop colors: ThemeColors = DARK_THEME_COLORS
+  @Prop compact: boolean = true
+
+  build() {
+    Text('E')
+      .fontSize(this.compact ? 9.5 : 10.5)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(this.colors.bgPrimary)
+      .textAlign(TextAlign.Center)
+      .width(this.compact ? 14 : 16)
+      .height(this.compact ? 14 : 16)
+      .borderRadius(this.compact ? 3.5 : 4)
+      .backgroundColor(this.colors.textMuted)
+      .flexShrink(0)
+  }
+}
+
+@Component
 export struct TrackRowView {
   @Prop song: Song = { id: 0, name: '', ar: [], al: { name: '', picUrl: '' }, dt: 0 }
   @Prop index: number = 0
@@ -67,33 +86,37 @@ export struct TrackRowView {
       }
 
       Column({ space: 3 }) {
-        Row({ space: 6 }) {
+        Row({ space: 5 }) {
           Text(this.song.name)
             .fontSize(15)
             .fontWeight(this.active ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(this.active ? this.accent : this.colors.textPrimary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          if (this.song.explicit === true) {
-            Text('E')
-              .fontSize(13)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.accent)
-          }
+            .flexShrink(1)
           if (this.downloaded) {
             SymbolGlyph($r('sys.symbol.checkmark_circle_fill_1'))
               .fontSize(13)
               .fontColor([this.colors.statusSuccess])
+              .flexShrink(0)
           }
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
 
-        Text(this.song.al.name ? `${artistText(this.song)} · ${this.song.al.name}` : artistText(this.song))
-          .fontSize(12)
-          .fontColor(this.colors.textMuted)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 5 }) {
+          if (this.song.explicit === true) {
+            ExplicitBadgeView({ colors: this.colors, compact: true })
+          }
+          Text(this.song.al.name ? `${artistText(this.song)} · ${this.song.al.name}` : artistText(this.song))
+            .fontSize(12)
+            .fontColor(this.colors.textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)

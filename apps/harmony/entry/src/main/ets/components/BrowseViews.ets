@@ -12,7 +12,7 @@ import {
 } from '../Catalog'
 import { DARK_THEME_COLORS, ThemeColors } from '../ThemeTokens'
 import { SongListDataSource } from '../UiModels'
-import { LibraryPlaylistRowView, PlaylistShelfView, TrackRowView } from './TrackComponents'
+import { ExplicitBadgeView, LibraryPlaylistRowView, PlaylistShelfView, TrackRowView } from './TrackComponents'
 
 @Component
 export struct HomeTabView {
@@ -1117,11 +1117,19 @@ export struct PlaylistDetailView {
                     .fontColor(this.colors.textPrimary)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(artistText(song))
-                    .fontSize(12)
-                    .fontColor(this.colors.textMuted)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Row({ space: 5 }) {
+                    if (song.explicit === true) {
+                      ExplicitBadgeView({ colors: this.colors, compact: true })
+                    }
+                    Text(artistText(song))
+                      .fontSize(12)
+                      .fontColor(this.colors.textMuted)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)

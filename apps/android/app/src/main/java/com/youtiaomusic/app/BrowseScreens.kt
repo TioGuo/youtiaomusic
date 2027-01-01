@@ -603,11 +603,11 @@ internal fun PlaylistDetailScreen(model: MusicModel, detail: PlaylistDetail, acc
             )
             AsyncImage(song.cover, null, Modifier.size(44.dp).clip(RoundedCornerShape(9.dp)).background(appColors().surfaceSolid), contentScale = ContentScale.Crop)
             Column(Modifier.weight(1f)) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(song.title, color = appColors().textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (song.explicit) Text("E", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              Text(song.title, color = appColors().textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (song.explicit) ExplicitBadge(compact = true)
+                Text(song.artists, color = appColors().textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
-              Text(song.artists, color = appColors().textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
           }
         } else {
@@ -1031,6 +1031,30 @@ internal fun ColumnScope.EmptyBox(text: String) {
 }
 
 @Composable
+internal fun ExplicitBadge(compact: Boolean = true) {
+  val size = if (compact) 14.dp else 16.dp
+  val radius = if (compact) 3.5.dp else 4.dp
+  val fontSize = if (compact) 9.sp else 10.sp
+  Box(
+    modifier = Modifier
+      .size(size)
+      .clip(RoundedCornerShape(radius))
+      .background(appColors().textMuted),
+    contentAlignment = Alignment.Center
+  ) {
+    Text(
+      "E",
+      color = appColors().bgPrimary,
+      fontSize = fontSize,
+      fontWeight = FontWeight.Bold,
+      lineHeight = fontSize,
+      maxLines = 1,
+      softWrap = false
+    )
+  }
+}
+
+@Composable
 internal fun TrackRow(song: Song, index: Int, list: List<Song>, showIndex: Boolean, model: MusicModel, accent: Color) {
   val active = model.currentSong?.id == song.id
   Row(
@@ -1063,13 +1087,16 @@ internal fun TrackRow(song: Song, index: Int, list: List<Song>, showIndex: Boole
           Icon(Icons.Rounded.CheckCircle, null, tint = appColors().statusSuccess, modifier = Modifier.size(14.dp))
         }
       }
-      Text(
-        if (song.album.isNotEmpty()) "${song.artists} · ${song.album}" else song.artists,
-        color = appColors().textMuted,
-        fontSize = 12.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-      )
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (song.explicit) ExplicitBadge(compact = true)
+        Text(
+          if (song.album.isNotEmpty()) "${song.artists} · ${song.album}" else song.artists,
+          color = appColors().textMuted,
+          fontSize = 12.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
     }
     IconButton(onClick = { model.enqueueNext(song) }, modifier = Modifier.size(32.dp)) {
       Icon(Icons.Rounded.AddCircleOutline, null, tint = appColors().textFaint, modifier = Modifier.size(19.dp))

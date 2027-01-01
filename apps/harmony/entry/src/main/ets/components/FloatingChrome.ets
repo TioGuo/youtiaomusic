@@ -1,6 +1,7 @@
 import { artistText, mediaUrl, Song } from '../Catalog'
 import { DARK_THEME_COLORS, ThemeColors } from '../ThemeTokens'
 import { TabItem } from '../UiModels'
+import { ExplicitBadgeView } from './TrackComponents'
 
 @Component
 export struct FloatingMiniPlayerView {
@@ -40,11 +41,19 @@ export struct FloatingMiniPlayerView {
               .width('100%')
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.MARQUEE })
-            Text(artistText(this.song))
-              .fontSize(12)
-              .fontColor(this.colors.textSecondary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Row({ space: 5 }) {
+              if (this.song.explicit === true) {
+                ExplicitBadgeView({ colors: this.colors, compact: true })
+              }
+              Text(artistText(this.song))
+                .fontSize(12)
+                .fontColor(this.colors.textSecondary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)

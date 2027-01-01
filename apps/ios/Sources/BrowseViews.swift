@@ -464,11 +464,11 @@ struct PlaylistDetailView: View {
                       .foregroundStyle(picked ? model.palette.accent : AppTheme.textFaint)
                     CoverImage(url: song.cover, size: 44, radius: 9)
                     VStack(alignment: .leading, spacing: 2) {
-                      HStack(spacing: 4) {
-                        Text(song.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.adaptiveInk).lineLimit(1)
-                        if song.explicit { Text("E").font(.caption2.bold()).foregroundStyle(model.palette.accent) }
+                      Text(song.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.adaptiveInk).lineLimit(1)
+                      HStack(spacing: 5) {
+                        if song.explicit { ExplicitBadge(compact: true) }
+                        Text(song.artists).font(.caption).foregroundStyle(AppTheme.textMuted).lineLimit(1)
                       }
-                      Text(song.artists).font(.caption).foregroundStyle(AppTheme.textMuted).lineLimit(1)
                     }
                     Spacer()
                   }
@@ -897,6 +897,20 @@ struct EmptyNotice: View {
   }
 }
 
+struct ExplicitBadge: View {
+  var compact: Bool = true
+
+  var body: some View {
+    let side: CGFloat = compact ? 14 : 16
+    Text("E")
+      .font(.system(size: compact ? 9 : 10, weight: .bold))
+      .foregroundStyle(AppTheme.bgPrimary)
+      .frame(width: side, height: side)
+      .background(AppTheme.textMuted, in: RoundedRectangle(cornerRadius: compact ? 3.5 : 4, style: .continuous))
+      .accessibilityLabel("Explicit")
+  }
+}
+
 struct TrackRow: View {
   let song: Song
   let index: Int
@@ -927,10 +941,13 @@ struct TrackRow: View {
                 Image(systemName: "checkmark.circle.fill").font(.caption2).foregroundStyle(.green)
               }
             }
-            Text(song.album.isEmpty ? song.artists : "\(song.artists) · \(song.album)")
-              .font(.caption)
-              .foregroundStyle(AppTheme.textMuted)
-              .lineLimit(1)
+            HStack(spacing: 5) {
+              if song.explicit { ExplicitBadge(compact: true) }
+              Text(song.album.isEmpty ? song.artists : "\(song.artists) · \(song.album)")
+                .font(.caption)
+                .foregroundStyle(AppTheme.textMuted)
+                .lineLimit(1)
+            }
           }
           Spacer()
         }

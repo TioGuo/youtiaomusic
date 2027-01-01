@@ -13,7 +13,7 @@ import {
 } from '../Catalog'
 import { DARK_THEME_COLORS, ThemeColors } from '../ThemeTokens'
 import { PlayMode, SongListDataSource } from '../UiModels'
-import { TrackRowView } from './TrackComponents'
+import { ExplicitBadgeView, TrackRowView } from './TrackComponents'
 
 function clampUnit(value: number): number {
   if (value <= 0) return 0
@@ -526,13 +526,20 @@ export struct NowPlayingStageView {
                 .shadow({ radius: 26, color: this.colors.shadowColor, offsetY: 10 })
 
               Column({ space: 5 }) {
-                Text(this.song.name)
-                  .fontSize(18)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.colors.textPrimary)
-                  .width('100%')
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.MARQUEE })
+                Row({ space: 6 }) {
+                  Text(this.song.name)
+                    .fontSize(18)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.colors.textPrimary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.MARQUEE })
+                    .flexShrink(1)
+                  if (this.song.explicit === true) {
+                    ExplicitBadgeView({ colors: this.colors, compact: false })
+                  }
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
                 Row({ space: 6 }) {
                   Text(artistText(this.song))
                     .fontSize(13)
@@ -939,13 +946,20 @@ export struct NowPlayingStageView {
 
                 Row({ space: 8 }) {
                   Column({ space: 4 }) {
-                    Text(this.song.name)
-                      .fontSize(22)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(this.colors.textPrimary)
-                      .width('100%')
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.MARQUEE })
+                    Row({ space: 6 }) {
+                      Text(this.song.name)
+                        .fontSize(22)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.colors.textPrimary)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.MARQUEE })
+                        .flexShrink(1)
+                      if (this.song.explicit === true) {
+                        ExplicitBadgeView({ colors: this.colors, compact: false })
+                      }
+                    }
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
                     Row({ space: 6 }) {
                       Text(artistText(this.song))
                         .fontSize(14)
@@ -1074,14 +1088,21 @@ export struct NowPlayingStageView {
                     .objectFit(ImageFit.Cover)
                     .onClick(() => { this.onSetLyricsMode(false) })
                   Column({ space: 2 }) {
-                    Text(this.song.name)
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(this.colors.textPrimary)
-                      .width('100%')
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.MARQUEE })
-                      .onClick(() => { this.onSetLyricsMode(false) })
+                    Row({ space: 5 }) {
+                      Text(this.song.name)
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.colors.textPrimary)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.MARQUEE })
+                        .flexShrink(1)
+                        .onClick(() => { this.onSetLyricsMode(false) })
+                      if (this.song.explicit === true) {
+                        ExplicitBadgeView({ colors: this.colors, compact: true })
+                      }
+                    }
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
                     Text(artistText(this.song))
                       .fontSize(12)
                       .fontColor(this.colors.textSecondary)
