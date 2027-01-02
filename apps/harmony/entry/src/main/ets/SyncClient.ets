@@ -36,6 +36,8 @@ export interface SyncRoomStateDto {
   positionAtMs: number
   playMode: PlayMode
   heartbeat?: boolean
+  fmActive?: boolean
+  fmChannelId?: string
   quality?: AudioQuality
   liked?: boolean
   likeSync?: SyncLikeEventDto
@@ -76,6 +78,8 @@ export interface SyncCmdExtra {
   index?: number
   mode?: PlayMode
   heartbeat?: boolean
+  fmActive?: boolean
+  fmChannelId?: string
   quality?: AudioQuality
   volume?: number
   trackId?: string
@@ -336,6 +340,8 @@ function parseStateObj(raw: Object | undefined): SyncRoomStateDto | null {
     positionAtMs: numVal(o, 'positionAtMs'),
     playMode: playMode,
     heartbeat: boolVal(o, 'heartbeat'),
+    fmActive: boolVal(o, 'fmActive'),
+    fmChannelId: strVal(o, 'fmChannelId') || undefined,
     quality: quality,
     liked: likedVal,
     likeSync: likeSync,
@@ -740,6 +746,8 @@ export class HarmonySyncClient {
       if (extra.index !== undefined) payload['index'] = extra.index
       if (extra.mode !== undefined) payload['mode'] = extra.mode
       if (extra.heartbeat !== undefined) payload['heartbeat'] = extra.heartbeat
+      if (extra.fmActive !== undefined) payload['fmActive'] = extra.fmActive
+      if (extra.fmChannelId !== undefined) payload['fmChannelId'] = extra.fmChannelId
       if (extra.quality !== undefined) payload['quality'] = extra.quality
       if (extra.volume !== undefined) payload['volume'] = extra.volume
       if (extra.trackId !== undefined) payload['trackId'] = extra.trackId

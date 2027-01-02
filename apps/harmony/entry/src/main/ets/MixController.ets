@@ -18,6 +18,8 @@ export interface MixHostBridge {
   speedToEnum: (speed: number) => media.PlaybackSpeed
   getAutoMix: () => boolean
   getFadeSeconds: () => number
+  getTargetVolume?: () => number
+  getTargetVolumeForGainDb?: (gainDb?: number) => number
   getSleepMode: () => string
   getPlayMode: () => PlayMode
   getMixWeb: () => webview.WebviewController
@@ -88,7 +90,8 @@ export class MixController {
     }
   }
 
-  cancel(): void {
+  cancel(restoreVolume: boolean = true): void {
+    const hadMix = this.deck !== undefined || this.mixTimer >= 0 || this.sessionActivation !== undefined
     this.mixId++
     this.mixAttempt = false
     this.host.onStateUpdate('idle', 0, '', false)
@@ -106,10 +109,13 @@ export class MixController {
       })
     }
     this.releaseSession()
-    const current = this.host.getPlayer()
-    if (current) {
-      try { current.setVolume(1) } catch (err) {
-        diagnostics.record('automix', 'restore player volume failed', err)
+    if (restoreVolume && hadMix) {
+      const current = this.host.getPlayer()
+      if (current) {
+        const target = this.host.getTargetVolume ? this.host.getTargetVolume() : 1
+        try { current.setVolume(target) } catch (err) {
+          diagnostics.record('automix', 'restore player volume failed', err)
+        }
       }
     }
   }
@@ -239,6 +245,7 @@ export class MixController {
       next.fd = opened.fd
     } else if (stream) {
       next.url = stream.url
+      next.gainDb = stream.gainDb ?? 0
     }
     const abort = (): void => {
       if (active()) {
@@ -370,6 +377,7 @@ export class MixController {
       if (hasBridge && next.stemPlayer) {
         next.stemActive = true
         next.lastAppliedRate = 1
+        const inTarget = this.host.getTargetVolumeForGainDb ? this.host.getTargetVolumeForGainDb(next.gainDb) : 1
         try { p.setPlaybackRate(playbackSpeed) } catch {
           try { p.setSpeed(this.host.speedToEnum(playbackSpeed)) } catch {}
         }
@@ -377,7 +385,7 @@ export class MixController {
           try { next.stemPlayer.setSpeed(this.host.speedToEnum(playbackSpeed)) } catch {}
         }
         try { p.setVolume(0) } catch {}
-        try { next.stemPlayer.setVolume(1) } catch {}
+        try { next.stemPlayer.setVolume(inTarget) } catch {}
         next.stemPlayer.play().catch(() => {
           next.stemActive = false
         })
@@ -405,15 +413,16 @@ export class MixController {
       if (progress > 0) {
         this.host.onStateUpdate('mixing', 100, next.stemAi ? '正在 AI 四轨分轨混音…' : '正在四轨分轨混音…', true)
       }
+      const inTarget = this.host.getTargetVolumeForGainDb ? this.host.getTargetVolumeForGainDb(next.gainDb) : 1
       try {
         current.setVolume(0)
         if (progress < 0.94) {
-          next.stemPlayer.setVolume(1)
+          next.stemPlayer.setVolume(inTarget)
           p.setVolume(0)
         } else {
           const u = Math.max(0, Math.min(1, (progress - 0.94) / 0.06))
-          next.stemPlayer.setVolume(1 - u)
-          p.setVolume(u)
+          next.stemPlayer.setVolume(inTarget * (1 - u))
+          p.setVolume(inTarget * u)
         }
       } catch (err) {
         diagnostics.record('automix', 'apply 4-stem bridge gains failed', err)
@@ -421,7 +430,7 @@ export class MixController {
         return
       }
       if (progress >= 0.995 || next.stemPlayer.state === 'completed') {
-        try { p.setVolume(1) } catch {}
+        try { p.setVolume(inTarget) } catch {}
         try { p.setPlaybackRate(playbackSpeed) } catch {}
         this.promote(next)
       }
@@ -442,10 +451,12 @@ export class MixController {
       }
     }
     const gains = computeMixGains(plan ? plan.loudnessRatio : 1, progress)
+    const outTarget = this.host.getTargetVolume ? this.host.getTargetVolume() : 1
+    const inTarget = this.host.getTargetVolumeForGainDb ? this.host.getTargetVolumeForGainDb(next.gainDb) : 1
     try {
-      const outVol = Math.max(0, Math.min(1, gains.outGain * Math.cos(phase)))
+      const outVol = Math.max(0, Math.min(1, outTarget * gains.outGain * Math.cos(phase)))
       current.setVolume(outVol)
-      p.setVolume(Math.max(0, Math.min(1, gains.inGain * Math.sin(phase))))
+      p.setVolume(Math.max(0, Math.min(1, inTarget * gains.inGain * Math.sin(phase))))
     } catch (err) {
       diagnostics.record('automix', 'apply mix gains failed', err)
       this.cancel()

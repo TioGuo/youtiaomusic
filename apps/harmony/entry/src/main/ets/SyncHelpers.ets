@@ -25,6 +25,8 @@ export interface HostSnapshotParams {
   positionMs: number
   playMode: PlayMode
   heartbeat: boolean
+  fmActive?: boolean
+  fmChannelId?: string
   quality: AudioQuality
   liked: boolean | undefined
   likeSync: SyncLikeEventDto | undefined
@@ -57,6 +59,8 @@ export function buildHostSnapshotDto(params: HostSnapshotParams): SyncRoomStateD
     positionAtMs: Date.now(),
     playMode: params.playMode,
     heartbeat: params.heartbeat,
+    fmActive: params.fmActive === true,
+    fmChannelId: params.fmChannelId,
     quality: params.quality,
     liked: params.liked,
     likeSync: params.likeSync,

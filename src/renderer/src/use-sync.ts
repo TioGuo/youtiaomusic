@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { diagnostics } from '../../shared/diagnostics'
-import type { Track } from '../../shared/music'
+import { findPersonalFmChannel, type PersonalFmChannel, type Track } from '../../shared/music'
 import {
   emptySyncStatus,
   estimateRoomPositionMs,
@@ -127,6 +127,8 @@ export function useSync(player: Player, notify: (message: string) => void, likes
       positionAtMs: Date.now(),
       playMode: p.mode as SyncPlayMode,
       heartbeat: p.heartbeat,
+      fmActive: p.fmActive,
+      fmChannelId: p.fmChannel.id,
       quality: p.actualQuality ?? p.quality,
       liked: currentLiked,
       likeSync: lastLikeEventRef.current,
@@ -203,6 +205,7 @@ export function useSync(player: Player, notify: (message: string) => void, likes
         case 'setMode':
           if (cmd.mode) {
             if (p.heartbeat) p.exitHeartbeat()
+            if (p.fmActive) p.exitPersonalFm()
             p.changeMode(cmd.mode)
             requestHostPublish()
           }
@@ -222,6 +225,21 @@ export function useSync(player: Player, notify: (message: string) => void, likes
             p.exitHeartbeat()
             requestHostPublish()
           }
+          break
+        case 'setFm':
+          if (cmd.fmActive) {
+            void p.startPersonalFm(findPersonalFmChannel(cmd.fmChannelId)).then(() => {
+              requestHostPublish()
+            }).catch(reason => diagnostics.record('sync', 'remote startPersonalFm failed', reason))
+          } else {
+            p.exitPersonalFm()
+            requestHostPublish()
+          }
+          break
+        case 'trashFm':
+          void p.trashCurrentFmTrack().then(() => {
+            requestHostPublish()
+          }).catch(reason => diagnostics.record('sync', 'remote trashCurrentFmTrack failed', reason))
           break
         case 'setVolume':
           if (typeof cmd.volume === 'number' && Number.isFinite(cmd.volume)) {
@@ -280,6 +298,8 @@ export function useSync(player: Player, notify: (message: string) => void, likes
     void player.queue.entries.length
     void player.mode
     void player.heartbeat
+    void player.fmActive
+    void player.fmChannel.id
     void player.quality
     void player.actualQuality
     void player.volume
@@ -299,6 +319,8 @@ export function useSync(player: Player, notify: (message: string) => void, likes
     player.queue.entries.length,
     player.mode,
     player.heartbeat,
+    player.fmActive,
+    player.fmChannel.id,
     player.quality,
     player.actualQuality,
     player.volume,
@@ -370,11 +392,12 @@ export function useSync(player: Player, notify: (message: string) => void, likes
     return () => window.clearInterval(timer)
   }, [status.role, status.connected, status.listenTogether, status.remoteState?.playing])
 
-  // Clear local heartbeat mode & pause local audio when entering pure remote-control mode.
+  // Clear local heartbeat/FM mode & pause local audio when entering pure remote-control mode.
   useEffect(() => {
     if (status.role !== 'client' || !status.connected) return
     const p = playerRef.current
     if (p.heartbeat) p.exitHeartbeat()
+    if (p.fmActive) p.exitPersonalFm()
     if (!status.listenTogether && p.status === 'playing') p.toggle()
   }, [status.role, status.connected, status.listenTogether])
 
@@ -589,6 +612,20 @@ export function useSync(player: Player, notify: (message: string) => void, likes
         return true
       },
       exitHeartbeat: () => { void sendCommand({ action: 'setHeartbeat', heartbeat: false }) },
+      startPersonalFm: async (channel?: PersonalFmChannel) => {
+        const chosen = channel ?? findPersonalFmChannel(remote.fmChannelId)
+        await sendCommand({ action: 'setFm', fmActive: true, fmChannelId: chosen.id })
+        return true
+      },
+      switchPersonalFmChannel: async (channel: PersonalFmChannel) => {
+        await sendCommand({ action: 'setFm', fmActive: true, fmChannelId: channel.id })
+        return true
+      },
+      exitPersonalFm: () => { void sendCommand({ action: 'setFm', fmActive: false }) },
+      trashCurrentFmTrack: async () => {
+        await sendCommand({ action: 'trashFm' })
+        return true
+      },
       select: (index: number) => {
         const track = status.listenTogether ? player.queue.entries[index]?.track : remote.queue[index]
         if (track) void sendCommand({ action: 'playIndex', index, trackId: track.id })
@@ -608,11 +645,15 @@ export function useSync(player: Player, notify: (message: string) => void, likes
       setAutoSmartOrder: () => 0,
     }
 
+    const remoteFmActive = remote.fmActive === true
+    const remoteFmChannel = remote.fmChannelId ? findPersonalFmChannel(remote.fmChannelId) : player.fmChannel
+
     if (status.listenTogether) {
       return {
         ...player,
         heartbeat: remote.heartbeat === true,
-        fmActive: false,
+        fmActive: remoteFmActive,
+        fmChannel: remoteFmChannel,
         fmLoading: false,
         ...sendRemoteControls,
       }
@@ -654,7 +695,8 @@ export function useSync(player: Player, notify: (message: string) => void, likes
       actualQuality: remote.quality ?? player.actualQuality,
       heartbeat: remote.heartbeat === true,
       heartbeatLoading: false,
-      fmActive: false,
+      fmActive: remoteFmActive,
+      fmChannel: remoteFmChannel,
       fmLoading: false,
       canNext: mappedTracks.length > 0,
       canPrevious: mappedTracks.length > 0,

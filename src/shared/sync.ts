@@ -34,6 +34,8 @@ export interface SyncRoomState {
   positionAtMs: number
   playMode: SyncPlayMode
   heartbeat?: boolean
+  fmActive?: boolean
+  fmChannelId?: string
   quality?: SyncQuality
   liked?: boolean
   likeSync?: SyncLikeEvent
@@ -77,6 +79,8 @@ export interface SyncCommand {
     | 'enqueue'
     | 'setMode'
     | 'setHeartbeat'
+    | 'setFm'
+    | 'trashFm'
     | 'setQuality'
     | 'setLike'
     | 'setVolume'
@@ -91,6 +95,8 @@ export interface SyncCommand {
   syncedToCloud?: boolean
   mode?: SyncPlayMode
   heartbeat?: boolean
+  fmActive?: boolean
+  fmChannelId?: string
   quality?: SyncQuality
   volume?: number
   hostUrl?: string

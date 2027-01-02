@@ -27,13 +27,13 @@ test('Harmony diagnostics bound the history and keep error details private in Hi
 
 const syncSource = arkSource('SyncClient')
 const lan = Function(stripTypeScriptTypes(syncSource) +
-  '\nreturn { isPrivateLanHost, parseSyncTargetUrl, isAllowedSyncRedirectUrl, buildSyncWsUrl }')()
-const HarmonySyncHost = Function('util', 'diagnostics', 'isPrivateLanHost',
+  '\nreturn { isPrivateLanHost, normalizeSyncCode, parseSyncTargetUrl, isAllowedSyncRedirectUrl, buildSyncWsUrl }')()
+const HarmonySyncHost = Function('util', 'diagnostics', 'isPrivateLanHost', 'normalizeSyncCode',
   stripTypeScriptTypes(arkSource('SyncHost')) + '\nreturn HarmonySyncHost')({
     TextEncoder: class { encodeInto(text: string) { return Buffer.from(text) } },
     TextDecoder: { create: () => ({ decodeToString: (data: Uint8Array) => Buffer.from(data).toString() }) },
     Base64Helper: class { encodeToStringSync(data: Uint8Array) { return Buffer.from(data).toString('base64') } },
-  }, { record() {} }, lan.isPrivateLanHost)
+  }, { record() {} }, lan.isPrivateLanHost, lan.normalizeSyncCode)
 
 test('Harmony accepts LAN pairing and rejects external hosts and obsolete links', () => {
   const target = lan.parseSyncTargetUrl('192.168.1.5', '123456')
@@ -302,4 +302,115 @@ test('Harmony smart queue reorder harmonizes BPM and Camelot keys while optional
 
   const idempotent = logic.smartReorderHarmonyQueue(full.tracks, 0, features, false)
   assert.equal(idempotent.changed, false)
+})
+
+test('Harmony loudness volume helpers and MixController.cancel never spike above normalized volume', () => {
+  const autoMixSrc = arkSource('AutoMix')
+  const volHelpers = Function(
+    stripTypeScriptTypes(
+      autoMixSrc.slice(autoMixSrc.indexOf('function computeNormalizedVolume('), autoMixSrc.indexOf('class MixDeck'))
+    ) + '\nreturn { computeNormalizedVolume, computeInitialPlayVolume, computeFadeOutVolume }'
+  )()
+
+  assert.equal(volHelpers.computeNormalizedVolume(false, -10), 1)
+  assert.equal(volHelpers.computeNormalizedVolume(true, 0), 1)
+  const norm = volHelpers.computeNormalizedVolume(true, -8)
+  assert.ok(norm > 0.39 && norm < 0.41, `expected ~0.398 for -8 dB, got ${norm}`)
+  assert.equal(volHelpers.computeNormalizedVolume(true, -30), 0.25)
+
+  assert.equal(volHelpers.computeInitialPlayVolume(norm, 0), norm)
+  assert.ok(volHelpers.computeInitialPlayVolume(norm, 2) <= norm * 0.1 + 1e-9)
+  assert.ok(volHelpers.computeFadeOutVolume(norm, 1990, 2000) <= norm + 1e-9)
+  assert.ok(volHelpers.computeFadeOutVolume(norm, 50, 2000) <= norm * 0.1 + 1e-9)
+
+  const MixController = Function(
+    'audio', 'fileIo', 'media', 'webview',
+    'beatGrid', 'computeBridgeRate', 'computeMixGains', 'MixDeck', 'planMobileMix', 'renderHarmonyFourStemBridgeWav',
+    'resolveStream', 'diagnostics',
+    stripTypeScriptTypes(arkSource('MixController')) + '\nreturn MixController'
+  )(
+    {}, {}, {}, {},
+    () => null, () => 1, () => ({ outGain: 1, inGain: 1 }), class {}, async () => null, () => false,
+    async () => null, { record() {} }
+  )
+
+  const volumeCalls: number[] = []
+  const fakePlayer = { setVolume: (v: number) => volumeCalls.push(v) }
+  const ctrl = new MixController({
+    getPlayer: () => fakePlayer,
+    getQueue: () => [],
+    getCurrentIndex: () => 0,
+    getDuration: () => 180000,
+    getPlayQuality: () => 'lossless',
+    getPlaybackSpeed: () => 1,
+    speedToEnum: () => 1,
+    getAutoMix: () => false,
+    getFadeSeconds: () => 0,
+    getTargetVolume: () => norm,
+    getTargetVolumeForGainDb: (db?: number) => volHelpers.computeNormalizedVolume(true, db),
+    getSleepMode: () => 'off',
+    getPlayMode: () => 'loop',
+    getMixWeb: () => ({}),
+    getMixSource: () => '',
+    getStore: () => ({ closeFd() {} }),
+    findDownload: () => null,
+    nextIndex: () => -1,
+    onStateUpdate() {},
+    onPromote() {},
+  })
+
+  // No active mix: cancel must NOT touch current player volume (avoids spike on play/pause/skip).
+  ctrl.cancel()
+  assert.deepEqual(volumeCalls, [])
+
+  // Active mix cancelled with restoreVolume=false (skip/pause): must NOT bump outgoing track volume.
+  ctrl.deck = { fd: -1, player: { release: async () => {} } }
+  ctrl.cancel(false)
+  assert.deepEqual(volumeCalls, [])
+
+  // Active mix cancelled with restoreVolume=true (seek/speed): restores to normalized target, never 1.0.
+  ctrl.deck = { fd: -1, player: { release: async () => {} } }
+  ctrl.cancel(true)
+  assert.deepEqual(volumeCalls, [norm])
+})
+
+test('Harmony sync preserves Personal FM state, channel, and remote FM commands', () => {
+  const snapshot = logic.buildHostSnapshotDto({
+    revision: 3,
+    hostId: 'h1',
+    hostName: 'Phone',
+    playing: true,
+    song: queue[0],
+    queue: queue.slice(0, 3),
+    currentIndex: 0,
+    durationMs: 180000,
+    positionMs: 4000,
+    playMode: 'sequential',
+    heartbeat: false,
+    fmActive: true,
+    fmChannelId: 'scene_work',
+    quality: 'lossless',
+    liked: true,
+    likeSync: undefined,
+  })
+  assert.equal(snapshot.fmActive, true)
+  assert.equal(snapshot.fmChannelId, 'scene_work')
+
+  const host = new HarmonySyncHost()
+  host.publishState(snapshot)
+  assert.equal(host.latestState.fmActive, true)
+  assert.equal(host.latestState.fmChannelId, 'scene_work')
+
+  const parsed = Function(stripTypeScriptTypes(syncSource) + '\nreturn parseStateObj')()(host.latestState)
+  assert.equal(parsed.fmActive, true)
+  assert.equal(parsed.fmChannelId, 'scene_work')
+
+  const received: unknown[] = []
+  host.callbacks = { onCommand: (cmd: unknown) => received.push(cmd) }
+  host.dispatchCommand({ action: 'setFm', fmActive: true, fmChannelId: 'explore' }, { id: 'p1', name: 'PC' })
+  host.dispatchCommand({ action: 'trashFm' }, { id: 'p1', name: 'PC' })
+  assert.deepEqual(received, [
+    { action: 'setFm', fmActive: true, fmChannelId: 'explore' },
+    { action: 'trashFm' },
+  ])
 })

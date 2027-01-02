@@ -1,4 +1,11 @@
-import { isNativeStemAvailable, MixDeck, MobileMixPlan } from '../AutoMix'
+import {
+  computeFadeOutVolume,
+  computeInitialPlayVolume,
+  computeNormalizedVolume,
+  isNativeStemAvailable,
+  MixDeck,
+  MobileMixPlan
+} from '../AutoMix'
 import { StemModelState, StemModelStatus, StemModelStore } from '../StemModelStore'
 import { diagnostics } from '../Diagnostics'
 import { MixController } from '../MixController'
@@ -338,6 +345,8 @@ struct Index {
     speedToEnum: (speed: number) => this.speedToEnum(speed),
     getAutoMix: () => this.autoMix,
     getFadeSeconds: () => this.fadeSeconds,
+    getTargetVolume: () => this.targetPlaybackVolume(),
+    getTargetVolumeForGainDb: (gainDb?: number) => computeNormalizedVolume(this.loudnessNorm, gainDb),
     getSleepMode: () => this.sleepMode,
     getPlayMode: () => this.playMode,
     getMixWeb: () => this.mixWeb,
@@ -1122,6 +1131,14 @@ struct Index {
     const channel = findFmChannel(channelId ?? this.fmChannelId)
     this.fmChannelId = channel.id
     this.store.saveString('fmChannelId', channel.id).catch(() => {})
+    if (this.isSyncClientActive()) {
+      this.syncClient.sendCommand('setFm', { fmActive: true, fmChannelId: channel.id })
+      this.showBanner(`已请求主设备开启私人 FM · ${channel.label}`)
+      if (expandNowPlaying && !this.wide) {
+        this.setExpanded(true)
+      }
+      return
+    }
     const token = ++this.fmReqId
     this.fmLoading = true
     try {
@@ -1129,11 +1146,6 @@ struct Index {
       if (token !== this.fmReqId) return
       if (tracks.length === 0) {
         this.showBanner('暂时无法获取私人 FM 推荐，请稍后重试')
-        return
-      }
-      if (this.isSyncClientActive()) {
-        this.playFromList(tracks, 0, false)
-        this.showBanner(`已将私人 FM · ${channel.label} 推送到主设备`)
         return
       }
       this.heartbeatActive = false
@@ -1180,6 +1192,11 @@ struct Index {
 
   private async trashCurrentFmSong(): Promise<void> {
     if (!this.fmActive || !this.song) return
+    if (this.isSyncClientActive()) {
+      this.syncClient.sendCommand('trashFm')
+      this.showBanner('已跳过，将减少类似推荐')
+      return
+    }
     const targetId = this.song.id
     if (this.account) {
       trashPersonalFmSong(targetId).catch(() => {})
@@ -2234,11 +2251,11 @@ struct Index {
   }
 
   private targetPlaybackVolume(): number {
-    if (!this.loudnessNorm || !Number.isFinite(this.currentStreamGainDb) || this.currentStreamGainDb >= -0.05) {
-      return 1.0
-    }
-    const linear = Math.pow(10, this.currentStreamGainDb / 20)
-    return Math.max(0.25, Math.min(1.0, linear))
+    return computeNormalizedVolume(this.loudnessNorm, this.currentStreamGainDb)
+  }
+
+  private initialPlayVolume(): number {
+    return computeInitialPlayVolume(this.targetPlaybackVolume(), this.fadeWindow())
   }
 
   private settleScrobbleRound(): void {
@@ -2303,7 +2320,7 @@ struct Index {
     }
     const totalMs = Math.min(this.fadeWindow() * 400, 1400)
     const startWall = Date.now()
-    const floor = Math.min(0.06, target * 0.1)
+    const floor = computeInitialPlayVolume(target, this.fadeWindow())
     try { player.setVolume(floor) } catch {}
     this.fadeTimer = setInterval(() => {
       if (this.player !== player || player.state !== 'playing') {
@@ -2500,6 +2517,8 @@ struct Index {
       positionMs: posMs,
       playMode: this.playMode,
       heartbeat: this.heartbeatActive,
+      fmActive: this.fmActive,
+      fmChannelId: this.fmChannelId,
       quality: this.actualQuality,
       liked: this.song !== null && this.account !== null ? this.isLiked(this.song.id) : undefined,
       likeSync: this.syncHostLastLikeEvent
@@ -2548,6 +2567,7 @@ struct Index {
           ? Math.floor(cmd.positionMs)
           : 0
         this.heartbeatActive = false
+        this.fmActive = false
         if (cmd.mode) this.playMode = cmd.mode
         this.syncQueue(list)
         this.playAt(idx, resumeMs)
@@ -2560,6 +2580,7 @@ struct Index {
     } else if (cmd.action === 'setMode') {
       if (cmd.mode) {
         this.heartbeatActive = false
+        this.fmActive = false
         this.cancelMix()
         this.playMode = cmd.mode
         this.bgMedia.syncFavoriteAndMode(this.song !== null && this.isLiked(this.song.id), this.playMode).catch(() => {})
@@ -2576,9 +2597,19 @@ struct Index {
         this.heartbeatActive = false
         this.publishSyncHostState()
       }
+    } else if (cmd.action === 'setFm') {
+      if (cmd.fmActive) {
+        this.startPersonalFm(cmd.fmChannelId).catch(() => {})
+      } else {
+        this.fmActive = false
+        this.publishSyncHostState()
+      }
+    } else if (cmd.action === 'trashFm') {
+      this.trashCurrentFmSong().catch(() => {})
     } else if (cmd.action === 'setVolume') {
       if (cmd.volume !== undefined && Number.isFinite(cmd.volume) && this.player) {
-        try { this.player.setVolume(Math.max(0, Math.min(1, cmd.volume))) } catch {}
+        const clamped = Math.max(0, Math.min(1, cmd.volume))
+        try { this.player.setVolume(clamped * this.targetPlaybackVolume()) } catch {}
       }
     } else if (cmd.action === 'setLike') {
       const rawTid = cmd.trackId || (cmd.track ? cmd.track.id : (this.song ? String(this.song.id) : ''))
@@ -2684,6 +2715,8 @@ struct Index {
     this.syncConnected = this.syncHost.isRunning()
     this.syncConnecting = false
     this.syncListenTogether = false
+    this.heartbeatActive = false
+    this.fmActive = false
     this.syncRemoteState = null
     this.syncActiveRemoteUrl = ''
     this.syncRemoteLikeSeq = 0
@@ -2843,6 +2876,7 @@ struct Index {
         this.syncConnected = true
         this.syncConnecting = false
         this.heartbeatActive = false
+        this.fmActive = false
         if (hostName) this.syncHostName = hostName
         this.syncError = ''
         this.startSyncClockTimer()
@@ -2860,6 +2894,8 @@ struct Index {
         if (!reconnecting) {
           this.syncRole = this.syncHost.isRunning() ? 'host' : 'off'
           this.syncListenTogether = false
+          this.heartbeatActive = false
+          this.fmActive = false
           this.syncRemoteState = null
           this.syncActiveRemoteUrl = ''
           this.syncRemoteLikeSeq = 0
@@ -2902,6 +2938,10 @@ struct Index {
     this.syncRemoteState = state
     this.syncClockOffsetMs = offsetMs
     this.heartbeatActive = state.heartbeat === true
+    this.fmActive = state.fmActive === true
+    if (state.fmChannelId && state.fmChannelId.length > 0) {
+      this.fmChannelId = findFmChannel(state.fmChannelId).id
+    }
     if (state.hostName) this.syncHostName = state.hostName
     this.playMode = state.playMode
     if (state.quality) {
@@ -3058,6 +3098,10 @@ struct Index {
     if (this.isSyncClientActive()) {
       if (this.heartbeatActive) {
         this.showBanner('心动模式下锁定列表循环')
+        return
+      }
+      if (this.fmActive) {
+        this.showBanner('私人 FM 模式下锁定顺序漫游')
         return
       }
       let nextMode: PlayMode = 'loop'
@@ -3390,8 +3434,8 @@ struct Index {
     return this.mixCtrl.fadeWindow()
   }
 
-  private cancelMix(): void {
-    this.mixCtrl.cancel()
+  private cancelMix(restoreVolume: boolean = true): void {
+    this.mixCtrl.cancel(restoreVolume)
   }
 
   private recordTrackMixFeatures(outSongId: number, inSongId: number, plan: MobileMixPlan): void {
@@ -3464,6 +3508,7 @@ struct Index {
     if (promoted) {
       this.openLocalFd = promoted.fd
       this.actualQuality = promoted.quality
+      this.currentStreamGainDb = promoted.gainDb ?? 0
       this.isLocalPlayback = promoted.fd >= 0
       this.mixSource = this.isLocalPlayback && offline ? offline.filePath : promoted.url
       return promoted.url
@@ -3532,7 +3577,7 @@ struct Index {
       const remaining = this.duration - time
       const windowMs = this.fadeWindow() * 1000
       if (remaining > 0 && remaining <= windowMs) {
-        const vol = Math.max(0.04, Math.min(1.0, remaining / windowMs))
+        const vol = computeFadeOutVolume(this.targetPlaybackVolume(), remaining, windowMs)
         try { player.setVolume(vol) } catch {}
       }
     }
@@ -3579,14 +3624,12 @@ struct Index {
       if (resumeSeekMs > 0) {
         player.seek(Math.floor(resumeSeekMs))
       }
-      if (this.fadeWindow() > 0) {
-        try { player.setVolume(0.06) } catch {}
-      }
+      try { player.setVolume(this.initialPlayVolume()) } catch {}
       player.play().then(() => {
         this.rampVolumeIn(player)
       }).catch(() => this.handlePlayFailure(token, song))
     } else if (state === 'paused' || state === 'stopped') {
-      this.cancelMix()
+      this.cancelMix(false)
     } else if (state === 'completed') {
       this.handleTrackCompleted(token, player, song)
     }
@@ -3596,7 +3639,7 @@ struct Index {
     if (this.mixing && this.sleepMode !== 'track' && this.mixCtrl.promoteActiveIfPlaying()) {
       return
     }
-    this.cancelMix()
+    this.cancelMix(false)
     if (this.sleepMode === 'track') {
       this.sleepMode = 'off'
       this.sleepRemainingSec = 0
@@ -3606,8 +3649,11 @@ struct Index {
       return
     }
     if (this.playMode === 'repeat' && !this.heartbeatActive && !this.fmActive) {
+      try { player.setVolume(this.initialPlayVolume()) } catch {}
       player.seek(0)
-      player.play().catch(() => this.handlePlayFailure(token, song))
+      player.play().then(() => {
+        this.rampVolumeIn(player)
+      }).catch(() => this.handlePlayFailure(token, song))
       return
     }
     const next = this.nextIndex(1, true)
@@ -3638,7 +3684,7 @@ struct Index {
   }
 
   private async playAt(index: number, resumeSeekMs: number = 0, promoted?: MixDeck): Promise<void> {
-    this.cancelMix()
+    this.cancelMix(false)
     this.stopFadeTimer()
     if (index < 0 || index >= this.queue.length) return
     const token = ++this.playId
@@ -3714,7 +3760,7 @@ struct Index {
       if (promoted) {
         this.playing = true
         this.duration = player.duration > 0 ? player.duration : this.duration
-        player.setVolume(1)
+        player.setVolume(this.targetPlaybackVolume())
         try { player.setSpeed(this.speedToEnum(this.playbackSpeed)) } catch {}
         this.updateLyricClockState()
         this.bgMedia.updateMetadata(song, this.duration).catch(() => {})
@@ -3728,7 +3774,7 @@ struct Index {
   }
 
   private pausePlayback(): void {
-    this.cancelMix()
+    this.cancelMix(false)
     this.stopFadeTimer()
     const player = this.player
     if (player?.state === 'playing') {
@@ -3740,9 +3786,11 @@ struct Index {
 
   private resumePlayback(): void {
     const player = this.player
+    this.stopFadeTimer()
     this.bgMedia.startBackgroundTask().catch(() => {})
     this.bgMedia.activateSession().catch(() => {})
     if (player?.state === 'paused' || player?.state === 'completed' || player?.state === 'prepared') {
+      try { player.setVolume(this.initialPlayVolume()) } catch {}
       player.play().then(() => {
         this.rampVolumeIn(player)
         this.bgMedia.updatePlaybackState(true, this.elapsedMs, undefined, undefined, this.playbackSpeed).catch(() => {})

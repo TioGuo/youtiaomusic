@@ -124,6 +124,8 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
       positionMs: 15_000,
       positionAtMs: Date.now(),
       playMode: 'loop',
+      fmActive: true,
+      fmChannelId: 'scene_work',
       liked: true,
       likeSync: { trackId: '42', liked: true, seq: 1 },
       volume: 0.75,
@@ -147,6 +149,8 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
     const hs = host.getStatus()
     assert.equal(cs.connected, true)
     assert.equal(cs.remoteState?.track?.title, 'Midnight')
+    assert.equal(cs.remoteState?.fmActive, true)
+    assert.equal(cs.remoteState?.fmChannelId, 'scene_work')
     assert.equal(cs.remoteState?.liked, true)
     assert.deepEqual(cs.remoteState?.likeSync, { trackId: '42', liked: true, seq: 1 })
     assert.equal(hs.peers.length, 1)
@@ -159,15 +163,19 @@ test('SyncManager host and client exchange room state, listenTogether mode, and 
     assert.equal(client.sendCommand({ action: 'seek', positionMs: 64_000 }), true)
     assert.equal(client.sendCommand({ action: 'next' }), true)
     assert.equal(client.sendCommand({ action: 'setLike', trackId: '42', liked: false, syncedToCloud: true }), true)
+    assert.equal(client.sendCommand({ action: 'setFm', fmActive: true, fmChannelId: 'explore' }), true)
+    assert.equal(client.sendCommand({ action: 'trashFm' }), true)
     for (let i = 0; i < 40; i++) {
-      if (receivedCommands.length >= 3) break
+      if (receivedCommands.length >= 5) break
       await sleep(20)
     }
-    assert.deepEqual(receivedCommands.map(c => c.action), ['seek', 'next', 'setLike'])
+    assert.deepEqual(receivedCommands.map(c => c.action), ['seek', 'next', 'setLike', 'setFm', 'trashFm'])
     assert.equal(receivedCommands[0].positionMs, 64_000)
     assert.equal(receivedCommands[2].trackId, '42')
     assert.equal(receivedCommands[2].liked, false)
     assert.equal(receivedCommands[2].syncedToCloud, true)
+    assert.equal(receivedCommands[3].fmActive, true)
+    assert.equal(receivedCommands[3].fmChannelId, 'explore')
 
     // Reject wrong room token
     const badClient = new SyncManager(() => {}, () => {})

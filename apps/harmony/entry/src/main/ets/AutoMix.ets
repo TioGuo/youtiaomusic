@@ -47,11 +47,35 @@ export function computeBridgeRate(outPlaybackRate: number, progress: number): nu
   return startRate + (1 - startRate) * ramp
 }
 
+export function computeNormalizedVolume(enabled: boolean, gainDb?: number): number {
+  if (!enabled || gainDb === undefined || !Number.isFinite(gainDb) || gainDb >= -0.05) {
+    return 1.0
+  }
+  const linear = Math.pow(10, gainDb / 20)
+  return Math.max(0.25, Math.min(1.0, linear))
+}
+
+export function computeInitialPlayVolume(targetVolume: number, fadeWindowSec: number): number {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(targetVolume) ? targetVolume : 1))
+  if (fadeWindowSec > 0) {
+    return Math.min(0.06, clamped * 0.1)
+  }
+  return clamped
+}
+
+export function computeFadeOutVolume(targetVolume: number, remainingMs: number, windowMs: number): number {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(targetVolume) ? targetVolume : 1))
+  const ratio = Math.max(0, Math.min(1, remainingMs / Math.max(windowMs, 1)))
+  const floor = Math.min(0.04, clamped * 0.1)
+  return Math.max(floor, Math.min(clamped, clamped * ratio))
+}
+
 export class MixDeck {
   index: number
   id: number
   player: media.AVPlayer
   quality: AudioQuality
+  gainDb: number = 0
   fd: number = -1
   url: string = ''
   shift: number = 0

@@ -63,6 +63,8 @@ data class SyncRoomStateDto(
   val positionAtMs: Long,
   val playMode: PlayMode,
   val heartbeat: Boolean = false,
+  val fmActive: Boolean = false,
+  val fmChannelId: String? = null,
   val quality: AudioQuality? = null,
   val liked: Boolean? = null,
   val likeSync: SyncLikeEventDto? = null,
@@ -98,6 +100,8 @@ data class SyncCommandDto(
   val index: Int? = null,
   val mode: PlayMode? = null,
   val heartbeat: Boolean? = null,
+  val fmActive: Boolean? = null,
+  val fmChannelId: String? = null,
   val quality: AudioQuality? = null,
   val volume: Float? = null,
   val trackId: String? = null,
@@ -340,6 +344,8 @@ object SyncProtocol {
     put("positionAtMs", s.positionAtMs)
     put("playMode", playModeWire(s.playMode))
     put("heartbeat", s.heartbeat)
+    put("fmActive", s.fmActive)
+    s.fmChannelId?.let { put("fmChannelId", it) }
     s.quality?.let { put("quality", it.apiLevel) }
     s.liked?.let { put("liked", it) }
     s.likeSync?.let { ls ->
@@ -373,6 +379,8 @@ object SyncProtocol {
       positionAtMs = obj.optLong("positionAtMs", 0L),
       playMode = parsePlayMode(obj.optString("playMode", "loop")),
       heartbeat = obj.optBoolean("heartbeat", false),
+      fmActive = obj.optBoolean("fmActive", false),
+      fmChannelId = obj.optString("fmChannelId", "").ifBlank { null },
       quality = if (obj.has("quality") && !obj.isNull("quality")) AudioQuality.fromKey(obj.optString("quality")) else null,
       liked = if (obj.has("liked") && !obj.isNull("liked")) obj.optBoolean("liked") else null,
       likeSync = obj.optJSONObject("likeSync")?.let { ls ->
@@ -427,6 +435,8 @@ object SyncProtocol {
     cmd.index?.let { put("index", it) }
     cmd.mode?.let { put("mode", playModeWire(it)) }
     cmd.heartbeat?.let { put("heartbeat", it) }
+    cmd.fmActive?.let { put("fmActive", it) }
+    cmd.fmChannelId?.let { put("fmChannelId", it) }
     cmd.quality?.let { put("quality", it.apiLevel) }
     cmd.volume?.let { put("volume", it.toDouble()) }
     cmd.trackId?.let { put("trackId", it) }
@@ -456,6 +466,8 @@ object SyncProtocol {
       index = if (obj.has("index")) obj.optInt("index") else null,
       mode = if (obj.has("mode")) parsePlayMode(obj.optString("mode")) else null,
       heartbeat = if (obj.has("heartbeat")) obj.optBoolean("heartbeat") else null,
+      fmActive = if (obj.has("fmActive")) obj.optBoolean("fmActive") else null,
+      fmChannelId = obj.optString("fmChannelId", "").ifBlank { null },
       quality = if (obj.has("quality") && !obj.isNull("quality")) AudioQuality.fromKey(obj.optString("quality")) else null,
       volume = if (obj.has("volume")) obj.optDouble("volume", 1.0).toFloat() else null,
       trackId = obj.optString("trackId", "").ifBlank { null },

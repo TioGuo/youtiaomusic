@@ -200,14 +200,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
     return res.knownCount
   }
 
-  private fun cancelMix() {
+  private fun cancelMix(restoreVolume: Boolean = true) {
+    val hadMix = mixTask != null || deck != null || mixing
     mixTask?.cancel()
     mixTask = null
     deck?.releaseBridge()
     deck?.player?.release()
     deck = null
     mixing = false
-    controller?.volume = 1f
+    if (restoreVolume && hadMix) {
+      controller?.volume = 1f
+    }
   }
 
   private fun tickMix(ctrl: MediaController): Boolean {
@@ -1979,7 +1982,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
   fun playAt(index: Int, resumeMs: Long = 0L, promoted: AudioQuality? = null) {
     if (promoted == null) {
-      cancelMix()
+      cancelMix(restoreVolume = false)
       sourceUri = null
     }
     val song = queue.getOrNull(index) ?: return
@@ -2070,6 +2073,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
       fadeJob?.cancel()
       ctrl.pause()
     } else if (ctrl.currentMediaItem != null) {
+      if (fadeWindow > 0) ctrl.volume = 0.06f
       ctrl.play()
       rampVolumeIn(ctrl)
     } else if (currentIndex >= 0) playAt(currentIndex)

@@ -27,6 +27,8 @@ export interface SyncIncomingCommand {
   index?: number
   mode?: PlayMode
   heartbeat?: boolean
+  fmActive?: boolean
+  fmChannelId?: string
   quality?: AudioQuality
   volume?: number
   trackId?: string
@@ -948,6 +950,11 @@ export class HarmonySyncHost {
     if (typeof msg['heartbeat'] === 'boolean') {
       cmd.heartbeat = msg['heartbeat'] as boolean
     }
+    if (typeof msg['fmActive'] === 'boolean') {
+      cmd.fmActive = msg['fmActive'] as boolean
+    }
+    const fmChStr = strField(msg, 'fmChannelId')
+    if (fmChStr.length > 0) cmd.fmChannelId = fmChStr
     const qStr = strField(msg, 'quality')
     if (qStr === 'standard' || qStr === 'exhigh' || qStr === 'lossless' || qStr === 'hires') {
       cmd.quality = qStr
@@ -1034,6 +1041,8 @@ export class HarmonySyncHost {
       positionAtMs: state.positionAtMs || Date.now(),
       playMode: state.playMode,
       heartbeat: state.heartbeat,
+      fmActive: state.fmActive,
+      fmChannelId: state.fmChannelId,
       quality: state.quality,
       liked: state.liked,
       likeSync: state.likeSync,

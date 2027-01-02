@@ -44,6 +44,8 @@ struct SyncRoomStateDto: Equatable {
   let positionAtMs: Int64
   let playMode: PlayMode
   let heartbeat: Bool
+  var fmActive: Bool = false
+  var fmChannelId: String? = nil
   let quality: AudioQuality?
   let liked: Bool?
   let likeSync: SyncLikeEventDto?
@@ -80,6 +82,8 @@ struct SyncCommandDto {
   var index: Int?
   var mode: PlayMode?
   var heartbeat: Bool?
+  var fmActive: Bool?
+  var fmChannelId: String?
   var quality: AudioQuality?
   var volume: Double?
   var trackId: String?
@@ -334,8 +338,10 @@ enum SyncProtocol {
       "positionAtMs": s.positionAtMs,
       "playMode": playModeWire(s.playMode),
       "heartbeat": s.heartbeat,
+      "fmActive": s.fmActive,
       "volume": s.volume
     ]
+    if let ch = s.fmChannelId, !ch.isEmpty { dict["fmChannelId"] = ch }
     if let q = s.quality { dict["quality"] = q.rawValue }
     if let l = s.liked { dict["liked"] = l }
     if let ls = s.likeSync {
@@ -370,6 +376,8 @@ enum SyncProtocol {
       positionAtMs: (dict["positionAtMs"] as? NSNumber)?.int64Value ?? 0,
       playMode: parsePlayMode(dict["playMode"] as? String),
       heartbeat: dict["heartbeat"] as? Bool ?? false,
+      fmActive: dict["fmActive"] as? Bool ?? false,
+      fmChannelId: (dict["fmChannelId"] as? String)?.isEmpty == false ? (dict["fmChannelId"] as? String) : nil,
       quality: quality,
       liked: liked,
       likeSync: likeSync,
@@ -413,6 +421,8 @@ enum SyncProtocol {
     if let v = cmd.index { d["index"] = v }
     if let v = cmd.mode { d["mode"] = playModeWire(v) }
     if let v = cmd.heartbeat { d["heartbeat"] = v }
+    if let v = cmd.fmActive { d["fmActive"] = v }
+    if let v = cmd.fmChannelId, !v.isEmpty { d["fmChannelId"] = v }
     if let v = cmd.quality { d["quality"] = v.rawValue }
     if let v = cmd.volume { d["volume"] = v }
     if let v = cmd.trackId { d["trackId"] = v }
@@ -435,6 +445,8 @@ enum SyncProtocol {
       index: (dict["index"] as? NSNumber)?.intValue,
       mode: (dict["mode"] as? String).map { parsePlayMode($0) },
       heartbeat: dict["heartbeat"] as? Bool,
+      fmActive: dict["fmActive"] as? Bool,
+      fmChannelId: (dict["fmChannelId"] as? String)?.isEmpty == false ? (dict["fmChannelId"] as? String) : nil,
       quality: (dict["quality"] as? String).flatMap { AudioQuality(rawValue: $0) },
       volume: (dict["volume"] as? NSNumber)?.doubleValue,
       trackId: (dict["trackId"] as? String)?.isEmpty == false ? (dict["trackId"] as? String) : nil,
@@ -792,6 +804,8 @@ final class IOSSyncHost {
         positionAtMs: state.positionAtMs > 0 ? state.positionAtMs : SyncProtocol.nowMs(),
         playMode: state.playMode,
         heartbeat: state.heartbeat,
+        fmActive: state.fmActive,
+        fmChannelId: state.fmChannelId,
         quality: state.quality,
         liked: state.liked,
         likeSync: state.likeSync,

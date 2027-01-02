@@ -228,14 +228,17 @@ final class Player: ObservableObject {
     return res.knownCount
   }
 
-  private func cancelMix() {
+  private func cancelMix(restoreVolume: Bool = true) {
+    let hadMix = mixTask != nil || deck != nil || mixing
     mixTask?.cancel()
     mixTask = nil
     deck?.releaseBridge()
     deck?.player.pause()
     deck = nil
     mixing = false
-    audio.volume = 1
+    if restoreVolume && hadMix {
+      audio.volume = 1
+    }
   }
 
   private func tickMix() -> Bool {
@@ -1919,6 +1922,7 @@ final class Player: ObservableObject {
       audio.pause()
     } else {
       if duration > 0 && elapsed >= duration - 0.25 { seek(0) }
+      if fadeWindow > 0 { audio.volume = 0.06 }
       audio.play()
       if playbackSpeed != 1.0 { audio.rate = playbackSpeed }
       rampVolumeIn()
@@ -1980,7 +1984,7 @@ final class Player: ObservableObject {
   }
 
   func playAt(_ index: Int, resumeSeconds: Double = 0, promoted: MixDeck? = nil) {
-    cancelMix()
+    cancelMix(restoreVolume: false)
     fadeTask?.cancel()
     fadeTask = nil
     guard queue.indices.contains(index) else { return }
