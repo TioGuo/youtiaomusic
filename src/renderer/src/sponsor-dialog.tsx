@@ -14,11 +14,11 @@ export function SponsorDialog({ close }: { close: () => void }) {
         <div className="sponsor-codes">
           <figure>
             <img src="./sponsor/support-qr-1.jpg" alt="赞助二维码一" />
-            <figcaption>扫码支持</figcaption>
+            <figcaption>支付宝</figcaption>
           </figure>
           <figure>
             <img src="./sponsor/support-qr-2.jpg" alt="赞助二维码二" />
-            <figcaption>备用二维码</figcaption>
+            <figcaption>微信</figcaption>
           </figure>
         </div>
         <small>感谢你的支持 ♥</small>

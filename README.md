@@ -65,8 +65,8 @@
       <td align="center"><img src="src/renderer/public/sponsor/support-qr-2.jpg" width="220" alt="赞助二维码二"></td>
     </tr>
     <tr>
-      <td align="center"><sub>扫码支持</sub></td>
-      <td align="center"><sub>备用二维码</sub></td>
+      <td align="center"><sub>支付宝</sub></td>
+      <td align="center"><sub>微信</sub></td>
     </tr>
   </table>
 </div>
