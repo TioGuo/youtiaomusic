@@ -1,4 +1,4 @@
-name: Release Windows x64
+name: Release Multi-Platform
 
 on:
   push:
@@ -36,43 +36,258 @@ jobs:
       - name: Build Windows x64 NSIS installer
         run: npm run dist
 
+      - name: Upload Windows assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build macOS arm64 & x64 DMG
+        run: npm run dist:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Upload macOS assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          if-no-files-found: error
+          path: |
+            release/*.dmg
+            release/*.dmg.blockmap
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Linux AppImage and DEB
+        run: npm run dist:linux
+
+      - name: Upload Linux assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-linux
+          if-no-files-found: error
+          path: |
+            release/*.AppImage
+            release/*.deb
+
+  build-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Prepare shared mobile audio assets
+        run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/mobile-audio.mjs && test -s apps/android/app/src/main/assets/fingerprint.html
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.9.4'
+
+      - name: Build Android APK and run unit tests
+        working-directory: apps/android
+        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
+
+      - name: Stage versioned Android APK
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir -p dist-android
+          apk=$(find apps/android/app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -s "$apk"
+          cp "$apk" "dist-android/youtiaomusic-${version}-android.apk"
+
+      - name: Upload Android asset
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-android
+          if-no-files-found: error
+          path: dist-android/*.apk
+
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Prepare shared mobile audio assets
+        run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/mobile-audio.mjs && test -s apps/ios/Sources/fingerprint.html
+
+      - name: Generate Xcode project
+        working-directory: apps/ios
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+
+      - name: Build unsigned iOS IPA
+        working-directory: apps/ios
+        run: |
+          version=$(node -p "require('../../package.json').version")
+          xcodebuild -project YoutiaoMusic.xcodeproj -scheme YoutiaoMusic -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          app_dir="DerivedData/Build/Products/Release-iphoneos/YoutiaoMusic.app"
+          test -d "$app_dir"
+          mkdir -p Payload ../../dist-ios
+          cp -R "$app_dir" Payload/
+          zip -qr "../../dist-ios/youtiaomusic-${version}-ios-unsigned.ipa" Payload
+
+      - name: Upload iOS asset
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-ios
+          if-no-files-found: error
+          path: dist-ios/*.ipa
+
+  build-harmony:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Prepare shared mobile audio and ONNX Runtime assets
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/mobile-audio.mjs
+          node scripts/harmony-ort.mjs
+          test -s apps/harmony/entry/src/main/resources/rawfile/fingerprint.html
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup HarmonyOS Command Line Tools
+        uses: ErBWs/setup-ohos@4dbb63025116eb6165ceac58a4bf47cbdc5ac721
+        with:
+          version: '26.0.1.450'
+          cache: true
+
+      - name: Build HarmonyOS unsigned HAP
+        working-directory: apps/harmony
+        env:
+          DEVECO_SDK_HOME: ${{ env.HOS_SDK_HOME }}
+        run: |
+          ohpm install --all
+          hvigorw assembleHap --mode module -p product=default --no-daemon
+
+      - name: Stage versioned HarmonyOS HAP
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir -p dist-harmony
+          hap=$(find apps/harmony/entry/build/default/outputs/default -name '*-unsigned.hap' -print -quit)
+          test -s "$hap"
+          cp "$hap" "dist-harmony/youtiaomusic-${version}-harmonyos-unsigned.hap"
+
+      - name: Upload HarmonyOS asset
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-harmony
+          if-no-files-found: error
+          path: dist-harmony/*.hap
+
+  publish-release:
+    needs: [build-windows, build-macos, build-linux, build-android, build-ios, build-harmony]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $exe = "release/youtiaomusic-$version-x64.exe"
-          $blockmap = "release/youtiaomusic-$version-x64.exe.blockmap"
-          $latest = "release/latest.yml"
-          if (-not (Test-Path $exe)) {
-            throw "Expected installer not found: $exe"
-          }
-          if ($env:TAG_NAME -ne "v$version") { throw "Tag does not match package version" }
-          $notesFile = "docs/releases/v$version.md"
-          $hasNotes = Test-Path -LiteralPath $notesFile -PathType Leaf
-          if ($hasNotes -and !(Get-Content -LiteralPath $notesFile -Raw -Encoding UTF8).Trim()) {
-            throw "Empty release notes: $notesFile"
-          }
-          $assets = @($exe)
-          if (Test-Path $blockmap) { $assets += $blockmap }
-          if (Test-Path $latest) { $assets += $latest }
+          version=$(node -p "require('./package.json').version")
+          if [ "$TAG_NAME" != "v$version" ]; then
+            echo "Tag $TAG_NAME does not match package.json version v$version" >&2
+            exit 1
+          fi
+          notes_file="docs/releases/v${version}.md"
+          has_notes=0
+          if [ -f "$notes_file" ] && [ -n "$(tr -d '[:space:]' < "$notes_file")" ]; then
+            has_notes=1
+          fi
+          mapfile -t assets < <(find release-assets -maxdepth 1 -type f | sort)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "No release assets found" >&2
+            exit 1
+          fi
+          printf 'Uploading %d assets:\n' "${#assets[@]}"
+          printf '  - %s\n' "${assets[@]}"
 
-          $exists = $false
-          gh release view $env:TAG_NAME *> $null
-          if ($LASTEXITCODE -eq 0) { $exists = $true }
-
-          if ($exists) {
-            gh release upload $env:TAG_NAME @assets --clobber
-            if ($LASTEXITCODE -ne 0) { throw "Failed to upload release assets" }
-            if ($hasNotes) { gh release edit $env:TAG_NAME --notes-file $notesFile }
-          } else {
-            # The checkout can point the local tag at the commit instead of the annotation.
-            if ($hasNotes) {
-              gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" --notes-file $notesFile
-            } else {
-              gh release create $env:TAG_NAME @assets --title "油条音乐 $env:TAG_NAME" --notes-from-tag
-            }
-          }
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "${assets[@]}" --clobber
+            if [ "$has_notes" -eq 1 ]; then
+              gh release edit "$TAG_NAME" --notes-file "$notes_file"
+            fi
+          else
+            if [ "$has_notes" -eq 1 ]; then
+              gh release create "$TAG_NAME" "${assets[@]}" --title "油条音乐 $TAG_NAME" --notes-file "$notes_file"
+            else
+              gh release create "$TAG_NAME" "${assets[@]}" --title "油条音乐 $TAG_NAME" --notes-from-tag
+            fi
+          fi

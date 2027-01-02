@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches: [master]
-    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'src/shared/stem-four.ts', 'scripts/mobile-audio.mjs', '.github/workflows/harmony-preview.yml']
+    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'src/shared/stem-four.ts', 'scripts/mobile-audio.mjs', 'scripts/harmony-ort.mjs', '.github/workflows/harmony-preview.yml']
   pull_request:
-    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'src/shared/stem-four.ts', 'scripts/mobile-audio.mjs', '.github/workflows/harmony-preview.yml']
+    paths: ['apps/harmony/**', 'src/shared/automix.ts', 'src/shared/stem-four.ts', 'scripts/mobile-audio.mjs', 'scripts/harmony-ort.mjs', '.github/workflows/harmony-preview.yml']
 
 permissions:
   contents: read
@@ -33,19 +33,38 @@ jobs:
           npm run lint
 
   native:
-    if: ${{ vars.HARMONYOS_CI == 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     needs: static
     steps:
       - uses: actions/checkout@v7
-      - name: Require the HarmonyOS build toolchain
-        shell: bash
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Prepare HarmonyOS audio and ONNX Runtime assets
         run: |
-          if ! command -v hvigorw >/dev/null 2>&1; then
-            echo '::error::HarmonyOS hvigorw is unavailable on this runner. Install the DevEco/Hvigor toolchain or provide a HarmonyOS runner.'
-            exit 1
-          fi
-          hvigorw --version
-      - name: Build the HarmonyOS debug package
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/mobile-audio.mjs
+          node scripts/harmony-ort.mjs
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Setup HarmonyOS Command Line Tools
+        uses: ErBWs/setup-ohos@4dbb63025116eb6165ceac58a4bf47cbdc5ac721
+        with:
+          version: '26.0.1.450'
+          cache: true
+      - name: Build the HarmonyOS unsigned HAP
         working-directory: apps/harmony
-        run: hvigorw assembleHap --mode module -p product=default
+        env:
+          DEVECO_SDK_HOME: ${{ env.HOS_SDK_HOME }}
+        run: |
+          ohpm install --all
+          hvigorw assembleHap --mode module -p product=default --no-daemon
+      - uses: actions/upload-artifact@v7
+        with:
+          name: harmonyos-unsigned-${{ github.sha }}
+          path: apps/harmony/entry/build/default/outputs/default/*-unsigned.hap
+          if-no-files-found: error
+          retention-days: 14
