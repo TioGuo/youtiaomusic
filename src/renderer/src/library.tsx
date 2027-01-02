@@ -40,7 +40,14 @@ export interface HeartbeatControl {
   toggle: () => void
 }
 
-export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, sessionError, retrySession, heartbeat }: {
+export interface PersonalFmControl {
+  active: boolean
+  loading: boolean
+  label: string
+  open: () => void
+}
+
+export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, sessionError, retrySession, heartbeat, fm }: {
   route: Route
   go: ReturnType<typeof useNavigation>['go']
   signedIn: boolean
@@ -49,6 +56,7 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
   sessionError: string
   retrySession: () => void
   heartbeat: HeartbeatControl
+  fm: PersonalFmControl
 }) {
   const shortcuts = <>
     <button className={route.kind === 'recent' ? 'active' : ''}
@@ -68,8 +76,12 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
     <nav>
       <button aria-label="首页" className={route.kind === 'home' ? 'active' : ''} aria-current={route.kind === 'home' ? 'page' : undefined}
         onClick={() => go({ kind: 'home' })}><House size={20} /><span>首页</span></button>
-      <button aria-label="私人 FM" className={route.kind === 'fm' ? 'active' : ''} aria-current={route.kind === 'fm' ? 'page' : undefined}
-        onClick={() => go({ kind: 'fm' }, { fromHome: true })}><Radio size={20} /><span>私人 FM</span></button>
+      <button aria-label="私人 FM" title={fm.active ? `私人 FM · ${fm.label}` : '点击直接开启私人 FM'}
+        className={fm.active ? 'active' : ''} aria-pressed={fm.active} disabled={fm.loading}
+        onClick={fm.open}>
+        {fm.loading ? <LoaderCircle size={20} className="spin" /> : <Radio size={20} />}
+        <span>{fm.loading ? '开启中…' : '私人 FM'}</span>
+      </button>
     </nav>
     {signedIn ? <SidebarPlaylists activeId={route.kind === 'playlist' ? route.id : undefined}
       open={playlist => go({ kind: 'playlist', id: playlist.id, summary: playlist }, { fromHome: true })}

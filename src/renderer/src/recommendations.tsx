@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, CalendarDays, ChevronRight, Disc3, HeartPulse, LoaderCircle, Play, Radio } from 'lucide-react'
 import type { Playlist, Track } from '../../shared/music'
 import { Cover, PlaylistGrid, StatusView, TrackList } from './components'
-import type { HeartbeatControl } from './library'
+import type { HeartbeatControl, PersonalFmControl } from './library'
 import type { Player } from './player'
 import { errorText } from './view-helpers'
 import type { Route } from './navigation'
@@ -72,7 +72,7 @@ export function useRecommendations(accountId: string | undefined, page: Route['k
   }
 }
 
-export function Home({ open, playlists, loading, error, retry, daily, signedIn, openDaily, openLogin, heartbeat, openFm, fmActive, fmLabel }: {
+export function Home({ open, playlists, loading, error, retry, daily, signedIn, openDaily, openLogin, heartbeat, fm }: {
   open: (playlist: Playlist) => void
   playlists: Playlist[]
   loading: boolean
@@ -83,9 +83,7 @@ export function Home({ open, playlists, loading, error, retry, daily, signedIn, 
   openDaily: () => void
   openLogin: () => void
   heartbeat: HeartbeatControl
-  openFm: () => void
-  fmActive: boolean
-  fmLabel: string
+  fm: PersonalFmControl
 }) {
   const dailyDescription = !signedIn ? '登录网易云音乐后，查看为你推荐的歌曲。'
     : daily.loading ? '正在加载今天的推荐歌曲。'
@@ -108,10 +106,10 @@ export function Home({ open, playlists, loading, error, retry, daily, signedIn, 
             {heartbeat.loading ? '正在开启' : heartbeat.active ? '心动模式中' : '心动模式'}
           </button>}
           <button type="button"
-            className={'button secondary hero-heartbeat' + (fmActive ? ' is-active' : '')}
-            aria-pressed={fmActive} onClick={openFm}>
-            <Radio size={17} />
-            {fmActive ? `私人 FM · ${fmLabel}` : '私人 FM'}
+            className={'button secondary hero-heartbeat' + (fm.active ? ' is-active' : '')}
+            aria-pressed={fm.active} disabled={fm.loading} onClick={fm.open}>
+            {fm.loading ? <LoaderCircle size={16} className="spin" /> : <Radio size={17} />}
+            {fm.loading ? '正在开启' : fm.active ? `私人 FM · ${fm.label}` : '私人 FM'}
           </button>
         </div>
       </div>

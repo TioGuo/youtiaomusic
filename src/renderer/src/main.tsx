@@ -24,7 +24,6 @@ import {
 } from './responsive-layout'
 import { DailyPage, Home, useRecommendations } from './recommendations'
 import { ArtistPage, SearchPage } from './search'
-import { PersonalFmPage } from './fm-page'
 import { LibrarySidebar, RecentPage } from './library'
 import { CreatePlaylistDialog, SaveSongButton } from './playlist-dialogs'
 import { PlaylistPage } from './playlist-page'
@@ -235,6 +234,25 @@ function App() {
     })
   }
   const heartbeat = { active: player.heartbeat, loading: player.heartbeatLoading, toggle: toggleHeartbeat }
+  function openPersonalFm() {
+    setSidebarLayout(closeNarrowSidebar)
+    if (player.fmActive) {
+      if (player.status !== 'playing' && player.status !== 'loading') player.toggle()
+      changeLyrics(true)
+      return
+    }
+    if (player.fmLoading) return
+    const channel = player.fmChannel
+    void player.startPersonalFm(channel).then(started => {
+      if (started) {
+        notify(`私人 FM · ${channel.label}`)
+        changeLyrics(true)
+      }
+    }, reason => {
+      notify(errorText(reason))
+    })
+  }
+  const fm = { active: player.fmActive, loading: player.fmLoading, label: player.fmChannel.label, open: openPersonalFm }
 
   const themeStyle = theme ? { '--theme-tone': theme, '--theme-seed': theme } as CSSProperties : undefined
   const sidebarLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏'
@@ -278,7 +296,7 @@ function App() {
     <aside id="app-sidebar" className="sidebar" aria-label="主导航" inert={lyricsOpen} hidden={sidebarCollapsed}>
       <LibrarySidebar key={accountId + ':' + libraryRevision} route={route} go={go} signedIn={!!account}
         openCreate={() => setCreatePlaylistOpen(true)} openLogin={openLogin} sessionError={sessionError}
-        retrySession={() => setSessionAttempt(attempt => attempt + 1)} heartbeat={heartbeat} />
+        retrySession={() => setSessionAttempt(attempt => attempt + 1)} heartbeat={heartbeat} fm={fm} />
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>
@@ -288,12 +306,7 @@ function App() {
           <div className="page-view" data-route={route.kind} key={route.kind === 'playlist' ? 'playlist-' + route.id : navigation.index}>
             {route.kind === 'home' && <Home {...discovery} open={open} retry={retryDiscovery}
               daily={daily} signedIn={!!account} openDaily={() => go({ kind: 'daily' })} openLogin={openLogin}
-              heartbeat={heartbeat}
-              openFm={() => go({ kind: 'fm' }, { fromHome: true })}
-              fmActive={player.fmActive}
-              fmLabel={player.fmChannel.label} />}
-            {route.kind === 'fm' && <PersonalFmPage player={player} signedIn={!!account}
-              openArtist={openArtist} notify={notify} />}
+              heartbeat={heartbeat} fm={fm} />}
             {route.kind === 'daily' && <DailyPage daily={daily} signedIn={!!account} player={player} openLogin={openLogin}
               back={() => moveHistory(-1)} retry={retryDaily} />}
             {route.kind === 'search' && <SearchPage query={route.query} kind={route.type} setKind={setSearchKind}
@@ -321,7 +334,7 @@ function App() {
     </div>
     {lyricsOpen && <>
       <div className="lyrics-backdrop" aria-hidden="true"><Cover url={cover} videoUrl={dynamicCoverUrl} playing={player.status === 'playing'} size={640} eager animated={dynamicCover && player.status === 'playing'} /></div>
-      <LyricsView player={player} close={closeLyrics} openArtist={openArtist} dynamicCover={dynamicCover} dynamicCoverUrl={dynamicCoverUrl} />
+      <LyricsView player={player} close={closeLyrics} openArtist={openArtist} dynamicCover={dynamicCover} dynamicCoverUrl={dynamicCoverUrl} notify={notify} />
     </>}
     <PlayerBar player={player} lyricsOpen={lyricsOpen} toggleLyrics={() => changeLyrics(!requestedLyrics.current)} openArtist={openArtist}
       openDevices={() => setSyncOpen(true)}
@@ -329,6 +342,8 @@ function App() {
       syncOpen={syncOpen}
       dynamicCover={dynamicCover}
       dynamicCoverUrl={dynamicCoverUrl}
+      signedIn={!!account}
+      notify={notify}
       songActions={<>
         <span className="song-action-secondary">
           <button className="icon-button" title="歌曲评论" aria-label="歌曲评论" onClick={() => setCommentTrack(player.selected ?? null)}>

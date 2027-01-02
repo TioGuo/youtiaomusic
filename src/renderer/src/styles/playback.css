@@ -201,8 +201,57 @@
     translate: -50% 0;
   }
   #fm-channel {
+    width: min(304px, calc(100vw - 24px));
+    padding: 10px;
+    border-radius: 18px;
     position-anchor: --fm-channel;
-    inset-inline: clamp(12px, calc(anchor(center) - 85px), calc(100vw - 182px)) auto;
+    inset-inline: clamp(12px, calc(anchor(center) - 152px), calc(100vw - 316px)) auto;
+  }
+  .fm-popover-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 6px 8px;
+  }
+  .fm-popover-header h2 { padding: 0; }
+  .player-options .fm-popover-refresh {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--surface-raised);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .fm-popover-list {
+    display: grid;
+    gap: 4px;
+    max-height: min(340px, 52dvh);
+    overflow-y: auto;
+  }
+  .player-options .fm-popover-option {
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 11px;
+    border: 1px solid transparent;
+  }
+  .player-options .fm-popover-option[aria-pressed="true"] {
+    border-color: color-mix(in srgb, var(--accent) 46%, transparent);
+  }
+  .fm-popover-copy { display: grid; gap: 2px; min-width: 0; }
+  .fm-popover-copy strong { font-size: 13px; font-weight: 650; color: inherit; }
+  .fm-popover-copy small { font-size: 11px; color: var(--muted); line-height: 1.35; }
+  .fm-popover-note {
+    margin: 6px 6px 2px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 11px;
   }
   #download-quality {
     position-anchor: --download-quality;
@@ -433,6 +482,12 @@
     transition: filter 140ms ease;
   }
   .lyrics-badge-btn:hover { filter: brightness(1.12); }
+  .lyrics-badge-btn:disabled { opacity: .6; cursor: default; }
+  .lyrics-badge-ghost {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+    color: var(--text);
+  }
   .lyrics-metadata { display: grid; gap: 4px; }
   .lyrics-metadata p {
     display: flex;

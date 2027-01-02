@@ -10,7 +10,7 @@ import type { WindowAction } from '../../shared/window'
 import { playbackModes } from './player-logic'
 import { lyricInterludeRange, useLyricHighlight, useLyrics } from './lyrics'
 import type { Player } from './player'
-import { clockTime } from './view-helpers'
+import { clockTime, errorText } from './view-helpers'
 import { LikedSongsContext, LikeSongButton } from './song-actions'
 
 export function WindowTitleBar({ account, openAccount, openSync, syncOpen, syncActive, syncPeers, openSettings, settingsOpen, children }: {
@@ -318,7 +318,6 @@ function PlayerOptions<Option extends string>({ id, label, options, value, chang
 
 const playbackIcons = { sequential: ArrowRight, loop: Repeat, repeat: Repeat1, shuffle: Shuffle }
 const playbackOrder = Object.keys(playbackModes) as (keyof typeof playbackModes)[]
-const personalFmOptions = Object.fromEntries(personalFmChannels.map(channel => [channel.id, channel.label])) as Record<string, string>
 
 function HeartbeatIcon() {
   return <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -352,7 +351,7 @@ function NowPlaying({ player, toggleLyrics, openArtist, children, dynamicCover, 
   </div>
 }
 
-export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDevices, activeDeviceName, syncOpen, songActions, dynamicCover, dynamicCoverUrl }: {
+export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDevices, activeDeviceName, syncOpen, songActions, dynamicCover, dynamicCoverUrl, signedIn, notify }: {
   player: Player
   lyricsOpen: boolean
   toggleLyrics: () => void
@@ -363,6 +362,8 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
   songActions: ReactNode
   dynamicCover: boolean
   dynamicCoverUrl: string | null
+  signedIn: boolean
+  notify: (message: string) => void
 }) {
   const [queueOpen, setQueueOpen] = useState(false)
   const playing = player.status === 'playing' || player.status === 'loading'
@@ -374,6 +375,15 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
     : player.heartbeat
       ? '播放方式 · 心动模式（退出后可切换）'
       : '播放方式 · ' + playbackModes[player.mode] + '（点击切换）'
+  function switchFmChannel(channelId: string, refresh = false) {
+    if (player.fmLoading) return
+    const target = findPersonalFmChannel(channelId)
+    void player.switchPersonalFmChannel(target).then(started => {
+      if (started) notify(refresh ? `私人 FM 已换一批 · ${target.label}` : `私人 FM 已切换至「${target.label}」`)
+    }, reason => {
+      notify(errorText(reason))
+    })
+  }
   return (
     <footer className="player" aria-label="播放器">
       {!lyricsOpen
@@ -407,15 +417,31 @@ export function PlayerBar({ player, lyricsOpen, toggleLyrics, openArtist, openDe
             <SkipForward size={18} fill="currentColor" />
           </button>
         </div>
-        <section id="fm-channel" className="player-options" popover="auto" aria-label="私人 FM 模式与场景" role="group">
-          <h2>私人 FM 模式与场景</h2>
-          {personalFmChannels.map(channel => (
-            <button key={channel.id} aria-pressed={channel.id === player.fmChannel.id}
+        <section id="fm-channel" className="player-options fm-channel-popover" popover="auto" aria-label="私人 FM 模式与场景" role="group">
+          <div className="fm-popover-header">
+            <h2>私人 FM 模式与场景</h2>
+            <button type="button" className="fm-popover-refresh" disabled={player.fmLoading}
               popoverTarget="fm-channel" popoverTargetAction="hide"
-              onClick={() => { void player.switchPersonalFmChannel(findPersonalFmChannel(channel.id)) }}>
-              {personalFmOptions[channel.id]}{channel.id === player.fmChannel.id && <Check size={15} aria-hidden="true" />}
+              onClick={() => switchFmChannel(player.fmChannel.id, true)}>
+              <RefreshCw size={13} className={player.fmLoading ? 'spin' : undefined} aria-hidden="true" /> 换一批
             </button>
-          ))}
+          </div>
+          <div className="fm-popover-list">
+            {personalFmChannels.map(channel => (
+              <button key={channel.id} type="button" className="fm-popover-option"
+                aria-pressed={channel.id === player.fmChannel.id}
+                disabled={player.fmLoading}
+                popoverTarget="fm-channel" popoverTargetAction="hide"
+                onClick={() => switchFmChannel(channel.id)}>
+                <span className="fm-popover-copy">
+                  <strong>{channel.label}</strong>
+                  <small>{channel.description}</small>
+                </span>
+                {channel.id === player.fmChannel.id && <Check size={15} aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+          {!signedIn && <p className="fm-popover-note">登录后可同步个人口味与不喜欢反馈</p>}
         </section>
         <div className="progress">
           <span>{clockTime(player.position)}</span>
@@ -604,12 +630,13 @@ function Lyrics({ player, lyrics, translation, romanization }: {
   </div>
 }
 
-export function LyricsView({ player, close, openArtist, dynamicCover, dynamicCoverUrl }: {
+export function LyricsView({ player, close, openArtist, dynamicCover, dynamicCoverUrl, notify }: {
   player: Player
   close: () => void
   openArtist: (artist: ArtistCredit) => void
   dynamicCover: boolean
   dynamicCoverUrl: string | null
+  notify: (message: string) => void
 }) {
   const openAlbum = useContext(AlbumNavigationContext)
   const track = player.selected
@@ -629,10 +656,23 @@ export function LyricsView({ player, close, openArtist, dynamicCover, dynamicCov
           {(player.actualQuality || player.trial || player.heartbeat || player.fmActive) && <div className="lyrics-badges">
             {player.actualQuality && <span><AudioLines size={13} aria-hidden="true" />{audioQualities[player.actualQuality]}</span>}
             {player.heartbeat && <span className="lyrics-badge-accent">心动模式</span>}
-            {player.fmActive && <button type="button" className="lyrics-badge-btn" popoverTarget="fm-channel"
-              title="点击切换私人 FM 模式与场景">
-              <Radio size={12} aria-hidden="true" />私人 FM · {player.fmChannel.label} ▾
-            </button>}
+            {player.fmActive && <>
+              <button type="button" className="lyrics-badge-btn" popoverTarget="fm-channel"
+                title="点击切换私人 FM 模式与场景">
+                <Radio size={12} aria-hidden="true" />私人 FM · {player.fmChannel.label} ▾
+              </button>
+              <button type="button" className="lyrics-badge-btn lyrics-badge-ghost" disabled={player.fmLoading}
+                title="换一批私人 FM 推荐"
+                onClick={() => {
+                  if (player.fmLoading) return
+                  const target = player.fmChannel
+                  void player.switchPersonalFmChannel(target).then(started => {
+                    if (started) notify(`私人 FM 已换一批 · ${target.label}`)
+                  }, reason => notify(errorText(reason)))
+                }}>
+                <RefreshCw size={12} className={player.fmLoading ? 'spin' : undefined} aria-hidden="true" />换一批
+              </button>
+            </>}
             {player.trial && <span>试听</span>}
           </div>}
           <div className="lyrics-metadata">
