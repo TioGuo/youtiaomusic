@@ -101,7 +101,7 @@
     .spin { animation: none; }
     .application { transition-property: --theme-tone, --theme-seed; }
     *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; }
-    *:not(.application, .lyric-lines button > span, .queue-popover, .player-options), *::before, *::after { transition: none !important; }
+    *:not(.application, .lyric-lines button > span, .queue-popover, .player-options, .cover-video-stage), *::before, *::after { transition: none !important; }
     /* 保留用户指定的方向，减少过渡位移和时间。 */
     :root { --route-distance: 10px; --route-duration: 180ms; }
     .song-notice:not([hidden]) { animation-duration: 160ms !important; }

@@ -25,12 +25,12 @@ test('dynamic cover reverts to static artwork when paused', () => {
   assert.equal(activeDynamicCover(null, true), null)
 })
 
-test('dynamic cover loop crossfade window and smoothstep curve stay bounded', () => {
+test('dynamic cover loop crossfade window and cosine curve stay bounded', () => {
   assert.equal(loopCrossfadeWindow(1.2), 0)
   assert.equal(loopCrossfadeWindow(Number.NaN), 0)
-  assert.equal(loopCrossfadeWindow(2.0), 0.45)
-  assert.equal(loopCrossfadeWindow(8.0), 0.95)
-  assert.equal(crossfadeAlpha(1.2, 0.9), 0)
-  assert.equal(crossfadeAlpha(0.45, 0.9), 0.5)
-  assert.equal(crossfadeAlpha(0, 0.9), 1)
+  assert.equal(loopCrossfadeWindow(2.0), 0.6)
+  assert.equal(loopCrossfadeWindow(8.0), 1.5)
+  assert.equal(crossfadeAlpha(1.6, 1.5), 0)
+  assert.equal(Math.round(crossfadeAlpha(0.75, 1.5) * 1000) / 1000, 0.5)
+  assert.equal(crossfadeAlpha(0, 1.5), 1)
 })
