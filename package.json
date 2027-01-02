@@ -83,7 +83,11 @@
       "package.json"
     ],
     "extraResources": [
-      "LICENSE"
+      "LICENSE",
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      }
     ],
     "mac": {
       "target": "dmg",

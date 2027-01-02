@@ -67,15 +67,23 @@ function showMainWindow() {
   }
 }
 
+function appIconPath(): string | undefined {
+  const candidates = app.isPackaged
+    ? [join(process.resourcesPath, 'icon.ico'), join(__dirname, '../../build/icon.ico')]
+    : [join(__dirname, '../../build/icon.ico'), join(process.resourcesPath, 'icon.ico')]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return undefined
+}
+
 async function ensureTray() {
   if (tray) return
   try {
-    const devIcon = join(__dirname, '../../build/icon.ico')
-    let icon = !app.isPackaged && existsSync(devIcon)
-      ? nativeImage.createFromPath(devIcon)
-      : await app.getFileIcon(process.execPath, { size: 'small' })
-    if (icon.isEmpty() && existsSync(devIcon)) {
-      icon = nativeImage.createFromPath(devIcon)
+    const iconPath = appIconPath()
+    let icon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty()
+    if (icon.isEmpty()) {
+      icon = await app.getFileIcon(process.execPath, { size: 'small' })
     }
     const created = new Tray(icon)
     created.setToolTip('油条音乐')
@@ -771,8 +779,10 @@ function registerWindowControls(): void {
 }
 
 function openWindow() {
+  const icon = appIconPath()
   const window = new BrowserWindow({
     title: '油条音乐',
+    icon,
     frame: false,
     width: 1440,
     height: 920,
@@ -800,6 +810,10 @@ function openWindow() {
   window.webContents.on('will-navigate', event => event.preventDefault())
   if (developmentUrl) void window.loadURL(developmentUrl)
   else void window.loadFile(rendererFile)
+}
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.youtiaomusic.app')
 }
 
 if (!app.requestSingleInstanceLock()) {
