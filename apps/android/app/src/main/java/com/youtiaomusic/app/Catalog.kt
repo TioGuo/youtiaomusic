@@ -202,7 +202,7 @@ object Catalog {
     val parsed = runCatching { URL(raw) }.getOrNull() ?: return null
     val host = parsed.host?.lowercase() ?: return null
     if (parsed.protocol !in listOf("http", "https") || parsed.userInfo != null || parsed.port != -1) return null
-    if (listOf("music.126.net", "music.163.com").none { host == it || host.endsWith(".$it") }) return null
+    if (!(host == "music.126.net" || host.endsWith(".126.net") || host == "music.163.com" || host.endsWith(".163.com"))) return null
     val secure = raw.replaceFirst(Regex("^http:", RegexOption.IGNORE_CASE), "https:")
     if (size > 0 && (host == "music.126.net" || host.endsWith(".music.126.net"))) {
       val base = secure.substringBefore("?")
@@ -445,6 +445,30 @@ object Catalog {
     val json = fetchApi("v3/discovery/recommend/songs?timestamp=${System.currentTimeMillis()}")
     val arr = json.optJSONObject("data")?.optJSONArray("dailySongs") ?: json.optJSONArray("recommend") ?: return emptyList()
     return (0 until arr.length()).mapNotNull { parseSong(arr.getJSONObject(it)) }
+  }
+
+  suspend fun dynamicCover(songId: String): String? {
+    val id = songId.toLongOrNull()?.takeIf { it > 0L } ?: return null
+    if (sessionCookie.isEmpty()) return null
+    return runCatching {
+      val json = fetchApi("song/dynamic/cover?songId=$id&timestamp=${System.currentTimeMillis()}")
+      fun find(value: Any?): String? {
+        when (value) {
+          is JSONObject -> {
+            listOf("url", "videoUrl", "dynamicCoverUrl", "mp4", "video").forEach { key ->
+              val candidate = value.optString(key).takeIf { it.isNotBlank() }
+              media(candidate)?.let { return it }
+            }
+            val keys = value.keys()
+            while (keys.hasNext()) find(value.opt(keys.next()))?.let { return it }
+          }
+          is org.json.JSONArray -> for (index in 0 until value.length()) find(value.opt(index))?.let { return it }
+          is String -> media(value)?.let { return it }
+        }
+        return null
+      }
+      find(json)
+    }.getOrNull()
   }
 
   suspend fun fetchUserPlaylists(uid: Long): List<PlaylistSummary> {

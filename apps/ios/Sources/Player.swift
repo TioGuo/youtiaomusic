@@ -59,6 +59,7 @@ final class Player: ObservableObject {
   @Published var queue: [Song] = []
   @Published var currentIndex = -1
   @Published var selected: Song?
+  @Published var dynamicCoverURLs: [Int64: URL] = [:]
   @Published var playing = false
   @Published var elapsed = 0.0
   @Published var duration = 1.0
@@ -70,6 +71,18 @@ final class Player: ObservableObject {
   @Published var downloadQuality: AudioQuality = .lossless
   @Published var downloadingIds: Set<Int64> = []
   @Published var banner = ""
+
+  private var dynamicCoverResolved: Set<Int64> = []
+
+  func loadDynamicCover(_ song: Song) {
+    guard !Catalog.getSessionCookie().isEmpty else { return }
+    guard !dynamicCoverResolved.contains(song.id) else { return }
+    dynamicCoverResolved.insert(song.id)
+    Task { [weak self] in
+      guard let url = await Catalog.dynamicCover(id: song.id) else { return }
+      self?.dynamicCoverURLs[song.id] = url
+    }
+  }
 
   // Lyrics & Theme
   @Published var expanded = false

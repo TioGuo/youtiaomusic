@@ -288,13 +288,39 @@ enum Catalog {
     guard let raw, !raw.isEmpty, var parts = URLComponents(string: raw),
           let host = parts.host?.lowercased(), parts.user == nil, parts.password == nil, parts.port == nil,
           parts.scheme == "https" || parts.scheme == "http",
-          ["music.126.net", "music.163.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) })
+          (host == "music.126.net" || host.hasSuffix(".126.net") || host == "music.163.com" || host.hasSuffix(".163.com"))
     else { return nil }
     parts.scheme = "https"
     if size > 0 && (host == "music.126.net" || host.hasSuffix(".music.126.net")) {
       parts.queryItems = [URLQueryItem(name: "param", value: "\(size)y\(size)")]
     }
     return parts.url
+  }
+
+  static func dynamicCover(id: Int64) async -> URL? {
+    guard id > 0, !getSessionCookie().isEmpty else { return nil }
+    guard let (json, _) = try? await fetchJSON("song/dynamic/cover", [
+      "songId": "\(id)",
+      "timestamp": "\(Int(Date().timeIntervalSince1970 * 1000))"
+    ]) else { return nil }
+    func find(_ value: Any) -> URL? {
+      if let object = value as? [String: Any] {
+        for key in ["url", "videoUrl", "dynamicCoverUrl", "mp4", "video"] {
+          if let candidate = object[key] as? String, let url = media(candidate) { return url }
+        }
+        for nested in object.values {
+          if let url = find(nested) { return url }
+        }
+      } else if let array = value as? [Any] {
+        for nested in array {
+          if let url = find(nested) { return url }
+        }
+      } else if let candidate = value as? String {
+        return media(candidate)
+      }
+      return nil
+    }
+    return find(json)
   }
 
   static func formatTime(_ seconds: Double) -> String {

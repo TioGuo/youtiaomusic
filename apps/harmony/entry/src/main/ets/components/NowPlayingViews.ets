@@ -277,6 +277,7 @@ export struct NowPlayingStageView {
   @Prop isSplitPane: boolean = false
   @Prop isLandscapePhone: boolean = false
   @Prop song: Song | null = null
+  @Prop @Watch('onDynamicCoverChanged') dynamicCoverUrl: string = ''
   @Prop playing: boolean = false
   @Prop playTrigger: number = -1
   @Prop heartTrigger: number = -1
@@ -331,6 +332,8 @@ export struct NowPlayingStageView {
   @Prop blurMode: ThemeColorMode = ThemeColorMode.DARK
   @Prop colors: ThemeColors = DARK_THEME_COLORS
   @State private coverBoxSize: number = 240
+  @State private dynamicCoverFailedUrl: string = ''
+  private dynamicCoverController: VideoController = new VideoController()
   lyricScroller: ListScroller = new ListScroller()
   playerPageSwiper: SwiperController = new SwiperController()
   queueDataSource: SongListDataSource = new SongListDataSource()
@@ -391,6 +394,11 @@ export struct NowPlayingStageView {
       }
     }
     return out
+  }
+
+  private onDynamicCoverChanged(): void {
+    this.dynamicCoverFailedUrl = ''
+    if (this.dynamicCoverUrl.length > 0) this.dynamicCoverController.start()
   }
 
   private openArtistCredit(artist: Artist, collapseInLandscape: boolean): void {
@@ -996,16 +1004,32 @@ export struct NowPlayingStageView {
             Swiper(this.playerPageSwiper) {
               Column({ space: 10 }) {
                 Column() {
-                  Image(mediaUrl(this.song.al.picUrl, 640))
-                    .width(this.coverBoxSize)
-                    .height(this.coverBoxSize)
-                    .borderRadius(Math.min(24, Math.max(12, Math.round(this.coverBoxSize * 0.1))))
-                    .objectFit(ImageFit.Cover)
-                    .backgroundColor(this.colors.surfaceSolid)
-                    .scale({ x: this.playing ? 1 : 0.91, y: this.playing ? 1 : 0.91 })
-                    .animation({ curve: curves.interpolatingSpring(0, 1, 180, 22) })
-                    .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: 14 })
-                    .onClick(() => { this.onSetLyricsMode(true) })
+                  Stack() {
+                    Image(mediaUrl(this.song.al.picUrl, 640))
+                      .width(this.coverBoxSize)
+                      .height(this.coverBoxSize)
+                      .borderRadius(Math.min(24, Math.max(12, Math.round(this.coverBoxSize * 0.1))))
+                      .objectFit(ImageFit.Cover)
+                      .backgroundColor(this.colors.surfaceSolid)
+                    if (this.dynamicCoverUrl.length > 0 && this.dynamicCoverFailedUrl !== this.dynamicCoverUrl) {
+                      Video({ src: this.dynamicCoverUrl, controller: this.dynamicCoverController })
+                        .width(this.coverBoxSize)
+                        .height(this.coverBoxSize)
+                        .borderRadius(Math.min(24, Math.max(12, Math.round(this.coverBoxSize * 0.1))))
+                        .objectFit(ImageFit.Cover)
+                        .muted(true)
+                        .autoPlay(true)
+                        .loop(true)
+                        .controls(false)
+                        .onError(() => { this.dynamicCoverFailedUrl = this.dynamicCoverUrl })
+                    }
+                  }
+                  .width(this.coverBoxSize)
+                  .height(this.coverBoxSize)
+                  .scale({ x: this.playing ? 1 : 0.91, y: this.playing ? 1 : 0.91 })
+                  .animation({ curve: curves.interpolatingSpring(0, 1, 180, 22) })
+                  .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: 14 })
+                  .onClick(() => { this.onSetLyricsMode(true) })
                 }
                 .layoutWeight(1)
                 .width('100%')

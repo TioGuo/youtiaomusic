@@ -1,5 +1,80 @@
 import SwiftUI
+import AVFoundation
 import UIKit
+
+private final class DynamicCoverPlayerView: UIView {
+  private let player = AVPlayer()
+  private let playerLayer = AVPlayerLayer()
+  private var endObserver: NSObjectProtocol?
+  private var failureObserver: NSObjectProtocol?
+  private let onFailure: () -> Void
+
+  init(url: URL, onFailure: @escaping () -> Void) {
+    self.onFailure = onFailure
+    super.init(frame: .zero)
+    player.isMuted = true
+    playerLayer.player = player
+    playerLayer.videoGravity = .resizeAspectFill
+    layer.addSublayer(playerLayer)
+    endObserver = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemDidPlayToEndTime,
+      object: nil,
+      queue: .main
+    ) { [weak self] notification in
+      guard let self, notification.object as? AVPlayerItem === self.player.currentItem else { return }
+      self.player.seek(to: .zero)
+      self.player.play()
+    }
+    failureObserver = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemFailedToPlayToEndTime,
+      object: nil,
+      queue: .main
+    ) { [weak self] notification in
+      guard let self, notification.object as? AVPlayerItem === self.player.currentItem else { return }
+      self.onFailure()
+    }
+    setURL(url)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    playerLayer.frame = bounds
+  }
+
+  func setURL(_ url: URL) {
+    if (player.currentItem?.asset as? AVURLAsset)?.url == url { return }
+    player.replaceCurrentItem(with: AVPlayerItem(url: url))
+    player.play()
+  }
+
+  func stop() {
+    player.pause()
+    player.replaceCurrentItem(with: nil)
+    if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+    if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
+  }
+
+  deinit { stop() }
+}
+
+private struct DynamicCoverVideo: UIViewRepresentable {
+  let url: URL
+  let onFailure: () -> Void
+
+  func makeUIView(context: Context) -> DynamicCoverPlayerView {
+    DynamicCoverPlayerView(url: url, onFailure: onFailure)
+  }
+
+  func updateUIView(_ view: DynamicCoverPlayerView, context: Context) {
+    view.setURL(url)
+  }
+
+  static func dismantleUIView(_ view: DynamicCoverPlayerView, coordinator: ()) {
+    view.stop()
+  }
+}
 
 struct NowPlayingStage: View {
   @Environment(\.colorScheme) private var colorScheme
@@ -9,6 +84,7 @@ struct NowPlayingStage: View {
   @State private var dragValue = 0.0
   @State private var artistPickerOpen = false
   @State private var commentSong: Song?
+  @State private var dynamicCoverFailed = false
 
   private var commentButton: some View {
     Button { commentSong = model.selected } label: {
@@ -452,11 +528,22 @@ struct NowPlayingStage: View {
         TabView(selection: $model.lyricsMode) {
           VStack(spacing: 14) {
             Spacer()
-            CoverImage(url: song.largeCover, size: isSplitPane ? 240 : 290, radius: 24)
+            ZStack {
+              CoverImage(url: song.largeCover, size: isSplitPane ? 240 : 290, radius: 24)
+              if let url = model.dynamicCoverURLs[song.id], !dynamicCoverFailed {
+                DynamicCoverVideo(url: url) { dynamicCoverFailed = true }
+                  .frame(width: isSplitPane ? 240 : 290, height: isSplitPane ? 240 : 290)
+                  .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+              }
+            }
               .scaleEffect(model.playing ? 1.0 : 0.91)
               .animation(.spring(response: 0.45, dampingFraction: 0.72), value: model.playing)
               .shadow(color: .black.opacity(0.5), radius: 28, y: 14)
               .onTapGesture { withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { model.lyricsMode = true } }
+              .task(id: "\(song.id)-\(model.account?.id ?? 0)") {
+                dynamicCoverFailed = false
+                model.loadDynamicCover(song)
+              }
             Spacer()
 
             HStack(spacing: 8) {

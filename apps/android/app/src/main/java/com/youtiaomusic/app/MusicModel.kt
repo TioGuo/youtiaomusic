@@ -85,6 +85,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var queue by mutableStateOf<List<Song>>(emptyList())
   var currentIndex by mutableIntStateOf(-1)
   var currentSong by mutableStateOf<Song?>(null)
+  var dynamicCoverUrls by mutableStateOf<Map<String, String>>(emptyMap())
   var playing by mutableStateOf(false)
   var elapsedMs by mutableLongStateOf(0L)
   var durationMs by mutableLongStateOf(1L)
@@ -96,6 +97,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), Player.Listener {
   var downloadQuality by mutableStateOf(AudioQuality.LOSSLESS)
   var downloadingIds by mutableStateOf<Set<String>>(emptySet())
   var banner by mutableStateOf("")
+
+  fun loadDynamicCover(song: Song) {
+    if (song.id in dynamicCoverUrls) return
+    viewModelScope.launch {
+      val url = Catalog.dynamicCover(song.id)
+      if (!url.isNullOrBlank()) dynamicCoverUrls = dynamicCoverUrls + (song.id to url)
+    }
+  }
+
+  fun dynamicCoverUrl(song: Song): String? = dynamicCoverUrls[song.id]?.takeIf { it.isNotBlank() }
 
   // Lyrics & Theme
   var expanded by mutableStateOf(false)

@@ -114,6 +114,17 @@ export interface Song {
   explicit?: boolean
 }
 
+interface DynamicCoverNode {
+  url?: string
+  videoUrl?: string
+  dynamicCoverUrl?: string
+  mp4?: string
+  video?: string
+  data?: DynamicCoverNode
+  result?: DynamicCoverNode
+  cover?: DynamicCoverNode
+}
+
 export interface PlaylistSummary {
   id: number
   name: string
@@ -655,8 +666,8 @@ async function requestApi(path: string, cookieOverride?: string): Promise<string
 
 export function mediaUrl(raw: string, size: number = 0): string {
   if (!raw) return ''
-  if (!/^https?:\/\/([a-z0-9-]+\.)*music\.126\.net\//i.test(raw) &&
-    !/^https?:\/\/([a-z0-9-]+\.)*music\.163\.com\//i.test(raw)) {
+  if (!/^https?:\/\/([a-z0-9-]+\.)+126\.net\//i.test(raw) &&
+    !/^https?:\/\/([a-z0-9-]+\.)+163\.com\//i.test(raw)) {
     return ''
   }
   const secure = raw.replace(/^http:/i, 'https:')
@@ -665,6 +676,25 @@ export function mediaUrl(raw: string, size: number = 0): string {
     return `${base}?param=${size}y${size}`
   }
   return secure
+}
+
+export async function fetchDynamicCover(id: number): Promise<string> {
+  if (id <= 0 || !getSessionCookie()) return ''
+  try {
+    const body = JSON.parse(await requestApi(`song/dynamic/cover?songId=${id}&timestamp=${Date.now()}`)) as DynamicCoverNode
+    const nodeUrl = (node: DynamicCoverNode | undefined): string => {
+      if (!node) return ''
+      const candidates = [node.url, node.videoUrl, node.dynamicCoverUrl, node.mp4, node.video]
+      for (let i = 0; i < candidates.length; i++) {
+        const safe = mediaUrl(candidates[i] ?? '')
+        if (safe) return safe
+      }
+      return nodeUrl(node.data) || nodeUrl(node.result) || nodeUrl(node.cover)
+    }
+    return nodeUrl(body)
+  } catch {
+    return ''
+  }
 }
 
 export function artistText(song: Song): string {

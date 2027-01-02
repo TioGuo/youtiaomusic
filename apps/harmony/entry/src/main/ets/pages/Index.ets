@@ -57,6 +57,7 @@ import {
   fetchArtistDetail,
   fetchArtistSongs,
   fetchDailyRecommendations,
+  fetchDynamicCover,
   fetchHeartbeatTracks,
   fetchLikedIds,
   fetchLyrics,
@@ -92,6 +93,7 @@ import {
   sendSmsCaptcha,
   setCloudLiked,
   setSessionCookie,
+  getSessionCookie,
   Song,
   trashPersonalFmSong
 } from '../Catalog'
@@ -221,7 +223,9 @@ struct Index {
   // Playback state
   @State private queue: Song[] = []
   @State private currentIndex: number = -1
-  @State private song: Song | null = null
+  @State @Watch('onSongChanged') private song: Song | null = null
+  @State private dynamicCoverById: Map<number, string> = new Map()
+  @State private dynamicCoverResolved: number[] = []
   @State private playing: boolean = false
   @State private playTrigger: number = -1
   @State private heartTrigger: number = -1
@@ -795,6 +799,20 @@ struct Index {
     this.syncAccountTag = tag
     this.syncHost.setAccountTag(tag)
     this.syncHost.sendBeaconNow()
+    if (this.account && this.song && this.dynamicCoverResolved.indexOf(this.song.id) < 0) this.onSongChanged()
+  }
+
+  private onSongChanged(): void {
+    const current = this.song
+    if (!current || !getSessionCookie() || this.dynamicCoverResolved.indexOf(current.id) >= 0) return
+    this.dynamicCoverResolved = this.dynamicCoverResolved.concat([current.id])
+    const id = current.id
+    fetchDynamicCover(id).then((url: string) => {
+      if (!url || this.song?.id !== id) return
+      const next = new Map(this.dynamicCoverById)
+      next.set(id, url)
+      this.dynamicCoverById = next
+    }).catch(() => {})
   }
 
   private async restoreAccount(): Promise<void> {
@@ -4124,6 +4142,7 @@ struct Index {
       isSplitPane: isSplitPane,
       isLandscapePhone: this.isLandscapePhone,
       song: this.song,
+      dynamicCoverUrl: this.song === null ? '' : (this.dynamicCoverById.get(this.song.id) ?? ''),
       playing: this.playing,
       playTrigger: this.playTrigger,
       heartTrigger: this.heartTrigger,

@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.VideoView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -93,6 +94,42 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.*
+
+@Composable
+internal fun DynamicCoverVideo(
+  url: String?,
+  modifier: Modifier = Modifier,
+  fallback: @Composable () -> Unit
+) {
+  var failed by remember(url) { mutableStateOf(false) }
+  Box(modifier) {
+    fallback()
+    if (!url.isNullOrBlank() && !failed) {
+      AndroidView(
+        factory = { context ->
+          VideoView(context).apply {
+            setOnPreparedListener { player ->
+              player.isLooping = true
+              player.setVolume(0f, 0f)
+              start()
+            }
+            setOnErrorListener { _, _, _ ->
+              failed = true
+              true
+            }
+          }
+        },
+        update = { view ->
+          if (view.tag != url) {
+            view.tag = url
+            view.setVideoURI(Uri.parse(url))
+          }
+        },
+        modifier = Modifier.fillMaxSize()
+      )
+    }
+  }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -547,6 +584,9 @@ internal fun NowPlayingStage(
   isLandscapePhone: Boolean = false
 ) {
   val song = model.currentSong
+  LaunchedEffect(song?.id, model.account?.id) {
+    song?.let { model.loadDynamicCover(it) }
+  }
   var showArtistPicker by remember { mutableStateOf(false) }
   val handleArtistTap: () -> Unit = {
     val list = song?.resolvedArtists().orEmpty()
@@ -664,17 +704,17 @@ internal fun NowPlayingStage(
               BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val maxCap = if (isSplitPane) 250.dp else 290.dp
                 val coverSize = minOf(maxWidth - 32.dp, maxHeight - 12.dp, maxCap).coerceAtLeast(96.dp)
-                AsyncImage(
-                  song.cover,
-                  null,
+                DynamicCoverVideo(
+                  model.dynamicCoverUrl(song),
                   Modifier
                     .size(coverSize)
                     .scale(coverScale)
                     .clip(RoundedCornerShape(24.dp))
                     .background(appColors().surfaceSolid)
-                    .clickable { model.lyricsMode = true },
-                  contentScale = ContentScale.Crop
-                )
+                    .clickable { model.lyricsMode = true }
+                ) {
+                  AsyncImage(song.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
               }
               Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
