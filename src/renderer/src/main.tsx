@@ -30,7 +30,7 @@ import { CreatePlaylistDialog, SaveSongButton } from './playlist-dialogs'
 import { PlaylistPage } from './playlist-page'
 import { useCoverTheme } from './cover-theme'
 import { useDynamicCover } from './dynamic-cover'
-import { readDynamicCover, saveDynamicCover } from './player-prefs'
+import { readDynamicCover, readSponsorEnabled, saveDynamicCover, saveSponsorEnabled } from './player-prefs'
 import './styles.css'
 
 function App() {
@@ -73,9 +73,15 @@ function App() {
   const [syncOpen, setSyncOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [sponsorOpen, setSponsorOpen] = useState(false)
+  const [sponsorEnabled, setSponsorEnabledState] = useState(readSponsorEnabled)
   const openSponsor = useCallback(() => {
     setSidebarLayout(closeNarrowSidebar)
     setSponsorOpen(true)
+  }, [])
+  const setSponsorEnabled = useCallback((enabled: boolean) => {
+    setSponsorEnabledState(enabled)
+    saveSponsorEnabled(enabled)
+    if (!enabled) setSponsorOpen(false)
   }, [])
   const [dynamicCover, setDynamicCoverState] = useState(readDynamicCover)
   const dynamicCoverUrl = useDynamicCover(player.selected?.id, dynamicCover, accountId)
@@ -303,7 +309,7 @@ function App() {
       <LibrarySidebar key={accountId + ':' + libraryRevision} route={route} go={go} signedIn={!!account}
         openCreate={() => setCreatePlaylistOpen(true)} openLogin={openLogin} sessionError={sessionError}
         retrySession={() => setSessionAttempt(attempt => attempt + 1)} heartbeat={heartbeat} fm={fm}
-        openSponsor={openSponsor} />
+        openSponsor={openSponsor} sponsorEnabled={sponsorEnabled} />
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>
@@ -392,7 +398,8 @@ function App() {
       theme={colorScheme.preference} setTheme={colorScheme.setPreference}
       notify={notify} close={() => setSettingsOpen(false)} dynamicCover={dynamicCover} setDynamicCover={setDynamicCover}
       updateInfo={updateInfo} checkingUpdate={checkingUpdate} checkForUpdates={() => void checkForUpdates(true)}
-      openUpdate={url => void window.music.openRelease(url).catch(reason => notify(errorText(reason)))} />}
+      openUpdate={url => void window.music.openRelease(url).catch(reason => notify(errorText(reason)))}
+      sponsorEnabled={sponsorEnabled} setSponsorEnabled={setSponsorEnabled} />}
     {sponsorOpen && <SponsorDialog close={() => setSponsorOpen(false)} />}
     {updateInfo && <div className="update-banner" role="status">
       <span>发现新版本 <strong>v{updateInfo.latestVersion}</strong></span>

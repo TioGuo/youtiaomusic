@@ -47,7 +47,7 @@ export interface PersonalFmControl {
   open: () => void
 }
 
-export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, sessionError, retrySession, heartbeat, fm, openSponsor }: {
+export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, sessionError, retrySession, heartbeat, fm, openSponsor, sponsorEnabled }: {
   route: Route
   go: ReturnType<typeof useNavigation>['go']
   signedIn: boolean
@@ -58,6 +58,7 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
   heartbeat: HeartbeatControl
   fm: PersonalFmControl
   openSponsor: () => void
+  sponsorEnabled: boolean
 }) {
   const shortcuts = <>
     <button className={route.kind === 'recent' ? 'active' : ''}
@@ -89,8 +90,9 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
       openCreate={openCreate}
       heartbeat={heartbeat}
       shortcut={shortcuts}
-      openSponsor={openSponsor} />
-      : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{shortcuts}<SponsorButton onClick={openSponsor} /></nav>
+      openSponsor={openSponsor}
+      sponsorEnabled={sponsorEnabled} />
+      : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{shortcuts}{sponsorEnabled && <SponsorButton onClick={openSponsor} />}</nav>
       <section className="sidebar-library" aria-labelledby="sidebar-library-title">
         <h2 id="sidebar-library-title">个人歌单</h2>
         {sessionError ? <div className="sidebar-note" role="alert">
@@ -107,13 +109,14 @@ function SponsorButton({ onClick }: { onClick: () => void }) {
   </button>
 }
 
-function SidebarPlaylists({ activeId, open, openCreate, heartbeat, shortcut, openSponsor }: {
+function SidebarPlaylists({ activeId, open, openCreate, heartbeat, shortcut, openSponsor, sponsorEnabled }: {
   activeId: string | undefined
   open: (playlist: Playlist) => void
   openCreate: () => void
   heartbeat: HeartbeatControl
   shortcut: React.ReactNode
   openSponsor: () => void
+  sponsorEnabled: boolean
 }) {
   const { pages, loading, error, hasMore, retry, more } = usePages(window.music.library)
   const items = pages.flatMap(page => page.items)
@@ -138,7 +141,7 @@ function SidebarPlaylists({ activeId, open, openCreate, heartbeat, shortcut, ope
         </button>
       </div>}
       {shortcut}
-      <SponsorButton onClick={openSponsor} />
+      {sponsorEnabled && <SponsorButton onClick={openSponsor} />}
     </nav>
     <section className="sidebar-library" aria-labelledby="sidebar-library-title">
       <div className="sidebar-heading">

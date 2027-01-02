@@ -92,6 +92,14 @@ export function saveDynamicCover(enabled: boolean) {
   try { localStorage.setItem('youtiao-dynamic-cover', String(enabled)) } catch { /* Session only. */ }
 }
 
+export function readSponsorEnabled(): boolean {
+  try { return localStorage.getItem('youtiao-sponsor-enabled') !== 'false' } catch { return true }
+}
+
+export function saveSponsorEnabled(enabled: boolean) {
+  try { localStorage.setItem('youtiao-sponsor-enabled', String(enabled)) } catch { /* Session only. */ }
+}
+
 export function readScrobbleEnabled(): boolean {
   try { return localStorage.getItem('youtiao-scrobble-enabled') === 'true' } catch { return false }
 }

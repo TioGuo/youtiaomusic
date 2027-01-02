@@ -117,7 +117,7 @@ function QualitySegment({ label, value, onChange }: {
   )
 }
 
-export function SettingsDialog({ player, downloads, theme, setTheme, notify, close, dynamicCover, setDynamicCover, updateInfo, checkingUpdate, checkForUpdates, openUpdate }: {
+export function SettingsDialog({ player, downloads, theme, setTheme, notify, close, dynamicCover, setDynamicCover, sponsorEnabled, setSponsorEnabled, updateInfo, checkingUpdate, checkForUpdates, openUpdate }: {
   player: Player
   downloads: ReturnType<typeof useDownloads>
   theme: ThemePreference
@@ -126,6 +126,8 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
   close: () => void
   dynamicCover: boolean
   setDynamicCover: (enabled: boolean) => void
+  sponsorEnabled: boolean
+  setSponsorEnabled: (enabled: boolean) => void
   updateInfo: UpdateInfo | null
   checkingUpdate: boolean
   checkForUpdates: () => void
@@ -181,6 +183,17 @@ export function SettingsDialog({ player, downloads, theme, setTheme, notify, clo
             </div>
             <button type="button" role="switch" className={'settings-switch' + (dynamicCover ? ' is-on' : '')}
               aria-label="动态封面" aria-checked={dynamicCover} onClick={() => setDynamicCover(!dynamicCover)}>
+              <span />
+            </button>
+          </div>
+          <div className="settings-row">
+            <div className="settings-copy">
+              <strong>显示求赞助入口</strong>
+              <span>在侧栏显示项目赞助入口，关闭后只会隐藏入口，不影响播放</span>
+            </div>
+            <button type="button" role="switch" className={'settings-switch' + (sponsorEnabled ? ' is-on' : '')}
+              aria-label="显示求赞助入口" aria-checked={sponsorEnabled}
+              onClick={() => setSponsorEnabled(!sponsorEnabled)}>
               <span />
             </button>
           </div>
