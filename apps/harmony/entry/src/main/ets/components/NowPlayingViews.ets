@@ -445,7 +445,7 @@ export struct NowPlayingStageView {
         if (!this.playing) {
           this.dynamicCoverController.pause()
         }
-      }, 380)
+      }, 740)
     }
   }
 
@@ -1074,7 +1074,7 @@ export struct NowPlayingStageView {
                             .loop(true)
                             .controls(false)
                             .opacity(this.playing && this.dynamicCoverReadyUrl === videoSrc ? 1 : 0)
-                            .animation({ duration: 360, curve: Curve.EaseInOut })
+                            .animation({ duration: 700, curve: Curve.EaseInOut })
                             .onPrepared(() => {
                               this.dynamicCoverPreparedUrl = videoSrc
                               if (this.playing) {

@@ -310,12 +310,12 @@
     inset: -1px;
     opacity: 0;
     will-change: opacity;
-    transition: opacity 650ms cubic-bezier(.22, 1, .36, 1);
+    transition: opacity 1100ms cubic-bezier(.22, 1, .36, 1);
     pointer-events: none;
   }
   .cover-video-stage.is-visible {
     opacity: 1;
-    transition: opacity 650ms cubic-bezier(.22, 1, .36, 1);
+    transition: opacity 1100ms cubic-bezier(.22, 1, .36, 1);
   }
   .cover-video-stage video {
     position: absolute;

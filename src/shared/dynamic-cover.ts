@@ -23,7 +23,7 @@ export function activeDynamicCover(url: string | null, playing: boolean): string
 
 export function loopCrossfadeWindow(duration: number): number {
   if (!Number.isFinite(duration) || duration < 1.8) return 0
-  return Math.min(1.5, Math.max(0.6, duration * 0.28))
+  return Math.min(2.2, Math.max(0.85, duration * 0.34))
 }
 
 export function crossfadeAlpha(remaining: number, fadeSec: number): number {

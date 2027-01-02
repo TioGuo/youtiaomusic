@@ -201,7 +201,7 @@ function DynamicCoverStage({ videoUrl, poster, playing, onError }: {
 
     const timer = window.setTimeout(() => {
       for (const el of decks) el?.pause()
-    }, 680)
+    }, 1150)
     return () => window.clearTimeout(timer)
   }, [playing, videoUrl])
 

@@ -66,7 +66,7 @@ private final class DynamicCoverPlayerView: UIView {
     } else {
       let work = DispatchWorkItem { [weak self] in self?.player.pause() }
       pauseWork = work
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.38, execute: work)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.74, execute: work)
     }
   }
 
@@ -568,7 +568,7 @@ struct NowPlayingStage: View {
                   .frame(width: isSplitPane ? 240 : 290, height: isSplitPane ? 240 : 290)
                   .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                   .opacity(model.playing && dynamicCoverReady ? 1 : 0)
-                  .animation(.easeInOut(duration: 0.36), value: model.playing && dynamicCoverReady)
+                  .animation(.easeInOut(duration: 0.7), value: model.playing && dynamicCoverReady)
               }
             }
               .scaleEffect(model.playing ? 1.0 : 0.91)

@@ -108,7 +108,7 @@ internal fun DynamicCoverVideo(
   var viewRef by remember { mutableStateOf<VideoView?>(null) }
   val videoAlpha by animateFloatAsState(
     targetValue = if (playing && ready && !failed) 1f else 0f,
-    animationSpec = tween(durationMillis = 360),
+    animationSpec = tween(durationMillis = 700),
     label = "dynamicCoverAlpha"
   )
 
@@ -122,7 +122,7 @@ internal fun DynamicCoverVideo(
         if (playing) ready = true
       }
     } else {
-      delay(380)
+      delay(740)
       if (!playing && view.isPlaying) view.pause()
     }
   }
