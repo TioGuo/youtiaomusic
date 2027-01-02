@@ -16,3 +16,7 @@ export function dynamicCoverOf(value: unknown): string | null {
   }
   return find(value, 0)
 }
+
+export function activeDynamicCover(url: string | null, playing: boolean): string | null {
+  return playing ? url : null
+}

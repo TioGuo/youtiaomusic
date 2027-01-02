@@ -712,7 +712,7 @@ internal fun NowPlayingStage(
                 val maxCap = if (isSplitPane) 250.dp else 290.dp
                 val coverSize = minOf(maxWidth - 32.dp, maxHeight - 12.dp, maxCap).coerceAtLeast(96.dp)
                 DynamicCoverVideo(
-                  model.dynamicCoverUrl(song),
+                  if (model.playing) model.dynamicCoverUrl(song) else null,
                   Modifier
                     .size(coverSize)
                     .scale(coverScale)

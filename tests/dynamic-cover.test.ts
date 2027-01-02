@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { dynamicCoverOf } from '../src/shared/dynamic-cover.ts'
+import { activeDynamicCover, dynamicCoverOf } from '../src/shared/dynamic-cover.ts'
 import { neteaseMedia } from '../src/shared/netease-media.ts'
 
 test('dynamic cover extracts NetEase video URLs from supported response shapes', () => {
@@ -16,4 +16,11 @@ test('dynamic cover rejects non-NetEase URLs', () => {
   assert.equal(dynamicCoverOf({ data: { url: 'https://example.com/song.mp4' } }), null)
   assert.equal(neteaseMedia('https://vodkgeyttp9.vod.126.net/cover/song.mp4'), 'https://vodkgeyttp9.vod.126.net/cover/song.mp4')
   assert.equal(neteaseMedia('http://nosdn.127.net/cover/song.mp4'), 'https://nosdn.127.net/cover/song.mp4')
+})
+
+test('dynamic cover reverts to static artwork when paused', () => {
+  const url = 'https://dcover.music.126.net/cover/2112196350.mp4'
+  assert.equal(activeDynamicCover(url, true), url)
+  assert.equal(activeDynamicCover(url, false), null)
+  assert.equal(activeDynamicCover(null, true), null)
 })

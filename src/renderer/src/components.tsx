@@ -87,15 +87,30 @@ export function Cover({ url, videoUrl, size = 128, className = '', eager = false
   const src = sizedCoverUrl(url, size)
   const [failedUrl, setFailedUrl] = useState<string>()
   const [failedVideo, setFailedVideo] = useState<string>()
+  const [readyVideo, setReadyVideo] = useState<string>()
   const hasVideo = Boolean(videoUrl && failedVideo !== videoUrl)
+  const videoReady = hasVideo && readyVideo === videoUrl
   return (
     <span className={'cover ' + className + (animated && !hasVideo ? ' cover-motion' : '')} aria-hidden="true">
-      {hasVideo && videoUrl
-        ? <video src={videoUrl} poster={src ?? undefined} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
-            onError={() => setFailedVideo(videoUrl)} />
-        : src && failedUrl !== src
-          ? <img src={src} alt="" loading={eager ? 'eager' : 'lazy'} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(src)} />
-        : <Disc3 size={24} strokeWidth={1.4} />}
+      {src && failedUrl !== src
+        ? <img src={src} alt="" loading={eager ? 'eager' : 'lazy'} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(src)} />
+        : !hasVideo && <Disc3 size={24} strokeWidth={1.4} />}
+      {hasVideo && videoUrl && (
+        <video
+          className={videoReady ? 'is-ready' : undefined}
+          src={videoUrl}
+          poster={src ?? undefined}
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="metadata"
+          aria-hidden="true"
+          onLoadStart={() => setReadyVideo(undefined)}
+          onPlaying={() => setReadyVideo(videoUrl)}
+          onError={() => setFailedVideo(videoUrl)}
+        />
+      )}
     </span>
   )
 }

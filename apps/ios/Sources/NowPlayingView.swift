@@ -531,7 +531,7 @@ struct NowPlayingStage: View {
             Spacer()
             ZStack {
               CoverImage(url: song.largeCover, size: isSplitPane ? 240 : 290, radius: 24)
-              if let url = model.dynamicCoverURLs[song.id], !dynamicCoverFailed {
+              if model.playing, let url = model.dynamicCoverURLs[song.id], !dynamicCoverFailed {
                 DynamicCoverVideo(url: url) { dynamicCoverFailed = true }
                   .frame(width: isSplitPane ? 240 : 290, height: isSplitPane ? 240 : 290)
                   .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))

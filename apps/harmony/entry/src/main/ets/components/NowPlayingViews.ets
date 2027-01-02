@@ -278,7 +278,7 @@ export struct NowPlayingStageView {
   @Prop isLandscapePhone: boolean = false
   @Prop song: Song | null = null
   @Prop @Watch('onDynamicCoverChanged') dynamicCoverUrl: string = ''
-  @Prop playing: boolean = false
+  @Prop @Watch('onPlayingChanged') playing: boolean = false
   @Prop playTrigger: number = -1
   @Prop heartTrigger: number = -1
   @Prop liked: boolean = false
@@ -400,6 +400,13 @@ export struct NowPlayingStageView {
   private onDynamicCoverChanged(): void {
     this.dynamicCoverFailedUrl = ''
     this.dynamicCoverReadyUrl = ''
+  }
+
+  private onPlayingChanged(): void {
+    if (!this.playing) {
+      this.dynamicCoverReadyUrl = ''
+      this.dynamicCoverController.pause()
+    }
   }
 
   private openArtistCredit(artist: Artist, collapseInLandscape: boolean): void {
@@ -1012,7 +1019,7 @@ export struct NowPlayingStageView {
                         .height('100%')
                         .objectFit(ImageFit.Cover)
                         .backgroundColor(this.colors.surfaceSolid)
-                      if (this.dynamicCoverUrl.length > 0 && this.dynamicCoverFailedUrl !== this.dynamicCoverUrl) {
+                      if (this.playing && this.dynamicCoverUrl.length > 0 && this.dynamicCoverFailedUrl !== this.dynamicCoverUrl) {
                         ForEach([this.dynamicCoverUrl], (videoSrc: string) => {
                           Video({
                             src: videoSrc,
