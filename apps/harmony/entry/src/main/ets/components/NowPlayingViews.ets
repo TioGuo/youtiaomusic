@@ -333,6 +333,7 @@ export struct NowPlayingStageView {
   @Prop colors: ThemeColors = DARK_THEME_COLORS
   @State private coverBoxSize: number = 240
   @State private dynamicCoverFailedUrl: string = ''
+  @State private dynamicCoverReadyUrl: string = ''
   private dynamicCoverController: VideoController = new VideoController()
   lyricScroller: ListScroller = new ListScroller()
   playerPageSwiper: SwiperController = new SwiperController()
@@ -398,7 +399,7 @@ export struct NowPlayingStageView {
 
   private onDynamicCoverChanged(): void {
     this.dynamicCoverFailedUrl = ''
-    if (this.dynamicCoverUrl.length > 0) this.dynamicCoverController.start()
+    this.dynamicCoverReadyUrl = ''
   }
 
   private openArtistCredit(artist: Artist, collapseInLandscape: boolean): void {
@@ -1005,27 +1006,49 @@ export struct NowPlayingStageView {
               Column({ space: 10 }) {
                 Column() {
                   Stack() {
-                    Image(mediaUrl(this.song.al.picUrl, 640))
-                      .width(this.coverBoxSize)
-                      .height(this.coverBoxSize)
-                      .borderRadius(Math.min(24, Math.max(12, Math.round(this.coverBoxSize * 0.1))))
-                      .objectFit(ImageFit.Cover)
-                      .backgroundColor(this.colors.surfaceSolid)
-                    if (this.dynamicCoverUrl.length > 0 && this.dynamicCoverFailedUrl !== this.dynamicCoverUrl) {
-                      Video({ src: this.dynamicCoverUrl, controller: this.dynamicCoverController })
-                        .width(this.coverBoxSize)
-                        .height(this.coverBoxSize)
-                        .borderRadius(Math.min(24, Math.max(12, Math.round(this.coverBoxSize * 0.1))))
+                    Stack() {
+                      Image(mediaUrl(this.song.al.picUrl, 640))
+                        .width('100%')
+                        .height('100%')
                         .objectFit(ImageFit.Cover)
-                        .muted(true)
-                        .autoPlay(true)
-                        .loop(true)
-                        .controls(false)
-                        .onError(() => { this.dynamicCoverFailedUrl = this.dynamicCoverUrl })
+                        .backgroundColor(this.colors.surfaceSolid)
+                      if (this.dynamicCoverUrl.length > 0 && this.dynamicCoverFailedUrl !== this.dynamicCoverUrl) {
+                        ForEach([this.dynamicCoverUrl], (videoSrc: string) => {
+                          Video({
+                            src: videoSrc,
+                            previewUri: mediaUrl(this.song!.al.picUrl, 640),
+                            controller: this.dynamicCoverController
+                          })
+                            .width('100%')
+                            .height('100%')
+                            .objectFit(ImageFit.Cover)
+                            .muted(true)
+                            .autoPlay(true)
+                            .loop(true)
+                            .controls(false)
+                            .opacity(this.dynamicCoverReadyUrl === videoSrc ? 1 : 0)
+                            .animation({ duration: 240, curve: Curve.EaseOut })
+                            .onPrepared(() => {
+                              this.dynamicCoverController.start()
+                            })
+                            .onStart(() => {
+                              this.dynamicCoverReadyUrl = videoSrc
+                            })
+                            .onError(() => {
+                              this.dynamicCoverReadyUrl = ''
+                              this.dynamicCoverFailedUrl = videoSrc
+                            })
+                        }, (videoSrc: string) => videoSrc)
+                      }
                     }
+                    .width('100%')
+                    .height('100%')
+                    .borderRadius(Math.min(24, Math.max(12, Math.round(this.coverBoxSize * 0.1))))
+                    .clip(true)
                   }
                   .width(this.coverBoxSize)
                   .height(this.coverBoxSize)
+                  .borderRadius(Math.min(24, Math.max(12, Math.round(this.coverBoxSize * 0.1))))
                   .scale({ x: this.playing ? 1 : 0.91, y: this.playing ? 1 : 0.91 })
                   .animation({ curve: curves.interpolatingSpring(0, 1, 180, 22) })
                   .shadow({ radius: 36, color: this.colors.scrimMedium, offsetY: 14 })

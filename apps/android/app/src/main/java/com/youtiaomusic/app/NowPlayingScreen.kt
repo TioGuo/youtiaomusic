@@ -102,15 +102,20 @@ internal fun DynamicCoverVideo(
   fallback: @Composable () -> Unit
 ) {
   var failed by remember(url) { mutableStateOf(false) }
+  var ready by remember(url) { mutableStateOf(false) }
   Box(modifier) {
     fallback()
     if (!url.isNullOrBlank() && !failed) {
       AndroidView(
         factory = { context ->
           VideoView(context).apply {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+              setAudioFocusRequest(android.media.AudioManager.AUDIOFOCUS_NONE)
+            }
             setOnPreparedListener { player ->
               player.isLooping = true
               player.setVolume(0f, 0f)
+              ready = true
               start()
             }
             setOnErrorListener { _, _, _ ->
@@ -120,8 +125,10 @@ internal fun DynamicCoverVideo(
           }
         },
         update = { view ->
+          view.alpha = if (ready) 1f else 0f
           if (view.tag != url) {
             view.tag = url
+            ready = false
             view.setVideoURI(Uri.parse(url))
           }
         },

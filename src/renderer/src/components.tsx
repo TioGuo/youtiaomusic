@@ -87,10 +87,11 @@ export function Cover({ url, videoUrl, size = 128, className = '', eager = false
   const src = sizedCoverUrl(url, size)
   const [failedUrl, setFailedUrl] = useState<string>()
   const [failedVideo, setFailedVideo] = useState<string>()
+  const hasVideo = Boolean(videoUrl && failedVideo !== videoUrl)
   return (
-    <span className={'cover ' + className + (animated ? ' cover-motion' : '')} aria-hidden="true">
-      {videoUrl && failedVideo !== videoUrl
-        ? <video src={videoUrl} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
+    <span className={'cover ' + className + (animated && !hasVideo ? ' cover-motion' : '')} aria-hidden="true">
+      {hasVideo && videoUrl
+        ? <video src={videoUrl} poster={src ?? undefined} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
             onError={() => setFailedVideo(videoUrl)} />
         : src && failedUrl !== src
           ? <img src={src} alt="" loading={eager ? 'eager' : 'lazy'} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(src)} />

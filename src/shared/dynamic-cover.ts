@@ -4,7 +4,7 @@ export function dynamicCoverOf(value: unknown): string | null {
   const find = (input: unknown, depth: number): string | null => {
     if (depth > 3 || !input || typeof input !== 'object') return null
     const row = input as Record<string, unknown>
-    for (const key of ['url', 'videoUrl', 'dynamicCover', 'dynamicCoverUrl', 'mp4', 'video']) {
+    for (const key of ['videoPlayUrl', 'url', 'videoUrl', 'dynamicCover', 'dynamicCoverUrl', 'mp4', 'video']) {
       const candidate = neteaseMedia(row[key])
       if (candidate) return candidate
     }

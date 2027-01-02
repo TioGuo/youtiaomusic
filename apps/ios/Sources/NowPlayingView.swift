@@ -13,6 +13,7 @@ private final class DynamicCoverPlayerView: UIView {
     self.onFailure = onFailure
     super.init(frame: .zero)
     player.isMuted = true
+    player.preventsDisplaySleepDuringVideoPlayback = false
     playerLayer.player = player
     playerLayer.videoGravity = .resizeAspectFill
     layer.addSublayer(playerLayer)

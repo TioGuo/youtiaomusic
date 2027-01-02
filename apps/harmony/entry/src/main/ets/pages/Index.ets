@@ -799,7 +799,12 @@ struct Index {
     this.syncAccountTag = tag
     this.syncHost.setAccountTag(tag)
     this.syncHost.sendBeaconNow()
-    if (this.account && this.song && this.dynamicCoverResolved.indexOf(this.song.id) < 0) this.onSongChanged()
+    if (!this.account) {
+      this.dynamicCoverById = new Map()
+      this.dynamicCoverResolved = []
+      return
+    }
+    if (this.song && this.dynamicCoverResolved.indexOf(this.song.id) < 0) this.onSongChanged()
   }
 
   private onSongChanged(): void {
@@ -808,7 +813,7 @@ struct Index {
     this.dynamicCoverResolved = this.dynamicCoverResolved.concat([current.id])
     const id = current.id
     fetchDynamicCover(id).then((url: string) => {
-      if (!url || this.song?.id !== id) return
+      if (!url) return
       const next = new Map(this.dynamicCoverById)
       next.set(id, url)
       this.dynamicCoverById = next

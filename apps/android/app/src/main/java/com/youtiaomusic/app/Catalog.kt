@@ -202,7 +202,7 @@ object Catalog {
     val parsed = runCatching { URL(raw) }.getOrNull() ?: return null
     val host = parsed.host?.lowercase() ?: return null
     if (parsed.protocol !in listOf("http", "https") || parsed.userInfo != null || parsed.port != -1) return null
-    if (!(host == "music.126.net" || host.endsWith(".126.net") || host == "music.163.com" || host.endsWith(".163.com"))) return null
+    if (!(host == "music.126.net" || host.endsWith(".126.net") || host.endsWith(".127.net") || host == "music.163.com" || host.endsWith(".163.com"))) return null
     val secure = raw.replaceFirst(Regex("^http:", RegexOption.IGNORE_CASE), "https:")
     if (size > 0 && (host == "music.126.net" || host.endsWith(".music.126.net"))) {
       val base = secure.substringBefore("?")
@@ -451,23 +451,25 @@ object Catalog {
     val id = songId.toLongOrNull()?.takeIf { it > 0L } ?: return null
     if (sessionCookie.isEmpty()) return null
     return runCatching {
-      val json = fetchApi("song/dynamic/cover?songId=$id&timestamp=${System.currentTimeMillis()}")
-      fun find(value: Any?): String? {
-        when (value) {
-          is JSONObject -> {
-            listOf("url", "videoUrl", "dynamicCoverUrl", "mp4", "video").forEach { key ->
-              val candidate = value.optString(key).takeIf { it.isNotBlank() }
-              media(candidate)?.let { return it }
-            }
-            val keys = value.keys()
-            while (keys.hasNext()) find(value.opt(keys.next()))?.let { return it }
-          }
-          is org.json.JSONArray -> for (index in 0 until value.length()) find(value.opt(index))?.let { return it }
-          is String -> media(value)?.let { return it }
+      val box = fetchFull(
+        "https://music.163.com/api/songplay/dynamic-cover?timestamp=${System.currentTimeMillis()}",
+        withCookie = true,
+        method = "POST",
+        formBody = "songId=$id"
+      )
+      val json = JSONObject(box.body)
+      fun find(value: Any?, depth: Int): String? {
+        if (depth > 3 || value !is JSONObject) return null
+        listOf("videoPlayUrl", "url", "videoUrl", "dynamicCover", "dynamicCoverUrl", "mp4", "video").forEach { key ->
+          val candidate = value.optString(key).takeIf { it.isNotBlank() }
+          media(candidate)?.let { return it }
+        }
+        listOf("data", "result", "resource", "cover").forEach { key ->
+          find(value.opt(key), depth + 1)?.let { return it }
         }
         return null
       }
-      find(json)
+      find(json, 0)
     }.getOrNull()
   }
 

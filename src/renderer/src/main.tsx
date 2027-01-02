@@ -73,7 +73,7 @@ function App() {
   const [syncOpen, setSyncOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [dynamicCover, setDynamicCoverState] = useState(readDynamicCover)
-  const dynamicCoverUrl = useDynamicCover(player.selected?.id, dynamicCover && player.status === 'playing')
+  const dynamicCoverUrl = useDynamicCover(player.selected?.id, dynamicCover, accountId)
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [splashVisible, setSplashVisible] = useState(true)
