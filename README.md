@@ -27,7 +27,7 @@
     <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-2EA44F?style=flat-square"></a>
   </p>
   <p>
-    <a href="#移动端预览">移动端预览</a>　·　<a href="#全屏歌词">全屏歌词</a>　·　<a href="#播放与下载">播放与下载</a>　·　<a href="#从源码运行">从源码运行</a>　·　<a href="AGENTS.md">贡献指南</a>
+    <a href="#移动端预览">移动端预览</a>　·　<a href="#求赞助">求赞助</a>　·　<a href="#全屏歌词">全屏歌词</a>　·　<a href="#播放与下载">播放与下载</a>　·　<a href="#从源码运行">从源码运行</a>　·　<a href="AGENTS.md">贡献指南</a>
   </p>
 </div>
 
@@ -50,6 +50,23 @@
       <td align="center"><sub>HarmonyOS · 播放页与封面取色</sub></td>
       <td align="center"><sub>Android · 首页与液态底栏</sub></td>
       <td align="center"><sub>iOS · 首页与液态底栏</sub></td>
+    </tr>
+  </table>
+</div>
+
+## 求赞助
+
+如果油条音乐对你有帮助，欢迎扫码支持项目维护。感谢每一份支持。
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center"><img src="src/renderer/public/sponsor/support-qr-1.jpg" width="220" alt="赞助二维码一"></td>
+      <td align="center"><img src="src/renderer/public/sponsor/support-qr-2.jpg" width="220" alt="赞助二维码二"></td>
+    </tr>
+    <tr>
+      <td align="center"><sub>扫码支持</sub></td>
+      <td align="center"><sub>备用二维码</sub></td>
     </tr>
   </table>
 </div>
