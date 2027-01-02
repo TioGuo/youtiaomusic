@@ -42,12 +42,12 @@
 <div align="center">
   <table>
     <tr>
-      <td align="center"><img src="docs/mobile-harmony-lyrics.jpg" width="220" alt="鸿蒙端全屏歌词与封面取色"></td>
+      <td align="center"><img src="docs/mobile-harmony-lyrics.jpg" width="220" alt="鸿蒙端播放页与封面取色"></td>
       <td align="center"><img src="docs/mobile-android-home.jpg" width="220" alt="Android 端首页与液态玻璃底栏"></td>
       <td align="center"><img src="docs/mobile-ios-home.jpg" width="220" alt="iOS 端首页与液态玻璃底栏"></td>
     </tr>
     <tr>
-      <td align="center"><sub>HarmonyOS · 歌词与间奏动效</sub></td>
+      <td align="center"><sub>HarmonyOS · 播放页与封面取色</sub></td>
       <td align="center"><sub>Android · 首页与液态底栏</sub></td>
       <td align="center"><sub>iOS · 首页与液态底栏</sub></td>
     </tr>
