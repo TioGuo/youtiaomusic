@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activeDynamicCover, dynamicCoverOf } from '../src/shared/dynamic-cover.ts'
+import { activeDynamicCover, crossfadeAlpha, dynamicCoverOf, loopCrossfadeWindow } from '../src/shared/dynamic-cover.ts'
 import { neteaseMedia } from '../src/shared/netease-media.ts'
 
 test('dynamic cover extracts NetEase video URLs from supported response shapes', () => {
@@ -23,4 +23,14 @@ test('dynamic cover reverts to static artwork when paused', () => {
   assert.equal(activeDynamicCover(url, true), url)
   assert.equal(activeDynamicCover(url, false), null)
   assert.equal(activeDynamicCover(null, true), null)
+})
+
+test('dynamic cover loop crossfade window and smoothstep curve stay bounded', () => {
+  assert.equal(loopCrossfadeWindow(1.2), 0)
+  assert.equal(loopCrossfadeWindow(Number.NaN), 0)
+  assert.equal(loopCrossfadeWindow(2.0), 0.45)
+  assert.equal(loopCrossfadeWindow(8.0), 0.95)
+  assert.equal(crossfadeAlpha(1.2, 0.9), 0)
+  assert.equal(crossfadeAlpha(0.45, 0.9), 0.5)
+  assert.equal(crossfadeAlpha(0, 0.9), 1)
 })

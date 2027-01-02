@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { audioQualities, findPersonalFmChannel, personalFmChannels, type Account, type AlbumSummary, type ArtistCredit, type Playlist, type Track } from '../../shared/music'
 import { sizedCoverUrl } from '../../shared/cover-color'
+import { crossfadeAlpha, loopCrossfadeWindow } from '../../shared/dynamic-cover'
 import type { WindowAction } from '../../shared/window'
 import { playbackModes } from './player-logic'
 import { lyricInterludeRange, useLyricHighlight, useLyrics } from './lyrics'
@@ -76,6 +77,173 @@ export function BrandMark() {
   return <span className="brand-mark" aria-hidden="true"><AudioLines size={23} strokeWidth={2.5} /></span>
 }
 
+function DynamicCoverStage({ videoUrl, poster, playing, onError }: {
+  videoUrl: string
+  poster?: string
+  playing: boolean
+  onError: () => void
+}) {
+  const deckARef = useRef<HTMLVideoElement | null>(null)
+  const deckBRef = useRef<HTMLVideoElement | null>(null)
+  const [readyUrl, setReadyUrl] = useState<string>()
+  const stateRef = useRef({ active: 0 as 0 | 1, crossfading: false, ready: false })
+  const stageVisible = playing && readyUrl === videoUrl
+
+  useEffect(() => {
+    const decks = [deckARef.current, deckBRef.current]
+    stateRef.current = { active: 0, crossfading: false, ready: false }
+    setReadyUrl(undefined)
+    for (let i = 0; i < 2; i++) {
+      const el = decks[i]
+      if (!el) continue
+      el.pause()
+      el.currentTime = 0
+      el.playbackRate = 1
+      el.style.zIndex = i === 0 ? '1' : '0'
+      el.style.opacity = i === 0 ? '1' : '0'
+    }
+    const primary = decks[0]
+    if (!primary) return
+    let cancelled = false
+    const markReady = () => {
+      if (cancelled || stateRef.current.ready) return
+      stateRef.current.ready = true
+      setReadyUrl(videoUrl)
+    }
+    const rvfc = (primary as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number
+      cancelVideoFrameCallback?: (id: number) => void
+    })
+    let frameHandle: number | null = null
+    if (typeof rvfc.requestVideoFrameCallback === 'function') {
+      frameHandle = rvfc.requestVideoFrameCallback(() => {
+        if (cancelled) return
+        frameHandle = rvfc.requestVideoFrameCallback!(() => markReady())
+      })
+    }
+    const onTime = () => {
+      if (primary.readyState >= 2 && primary.currentTime > 0.04) markReady()
+    }
+    primary.addEventListener('timeupdate', onTime)
+    return () => {
+      cancelled = true
+      primary.removeEventListener('timeupdate', onTime)
+      if (frameHandle !== null && typeof rvfc.cancelVideoFrameCallback === 'function') {
+        rvfc.cancelVideoFrameCallback(frameHandle)
+      }
+    }
+  }, [videoUrl])
+
+  useEffect(() => {
+    const decks = [deckARef.current, deckBRef.current]
+    if (!videoUrl || !decks[0] || !decks[1]) return
+    const state = stateRef.current
+    let raf = 0
+    const startedAt = performance.now()
+    const startRates = [decks[0].playbackRate, decks[1].playbackRate]
+
+    const getDecks = () => {
+      const activeIdx = state.active
+      const otherIdx = activeIdx === 0 ? 1 : 0
+      return { activeIdx, otherIdx, activeEl: decks[activeIdx]!, otherEl: decks[otherIdx]! }
+    }
+
+    const completeSwap = () => {
+      const { otherIdx, activeEl, otherEl } = getDecks()
+      otherEl.style.zIndex = '1'
+      otherEl.style.opacity = '1'
+      activeEl.style.zIndex = '0'
+      activeEl.style.opacity = '0'
+      activeEl.pause()
+      try { activeEl.currentTime = 0 } catch { /* ignore */ }
+      state.active = otherIdx as 0 | 1
+      state.crossfading = false
+    }
+
+    if (playing) {
+      const { activeEl, otherEl } = getDecks()
+      if (state.ready) {
+        activeEl.playbackRate = 0.65
+        if (state.crossfading) otherEl.playbackRate = 0.65
+      } else {
+        activeEl.playbackRate = 1
+      }
+      void activeEl.play().catch(() => {})
+      if (state.crossfading) void otherEl.play().catch(() => {})
+
+      const tick = (now: number) => {
+        const { activeEl: cur, otherEl: next } = getDecks()
+        if (state.ready) {
+          const ramp = Math.min(1, (now - startedAt) / 360)
+          const eased = 1 - (1 - ramp) * (1 - ramp)
+          const rate = 0.65 + 0.35 * eased
+          cur.playbackRate = rate
+          if (state.crossfading) next.playbackRate = rate
+        }
+        const duration = cur.duration
+        const fadeSec = loopCrossfadeWindow(duration)
+        if (fadeSec > 0) {
+          const remaining = duration - cur.currentTime
+          if (remaining <= fadeSec) {
+            if (!state.crossfading) {
+              state.crossfading = true
+              try { next.currentTime = 0 } catch { /* ignore */ }
+              next.playbackRate = cur.playbackRate
+              next.style.zIndex = '2'
+              next.style.opacity = '0'
+              void next.play().catch(() => {})
+            }
+            const alpha = next.readyState >= 2 ? crossfadeAlpha(remaining, fadeSec) : 0
+            next.style.opacity = alpha.toFixed(4)
+            if ((remaining <= 0.04 || cur.ended) && next.readyState >= 2) {
+              completeSwap()
+            } else if (cur.ended) {
+              try { cur.currentTime = 0 } catch { /* ignore */ }
+              void cur.play().catch(() => {})
+            }
+          }
+        } else if (cur.ended) {
+          try { cur.currentTime = 0 } catch { /* ignore */ }
+          void cur.play().catch(() => {})
+        }
+        raf = requestAnimationFrame(tick)
+      }
+      raf = requestAnimationFrame(tick)
+      return () => cancelAnimationFrame(raf)
+    }
+
+    const fadeOutMs = 580
+    const tickPause = (now: number) => {
+      const progress = Math.min(1, (now - startedAt) / fadeOutMs)
+      const eased = progress * progress * (3 - 2 * progress)
+      for (let i = 0; i < 2; i++) {
+        const el = decks[i]!
+        if (!el.paused) {
+          const base = Math.max(0.4, Math.min(1, startRates[i]))
+          el.playbackRate = base - (base - 0.38) * eased
+        }
+      }
+      if (progress < 1) {
+        raf = requestAnimationFrame(tickPause)
+        return
+      }
+      for (const el of decks) {
+        el?.pause()
+        if (el) el.playbackRate = 1
+      }
+    }
+    raf = requestAnimationFrame(tickPause)
+    return () => cancelAnimationFrame(raf)
+  }, [playing, videoUrl])
+
+  return (
+    <span className={'cover-video-stage' + (stageVisible ? ' is-visible' : '')}>
+      <video ref={deckARef} src={videoUrl} poster={poster} muted playsInline preload="auto" aria-hidden="true" onError={onError} />
+      <video ref={deckBRef} src={videoUrl} muted playsInline preload="auto" aria-hidden="true" onError={onError} />
+    </span>
+  )
+}
+
 export function Cover({ url, videoUrl, playing = true, size = 128, className = '', eager = false, animated = false }: {
   url?: string | null
   videoUrl?: string | null
@@ -88,23 +256,10 @@ export function Cover({ url, videoUrl, playing = true, size = 128, className = '
   const src = sizedCoverUrl(url, size)
   const [failedUrl, setFailedUrl] = useState<string>()
   const [failedVideo, setFailedVideo] = useState<string>()
-  const [readyVideo, setReadyVideo] = useState<string>()
-  const videoRef = useRef<HTMLVideoElement | null>(null)
   const hasVideo = Boolean(videoUrl && failedVideo !== videoUrl)
-  const videoVisible = hasVideo && playing && readyVideo === videoUrl
-
-  useEffect(() => {
-    const el = videoRef.current
-    if (!el || !hasVideo || !videoUrl) return
-    if (playing) {
-      void el.play().catch(() => {})
-      return
-    }
-    const timer = window.setTimeout(() => {
-      el.pause()
-    }, 380)
-    return () => window.clearTimeout(timer)
-  }, [hasVideo, playing, videoUrl])
+  const handleVideoError = useCallback(() => {
+    if (videoUrl) setFailedVideo(videoUrl)
+  }, [videoUrl])
 
   return (
     <span className={'cover ' + className + (animated && !hasVideo ? ' cover-motion' : '')} aria-hidden="true">
@@ -112,25 +267,7 @@ export function Cover({ url, videoUrl, playing = true, size = 128, className = '
         ? <img src={src} alt="" loading={eager ? 'eager' : 'lazy'} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(src)} />
         : !hasVideo && <Disc3 size={24} strokeWidth={1.4} />}
       {hasVideo && videoUrl && (
-        <video
-          ref={videoRef}
-          className={videoVisible ? 'is-ready' : undefined}
-          src={videoUrl}
-          poster={src ?? undefined}
-          autoPlay={playing}
-          loop
-          muted
-          playsInline
-          preload="auto"
-          aria-hidden="true"
-          onLoadStart={() => setReadyVideo(undefined)}
-          onTimeUpdate={event => {
-            if (event.currentTarget.readyState >= 2 && event.currentTarget.currentTime > 0) {
-              setReadyVideo(videoUrl)
-            }
-          }}
-          onError={() => setFailedVideo(videoUrl)}
-        />
+        <DynamicCoverStage videoUrl={videoUrl} poster={src ?? undefined} playing={playing} onError={handleVideoError} />
       )}
     </span>
   )
@@ -650,7 +787,9 @@ export function LyricsView({ player, close, openArtist, dynamicCover, dynamicCov
     </button>
     <div className="lyrics-stage">
       <div className="lyrics-album">
-        <Cover url={track?.cover} videoUrl={dynamicCoverUrl} playing={player.status === 'playing'} size={640} eager animated={dynamicCover && player.status === 'playing'} />
+        <Cover url={track?.cover} videoUrl={dynamicCoverUrl} playing={player.status === 'playing'}
+          className={player.status === 'playing' ? '' : 'is-paused'}
+          size={640} eager animated={dynamicCover && player.status === 'playing'} />
         <h1 id="lyrics-title">{track?.title || '歌词'}{track?.explicit === true && <ExplicitBadge />}</h1>
         {track && <>
           {(player.actualQuality || player.trial || player.heartbeat || player.fmActive) && <div className="lyrics-badges">

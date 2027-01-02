@@ -20,3 +20,14 @@ export function dynamicCoverOf(value: unknown): string | null {
 export function activeDynamicCover(url: string | null, playing: boolean): string | null {
   return playing ? url : null
 }
+
+export function loopCrossfadeWindow(duration: number): number {
+  if (!Number.isFinite(duration) || duration < 1.8) return 0
+  return Math.min(0.95, Math.max(0.45, duration * 0.22))
+}
+
+export function crossfadeAlpha(remaining: number, fadeSec: number): number {
+  if (fadeSec <= 0 || !Number.isFinite(remaining) || remaining > fadeSec) return 0
+  const t = Math.min(1, Math.max(0, (fadeSec - remaining) / fadeSec))
+  return t * t * (3 - 2 * t)
+}

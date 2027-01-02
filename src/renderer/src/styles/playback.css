@@ -431,6 +431,15 @@
     border: 1px solid #ffffff32;
     border-radius: clamp(12px, 1.8vw, 25px);
     box-shadow: 0 23px 60px #0009;
+    transition: transform 560ms cubic-bezier(.22, 1.12, .36, 1), box-shadow 560ms cubic-bezier(.22, 1, .36, 1);
+  }
+  .lyrics-album > .cover.is-paused {
+    transform: scale(.93);
+    box-shadow: 0 14px 36px #0006;
+    transition: transform 520ms cubic-bezier(.22, 1, .36, 1), box-shadow 520ms cubic-bezier(.22, 1, .36, 1);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lyrics-album > .cover, .lyrics-album > .cover.is-paused { transition: none; transform: none; }
   }
   .lyrics-album > .cover > svg { width: 34%; height: 34%; }
   .lyrics-album h1 {
