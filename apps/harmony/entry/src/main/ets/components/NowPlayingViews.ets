@@ -334,6 +334,9 @@ export struct NowPlayingStageView {
   @State private coverBoxSize: number = 240
   @State private dynamicCoverFailedUrl: string = ''
   @State private dynamicCoverReadyUrl: string = ''
+  @State private dynamicCoverPreparedUrl: string = ''
+  private dynamicCoverReadyTimer: number = -1
+  private dynamicCoverPauseTimer: number = -1
   private dynamicCoverController: VideoController = new VideoController()
   lyricScroller: ListScroller = new ListScroller()
   playerPageSwiper: SwiperController = new SwiperController()
@@ -397,15 +400,52 @@ export struct NowPlayingStageView {
     return out
   }
 
+  aboutToDisappear(): void {
+    this.clearDynamicCoverTimers()
+  }
+
+  private clearDynamicCoverTimers(): void {
+    if (this.dynamicCoverReadyTimer !== -1) {
+      clearTimeout(this.dynamicCoverReadyTimer)
+      this.dynamicCoverReadyTimer = -1
+    }
+    if (this.dynamicCoverPauseTimer !== -1) {
+      clearTimeout(this.dynamicCoverPauseTimer)
+      this.dynamicCoverPauseTimer = -1
+    }
+  }
+
   private onDynamicCoverChanged(): void {
+    this.clearDynamicCoverTimers()
     this.dynamicCoverFailedUrl = ''
     this.dynamicCoverReadyUrl = ''
+    this.dynamicCoverPreparedUrl = ''
   }
 
   private onPlayingChanged(): void {
-    if (!this.playing) {
-      this.dynamicCoverReadyUrl = ''
-      this.dynamicCoverController.pause()
+    if (this.dynamicCoverUrl.length === 0 || this.dynamicCoverFailedUrl === this.dynamicCoverUrl) return
+    if (this.playing) {
+      if (this.dynamicCoverPauseTimer !== -1) {
+        clearTimeout(this.dynamicCoverPauseTimer)
+        this.dynamicCoverPauseTimer = -1
+      }
+      if (this.dynamicCoverPreparedUrl === this.dynamicCoverUrl || this.dynamicCoverReadyUrl === this.dynamicCoverUrl) {
+        this.dynamicCoverController.start()
+      }
+    } else {
+      if (this.dynamicCoverReadyTimer !== -1) {
+        clearTimeout(this.dynamicCoverReadyTimer)
+        this.dynamicCoverReadyTimer = -1
+      }
+      if (this.dynamicCoverPauseTimer !== -1) {
+        clearTimeout(this.dynamicCoverPauseTimer)
+      }
+      this.dynamicCoverPauseTimer = setTimeout(() => {
+        this.dynamicCoverPauseTimer = -1
+        if (!this.playing) {
+          this.dynamicCoverController.pause()
+        }
+      }, 380)
     }
   }
 
@@ -1019,7 +1059,7 @@ export struct NowPlayingStageView {
                         .height('100%')
                         .objectFit(ImageFit.Cover)
                         .backgroundColor(this.colors.surfaceSolid)
-                      if (this.playing && this.dynamicCoverUrl.length > 0 && this.dynamicCoverFailedUrl !== this.dynamicCoverUrl) {
+                      if (this.dynamicCoverUrl.length > 0 && this.dynamicCoverFailedUrl !== this.dynamicCoverUrl) {
                         ForEach([this.dynamicCoverUrl], (videoSrc: string) => {
                           Video({
                             src: videoSrc,
@@ -1030,18 +1070,32 @@ export struct NowPlayingStageView {
                             .height('100%')
                             .objectFit(ImageFit.Cover)
                             .muted(true)
-                            .autoPlay(true)
+                            .autoPlay(this.playing)
                             .loop(true)
                             .controls(false)
-                            .opacity(this.dynamicCoverReadyUrl === videoSrc ? 1 : 0)
-                            .animation({ duration: 240, curve: Curve.EaseOut })
+                            .opacity(this.playing && this.dynamicCoverReadyUrl === videoSrc ? 1 : 0)
+                            .animation({ duration: 360, curve: Curve.EaseInOut })
                             .onPrepared(() => {
-                              this.dynamicCoverController.start()
+                              this.dynamicCoverPreparedUrl = videoSrc
+                              if (this.playing) {
+                                this.dynamicCoverController.start()
+                              }
                             })
                             .onStart(() => {
-                              this.dynamicCoverReadyUrl = videoSrc
+                              if (this.dynamicCoverReadyUrl === videoSrc) return
+                              if (this.dynamicCoverReadyTimer !== -1) {
+                                clearTimeout(this.dynamicCoverReadyTimer)
+                              }
+                              this.dynamicCoverReadyTimer = setTimeout(() => {
+                                this.dynamicCoverReadyTimer = -1
+                                if (this.dynamicCoverUrl === videoSrc && this.dynamicCoverFailedUrl !== videoSrc && this.playing) {
+                                  this.dynamicCoverReadyUrl = videoSrc
+                                }
+                              }, 320)
                             })
                             .onError(() => {
+                              this.clearDynamicCoverTimers()
+                              this.dynamicCoverPreparedUrl = ''
                               this.dynamicCoverReadyUrl = ''
                               this.dynamicCoverFailedUrl = videoSrc
                             })

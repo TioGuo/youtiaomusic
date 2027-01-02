@@ -76,9 +76,10 @@ export function BrandMark() {
   return <span className="brand-mark" aria-hidden="true"><AudioLines size={23} strokeWidth={2.5} /></span>
 }
 
-export function Cover({ url, videoUrl, size = 128, className = '', eager = false, animated = false }: {
+export function Cover({ url, videoUrl, playing = true, size = 128, className = '', eager = false, animated = false }: {
   url?: string | null
   videoUrl?: string | null
+  playing?: boolean
   size?: 128 | 320 | 640
   className?: string
   eager?: boolean
@@ -88,8 +89,23 @@ export function Cover({ url, videoUrl, size = 128, className = '', eager = false
   const [failedUrl, setFailedUrl] = useState<string>()
   const [failedVideo, setFailedVideo] = useState<string>()
   const [readyVideo, setReadyVideo] = useState<string>()
+  const videoRef = useRef<HTMLVideoElement | null>(null)
   const hasVideo = Boolean(videoUrl && failedVideo !== videoUrl)
-  const videoReady = hasVideo && readyVideo === videoUrl
+  const videoVisible = hasVideo && playing && readyVideo === videoUrl
+
+  useEffect(() => {
+    const el = videoRef.current
+    if (!el || !hasVideo || !videoUrl) return
+    if (playing) {
+      void el.play().catch(() => {})
+      return
+    }
+    const timer = window.setTimeout(() => {
+      el.pause()
+    }, 380)
+    return () => window.clearTimeout(timer)
+  }, [hasVideo, playing, videoUrl])
+
   return (
     <span className={'cover ' + className + (animated && !hasVideo ? ' cover-motion' : '')} aria-hidden="true">
       {src && failedUrl !== src
@@ -97,17 +113,22 @@ export function Cover({ url, videoUrl, size = 128, className = '', eager = false
         : !hasVideo && <Disc3 size={24} strokeWidth={1.4} />}
       {hasVideo && videoUrl && (
         <video
-          className={videoReady ? 'is-ready' : undefined}
+          ref={videoRef}
+          className={videoVisible ? 'is-ready' : undefined}
           src={videoUrl}
           poster={src ?? undefined}
-          autoPlay
+          autoPlay={playing}
           loop
           muted
           playsInline
-          preload="metadata"
+          preload="auto"
           aria-hidden="true"
           onLoadStart={() => setReadyVideo(undefined)}
-          onPlaying={() => setReadyVideo(videoUrl)}
+          onTimeUpdate={event => {
+            if (event.currentTarget.readyState >= 2 && event.currentTarget.currentTime > 0) {
+              setReadyVideo(videoUrl)
+            }
+          }}
           onError={() => setFailedVideo(videoUrl)}
         />
       )}
@@ -317,7 +338,7 @@ function NowPlaying({ player, toggleLyrics, openArtist, children, dynamicCover, 
   const track = player.selected
   return <div className="now-playing">
     <button id="lyrics-toggle" className="lyrics-toggle" title="展开歌词" aria-label="展开歌词"
-      aria-expanded={false} onClick={toggleLyrics}><Cover url={track?.cover} videoUrl={dynamicCoverUrl} eager animated={dynamicCover && player.status === 'playing'} /></button>
+      aria-expanded={false} onClick={toggleLyrics}><Cover url={track?.cover} videoUrl={dynamicCoverUrl} playing={player.status === 'playing'} eager animated={dynamicCover && player.status === 'playing'} /></button>
     <div className="now-playing-info">
       <div className="now-title">
         <strong title={track?.title}>{track?.title || '暂无播放'}</strong>
@@ -602,7 +623,7 @@ export function LyricsView({ player, close, openArtist, dynamicCover, dynamicCov
     </button>
     <div className="lyrics-stage">
       <div className="lyrics-album">
-        <Cover url={track?.cover} videoUrl={dynamicCoverUrl} size={640} eager animated={dynamicCover && player.status === 'playing'} />
+        <Cover url={track?.cover} videoUrl={dynamicCoverUrl} playing={player.status === 'playing'} size={640} eager animated={dynamicCover && player.status === 'playing'} />
         <h1 id="lyrics-title">{track?.title || '歌词'}{track?.explicit === true && <ExplicitBadge />}</h1>
         {track && <>
           {(player.actualQuality || player.trial || player.heartbeat || player.fmActive) && <div className="lyrics-badges">

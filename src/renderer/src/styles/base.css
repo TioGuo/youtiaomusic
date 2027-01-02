@@ -313,7 +313,7 @@
     height: 100%;
     object-fit: cover;
     opacity: 0;
-    transition: opacity 220ms ease;
+    transition: opacity 360ms ease-in-out;
   }
   .cover video.is-ready { opacity: 1; }
   .cover-motion { isolation: isolate; overflow: hidden; }

@@ -7,16 +7,25 @@ private final class DynamicCoverPlayerView: UIView {
   private let playerLayer = AVPlayerLayer()
   private var endObserver: NSObjectProtocol?
   private var failureObserver: NSObjectProtocol?
+  private var readyObserver: NSKeyValueObservation?
+  private var pauseWork: DispatchWorkItem?
+  private let onReady: () -> Void
   private let onFailure: () -> Void
 
-  init(url: URL, onFailure: @escaping () -> Void) {
+  init(url: URL, playing: Bool, onReady: @escaping () -> Void, onFailure: @escaping () -> Void) {
+    self.onReady = onReady
     self.onFailure = onFailure
     super.init(frame: .zero)
+    backgroundColor = .clear
     player.isMuted = true
     player.preventsDisplaySleepDuringVideoPlayback = false
     playerLayer.player = player
     playerLayer.videoGravity = .resizeAspectFill
     layer.addSublayer(playerLayer)
+    readyObserver = playerLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] layer, _ in
+      guard let self, layer.isReadyForDisplay else { return }
+      DispatchQueue.main.async { self.onReady() }
+    }
     endObserver = NotificationCenter.default.addObserver(
       forName: .AVPlayerItemDidPlayToEndTime,
       object: nil,
@@ -34,7 +43,7 @@ private final class DynamicCoverPlayerView: UIView {
       guard let self, notification.object as? AVPlayerItem === self.player.currentItem else { return }
       self.onFailure()
     }
-    setURL(url)
+    update(url: url, playing: playing)
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -44,13 +53,28 @@ private final class DynamicCoverPlayerView: UIView {
     playerLayer.frame = bounds
   }
 
-  func setURL(_ url: URL) {
-    if (player.currentItem?.asset as? AVURLAsset)?.url == url { return }
-    player.replaceCurrentItem(with: AVPlayerItem(url: url))
-    player.play()
+  func update(url: URL, playing: Bool) {
+    let urlChanged = (player.currentItem?.asset as? AVURLAsset)?.url != url
+    if urlChanged {
+      player.replaceCurrentItem(with: AVPlayerItem(url: url))
+    }
+    pauseWork?.cancel()
+    pauseWork = nil
+    if playing {
+      player.play()
+      if playerLayer.isReadyForDisplay { onReady() }
+    } else {
+      let work = DispatchWorkItem { [weak self] in self?.player.pause() }
+      pauseWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.38, execute: work)
+    }
   }
 
   func stop() {
+    pauseWork?.cancel()
+    pauseWork = nil
+    readyObserver?.invalidate()
+    readyObserver = nil
     player.pause()
     player.replaceCurrentItem(with: nil)
     if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -62,14 +86,16 @@ private final class DynamicCoverPlayerView: UIView {
 
 private struct DynamicCoverVideo: UIViewRepresentable {
   let url: URL
+  let playing: Bool
+  let onReady: () -> Void
   let onFailure: () -> Void
 
   func makeUIView(context: Context) -> DynamicCoverPlayerView {
-    DynamicCoverPlayerView(url: url, onFailure: onFailure)
+    DynamicCoverPlayerView(url: url, playing: playing, onReady: onReady, onFailure: onFailure)
   }
 
   func updateUIView(_ view: DynamicCoverPlayerView, context: Context) {
-    view.setURL(url)
+    view.update(url: url, playing: playing)
   }
 
   static func dismantleUIView(_ view: DynamicCoverPlayerView, coordinator: ()) {
@@ -86,6 +112,7 @@ struct NowPlayingStage: View {
   @State private var artistPickerOpen = false
   @State private var commentSong: Song?
   @State private var dynamicCoverFailed = false
+  @State private var dynamicCoverReady = false
 
   private var commentButton: some View {
     Button { commentSong = model.selected } label: {
@@ -531,10 +558,17 @@ struct NowPlayingStage: View {
             Spacer()
             ZStack {
               CoverImage(url: song.largeCover, size: isSplitPane ? 240 : 290, radius: 24)
-              if model.playing, let url = model.dynamicCoverURLs[song.id], !dynamicCoverFailed {
-                DynamicCoverVideo(url: url) { dynamicCoverFailed = true }
+              if let url = model.dynamicCoverURLs[song.id], !dynamicCoverFailed {
+                DynamicCoverVideo(
+                  url: url,
+                  playing: model.playing,
+                  onReady: { dynamicCoverReady = true },
+                  onFailure: { dynamicCoverFailed = true }
+                )
                   .frame(width: isSplitPane ? 240 : 290, height: isSplitPane ? 240 : 290)
                   .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                  .opacity(model.playing && dynamicCoverReady ? 1 : 0)
+                  .animation(.easeInOut(duration: 0.36), value: model.playing && dynamicCoverReady)
               }
             }
               .scaleEffect(model.playing ? 1.0 : 0.91)
@@ -543,6 +577,7 @@ struct NowPlayingStage: View {
               .onTapGesture { withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { model.lyricsMode = true } }
               .task(id: "\(song.id)-\(model.account?.id ?? 0)") {
                 dynamicCoverFailed = false
+                dynamicCoverReady = false
                 model.loadDynamicCover(song)
               }
             Spacer()

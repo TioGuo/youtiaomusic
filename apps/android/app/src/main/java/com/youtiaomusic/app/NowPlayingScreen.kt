@@ -98,36 +98,70 @@ import kotlinx.coroutines.*
 @Composable
 internal fun DynamicCoverVideo(
   url: String?,
+  playing: Boolean,
   modifier: Modifier = Modifier,
   fallback: @Composable () -> Unit
 ) {
   var failed by remember(url) { mutableStateOf(false) }
+  var prepared by remember(url) { mutableStateOf(false) }
   var ready by remember(url) { mutableStateOf(false) }
+  var viewRef by remember { mutableStateOf<VideoView?>(null) }
+  val videoAlpha by animateFloatAsState(
+    targetValue = if (playing && ready && !failed) 1f else 0f,
+    animationSpec = tween(durationMillis = 360),
+    label = "dynamicCoverAlpha"
+  )
+
+  LaunchedEffect(url, playing, prepared) {
+    val view = viewRef ?: return@LaunchedEffect
+    if (!prepared || failed || url.isNullOrBlank()) return@LaunchedEffect
+    if (playing) {
+      if (!view.isPlaying) view.start()
+      if (!ready) {
+        delay(260)
+        if (playing) ready = true
+      }
+    } else {
+      delay(380)
+      if (!playing && view.isPlaying) view.pause()
+    }
+  }
+
   Box(modifier) {
     fallback()
     if (!url.isNullOrBlank() && !failed) {
       AndroidView(
         factory = { context ->
           VideoView(context).apply {
+            alpha = 0f
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
               setAudioFocusRequest(android.media.AudioManager.AUDIOFOCUS_NONE)
             }
             setOnPreparedListener { player ->
               player.isLooping = true
               player.setVolume(0f, 0f)
-              ready = true
-              start()
+              player.setOnInfoListener { _, what, _ ->
+                if (what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                  ready = true
+                }
+                false
+              }
+              prepared = true
+              if (playing) start()
             }
             setOnErrorListener { _, _, _ ->
               failed = true
               true
             }
+            viewRef = this
           }
         },
         update = { view ->
-          view.alpha = if (ready) 1f else 0f
+          viewRef = view
+          view.alpha = videoAlpha
           if (view.tag != url) {
             view.tag = url
+            prepared = false
             ready = false
             view.setVideoURI(Uri.parse(url))
           }
@@ -712,7 +746,8 @@ internal fun NowPlayingStage(
                 val maxCap = if (isSplitPane) 250.dp else 290.dp
                 val coverSize = minOf(maxWidth - 32.dp, maxHeight - 12.dp, maxCap).coerceAtLeast(96.dp)
                 DynamicCoverVideo(
-                  if (model.playing) model.dynamicCoverUrl(song) else null,
+                  model.dynamicCoverUrl(song),
+                  model.playing,
                   Modifier
                     .size(coverSize)
                     .scale(coverScale)
