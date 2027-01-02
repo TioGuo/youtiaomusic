@@ -92,6 +92,7 @@
     .player-tools .icon-button { width: 32px; height: 32px; }
   }
   @media (max-width: 560px) {
+    .sponsor-codes { grid-template-columns: 1fr; }
     .player { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
     .player > .transport { grid-column: 1 / -1; grid-row: 2; }
     .player-tools { grid-column: 2; grid-row: 1; }

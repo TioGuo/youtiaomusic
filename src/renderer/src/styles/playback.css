@@ -820,6 +820,36 @@
   }
   .recognize-item .queued-main { flex: 1; }
   .settings-dialog { width: min(460px, calc(100vw - 30px)); }
+  .sponsor-dialog { width: min(560px, calc(100vw - 30px)); }
+  .sponsor-body { gap: 12px; }
+  .sponsor-body > p { max-width: 430px; line-height: 1.6; }
+  .sponsor-codes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    width: 100%;
+    margin-top: 4px;
+  }
+  .sponsor-codes figure {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  }
+  .sponsor-codes img {
+    display: block;
+    width: min(100%, 210px);
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 10px;
+    background: #fff;
+  }
+  .sponsor-codes figcaption { color: var(--muted); font-size: 12px; }
+  .sponsor-body small { color: var(--muted); font-size: 12px; }
   .settings-body { justify-items: stretch; gap: 13px; max-height: min(640px, 86dvh); overflow-y: auto; }
   .settings-body > h2 { text-align: left; }
   .settings-group { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }

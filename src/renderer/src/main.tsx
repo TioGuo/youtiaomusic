@@ -13,6 +13,7 @@ import { usePreloadLyrics } from './lyrics'
 import { usePlayer } from './player'
 import { RecognizeDialog } from './recognize-dialog'
 import { SettingsDialog } from './settings-dialog'
+import { SponsorDialog } from './sponsor-dialog'
 import { SyncDialog } from './sync-dialog'
 import { useSync } from './use-sync'
 import { useColorScheme } from './theme'
@@ -71,6 +72,11 @@ function App() {
   const [recognizeOpen, setRecognizeOpen] = useState(false)
   const [syncOpen, setSyncOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [sponsorOpen, setSponsorOpen] = useState(false)
+  const openSponsor = useCallback(() => {
+    setSidebarLayout(closeNarrowSidebar)
+    setSponsorOpen(true)
+  }, [])
   const [dynamicCover, setDynamicCoverState] = useState(readDynamicCover)
   const dynamicCoverUrl = useDynamicCover(player.selected?.id, dynamicCover, accountId)
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
@@ -296,7 +302,8 @@ function App() {
     <aside id="app-sidebar" className="sidebar" aria-label="主导航" inert={lyricsOpen} hidden={sidebarCollapsed}>
       <LibrarySidebar key={accountId + ':' + libraryRevision} route={route} go={go} signedIn={!!account}
         openCreate={() => setCreatePlaylistOpen(true)} openLogin={openLogin} sessionError={sessionError}
-        retrySession={() => setSessionAttempt(attempt => attempt + 1)} heartbeat={heartbeat} fm={fm} />
+        retrySession={() => setSessionAttempt(attempt => attempt + 1)} heartbeat={heartbeat} fm={fm}
+        openSponsor={openSponsor} />
     </aside>
 
     <div className="workspace" inert={lyricsOpen}>
@@ -386,6 +393,7 @@ function App() {
       notify={notify} close={() => setSettingsOpen(false)} dynamicCover={dynamicCover} setDynamicCover={setDynamicCover}
       updateInfo={updateInfo} checkingUpdate={checkingUpdate} checkForUpdates={() => void checkForUpdates(true)}
       openUpdate={url => void window.music.openRelease(url).catch(reason => notify(errorText(reason)))} />}
+    {sponsorOpen && <SponsorDialog close={() => setSponsorOpen(false)} />}
     {updateInfo && <div className="update-banner" role="status">
       <span>发现新版本 <strong>v{updateInfo.latestVersion}</strong></span>
       <button type="button" onClick={() => void window.music.openRelease(updateInfo.releaseUrl)}>查看更新</button>

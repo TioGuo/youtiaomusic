@@ -1,4 +1,4 @@
-import { Download, Heart, HeartPulse, History, House, LoaderCircle, Plus, Radio } from 'lucide-react'
+import { Download, Heart, HeartHandshake, HeartPulse, History, House, LoaderCircle, Plus, Radio } from 'lucide-react'
 import type { Playlist } from '../../shared/music'
 import type { Route, useNavigation } from './navigation'
 import { BrandMark, Cover, StatusView, TrackList } from './components'
@@ -47,7 +47,7 @@ export interface PersonalFmControl {
   open: () => void
 }
 
-export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, sessionError, retrySession, heartbeat, fm }: {
+export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, sessionError, retrySession, heartbeat, fm, openSponsor }: {
   route: Route
   go: ReturnType<typeof useNavigation>['go']
   signedIn: boolean
@@ -57,6 +57,7 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
   retrySession: () => void
   heartbeat: HeartbeatControl
   fm: PersonalFmControl
+  openSponsor: () => void
 }) {
   const shortcuts = <>
     <button className={route.kind === 'recent' ? 'active' : ''}
@@ -87,8 +88,9 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
       open={playlist => go({ kind: 'playlist', id: playlist.id, summary: playlist }, { fromHome: true })}
       openCreate={openCreate}
       heartbeat={heartbeat}
-      shortcut={shortcuts} />
-      : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{shortcuts}</nav>
+      shortcut={shortcuts}
+      openSponsor={openSponsor} />
+      : <><nav className="sidebar-shortcuts" aria-label="音乐快捷入口">{shortcuts}<SponsorButton onClick={openSponsor} /></nav>
       <section className="sidebar-library" aria-labelledby="sidebar-library-title">
         <h2 id="sidebar-library-title">个人歌单</h2>
         {sessionError ? <div className="sidebar-note" role="alert">
@@ -99,12 +101,19 @@ export function LibrarySidebar({ route, go, signedIn, openCreate, openLogin, ses
   </>
 }
 
-function SidebarPlaylists({ activeId, open, openCreate, heartbeat, shortcut }: {
+function SponsorButton({ onClick }: { onClick: () => void }) {
+  return <button aria-label="求赞助" title="求赞助" onClick={onClick}>
+    <HeartHandshake size={19} aria-hidden="true" /><span>求赞助</span>
+  </button>
+}
+
+function SidebarPlaylists({ activeId, open, openCreate, heartbeat, shortcut, openSponsor }: {
   activeId: string | undefined
   open: (playlist: Playlist) => void
   openCreate: () => void
   heartbeat: HeartbeatControl
   shortcut: React.ReactNode
+  openSponsor: () => void
 }) {
   const { pages, loading, error, hasMore, retry, more } = usePages(window.music.library)
   const items = pages.flatMap(page => page.items)
@@ -129,6 +138,7 @@ function SidebarPlaylists({ activeId, open, openCreate, heartbeat, shortcut }: {
         </button>
       </div>}
       {shortcut}
+      <SponsorButton onClick={openSponsor} />
     </nav>
     <section className="sidebar-library" aria-labelledby="sidebar-library-title">
       <div className="sidebar-heading">
